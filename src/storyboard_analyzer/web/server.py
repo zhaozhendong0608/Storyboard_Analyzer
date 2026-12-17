@@ -357,6 +357,25 @@ def get_pack_detail(pack_name: str) -> dict[str, Any]:
         if (pack_dir / "raw_result.json").exists()
         else ""
     )
+    parts: list[dict[str, Any]] = []
+    manifest_path = pack_dir / "parts_manifest.json"
+    if manifest_path.exists():
+        try:
+            raw_parts = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if isinstance(raw_parts, list):
+                for item in raw_parts:
+                    if not isinstance(item, dict):
+                        continue
+                    rel = str(item.get("user_prompt_rel", ""))
+                    p_file = (pack_dir / rel).resolve() if rel else None
+                    p_text = (
+                        p_file.read_text(encoding="utf-8")
+                        if p_file and p_file.is_relative_to(pack_dir) and p_file.is_file()
+                        else ""
+                    )
+                    parts.append({**item, "user_prompt": p_text})
+        except Exception:
+            parts = []
     return {
         "name": pack_name,
         "title": pack_name[:-5] if pack_name.endswith("_pack") else pack_name,
@@ -368,6 +387,7 @@ def get_pack_detail(pack_name: str) -> dict[str, Any]:
         "system_prompt": sys_prompt,
         "user_prompt": user_prompt,
         "raw_result": raw_result,
+        "parts": parts,
     }
 
 

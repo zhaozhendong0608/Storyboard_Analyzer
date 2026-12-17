@@ -13,6 +13,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 from .cache import TaskCache
 from .config import (
+    DEFAULT_MAX_SHOTS_PER_BATCH,
+    DEFAULT_MIN_SHOT_MS,
     DeviceOption,
     SceneSensitivity,
     resolve_scene_threshold,
@@ -60,16 +62,66 @@ def _detect_boundary_transition(cap: cv2.VideoCapture, boundary_ms: int, fps: fl
     return "Cut"
 
 
+def merge_short_scenes(
+    segments: list[SceneSegment],
+    min_duration_ms: int = DEFAULT_MIN_SHOT_MS,
+) -> list[SceneSegment]:
+    """Merge fragmented scenes shorter than min_duration_ms into neighboring scenes."""
+    if min_duration_ms <= 0 or len(segments) <= 1:
+        return [
+            seg.model_copy(update={"shot_id": idx})
+            for idx, seg in enumerate(segments, start=1)
+        ]
+
+    merged: list[SceneSegment] = []
+    pending_first: SceneSegment | None = None
+
+    for seg in segments:
+        if pending_first is not None:
+            combined = SceneSegment(
+                shot_id=1,
+                start_ms=pending_first.start_ms,
+                end_ms=max(pending_first.end_ms, seg.end_ms),
+                transition_hint=pending_first.transition_hint,
+            )
+            if (combined.end_ms - combined.start_ms) < min_duration_ms:
+                pending_first = combined
+            else:
+                merged.append(combined)
+                pending_first = None
+            continue
+
+        dur = seg.end_ms - seg.start_ms
+        if dur < min_duration_ms:
+            if merged:
+                prev = merged[-1]
+                merged[-1] = prev.model_copy(update={"end_ms": max(prev.end_ms, seg.end_ms)})
+            else:
+                pending_first = seg
+        else:
+            merged.append(seg)
+
+    if pending_first is not None:
+        merged.append(pending_first)
+
+    return [
+        seg.model_copy(update={"shot_id": idx})
+        for idx, seg in enumerate(merged, start=1)
+    ]
+
+
 def detect_scenes(
     video_path: Path,
     duration_ms: int,
     cache: TaskCache,
     sensitivity: SceneSensitivity = "standard",
+    min_duration_ms: int = DEFAULT_MIN_SHOT_MS,
 ) -> list[SceneSegment]:
     """Detect scene cuts via PySceneDetect AdaptiveDetector + boundary brightness check."""
     if (
         cache.is_done("scenes")
         and cache.get("scenes_sensitivity", "standard") == sensitivity
+        and cache.get("scenes_min_duration_ms") == min_duration_ms
         and cache.scenes_path.exists()
     ):
         raw = json.loads(cache.scenes_path.read_text(encoding="utf-8"))
@@ -104,12 +156,15 @@ def detect_scenes(
             )
     cap.release()
 
+    segments = merge_short_scenes(segments, min_duration_ms=min_duration_ms)
+
     cache.scenes_path.write_text(
         json.dumps([s.model_dump() for s in segments], ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
     cache.mark_done("scenes", len(segments))
     cache.mark_done("scenes_sensitivity", sensitivity)
+    cache.mark_done("scenes_min_duration_ms", min_duration_ms)
     return segments
 
 
@@ -150,16 +205,83 @@ def _fit_frame_to_tile(
     return tile
 
 
+def split_scene_batches(
+    scenes: list[SceneSegment],
+    max_shots_per_batch: int = DEFAULT_MAX_SHOTS_PER_BATCH,
+) -> list[list[SceneSegment]]:
+    """Split scenes into contiguous batches when scene count exceeds max_shots_per_batch."""
+    if not scenes:
+        return []
+    if max_shots_per_batch <= 0 or len(scenes) <= max_shots_per_batch:
+        return [scenes]
+    return [
+        scenes[i : i + max_shots_per_batch]
+        for i in range(0, len(scenes), max_shots_per_batch)
+    ]
+
+
+def _build_batch_samples(scenes: list[SceneSegment]) -> list[tuple[int, int, str]]:
+    """Build (shot_id, sample_ms, tag) sampling schedule for a list of scenes.
+
+    Sampling strategy:
+    - <= 2.5s: single anti-ghosting frame
+    - 2.5s ~ 5.0s: start (+0.3s) + end (-0.3s)
+    - > 5.0s: start (+0.3s) + mid + end (-0.3s)
+    """
+    samples: list[tuple[int, int, str]] = []
+    for scene in scenes:
+        dur = scene.end_ms - scene.start_ms
+        if dur <= 600:
+            first_ms = scene.start_ms + dur // 2
+            samples.append((scene.shot_id, first_ms, ""))
+            continue
+
+        start_ms = scene.start_ms + 300
+        samples.append((scene.shot_id, start_ms, ""))
+
+        if dur > 5000:
+            mid_ms = scene.start_ms + dur // 2
+            end_ms = max(mid_ms, scene.end_ms - 300)
+            samples.append((scene.shot_id, mid_ms, "mid"))
+            samples.append((scene.shot_id, end_ms, "end"))
+        elif dur > 2500:
+            end_ms = max(start_ms, scene.end_ms - 300)
+            samples.append((scene.shot_id, end_ms, "end"))
+    return samples
+
+
+def map_grids_to_batches(
+    scenes: list[SceneSegment],
+    grid_paths: list[Path],
+    max_shots_per_batch: int = DEFAULT_MAX_SHOTS_PER_BATCH,
+) -> list[tuple[list[SceneSegment], list[Path]]]:
+    """Pair each scene batch with its corresponding non-overlapping grid image paths."""
+    batches = split_scene_batches(scenes, max_shots_per_batch)
+    result: list[tuple[list[SceneSegment], list[Path]]] = []
+    cursor = 0
+    for batch_scenes in batches:
+        sample_count = len(_build_batch_samples(batch_scenes))
+        grid_count = (sample_count + TILES_PER_GRID - 1) // TILES_PER_GRID if sample_count > 0 else 0
+        result.append((batch_scenes, grid_paths[cursor : cursor + grid_count]))
+        cursor += grid_count
+    return result
+
+
 def build_storyboard_grids(
     video_path: Path,
     scenes: list[SceneSegment],
     cache: TaskCache,
     sensitivity: SceneSensitivity = "standard",
+    min_duration_ms: int = DEFAULT_MIN_SHOT_MS,
+    max_shots_per_batch: int = DEFAULT_MAX_SHOTS_PER_BATCH,
 ) -> list[Path]:
     """Sample anti-ghosting keyframes (offset +0.3s, plus midpoint for >5s shots) into 3x3 grids."""
     if (
         cache.is_done("grids")
         and cache.get("grids_sensitivity", "standard") == sensitivity
+        and cache.get("grids_min_duration_ms") == min_duration_ms
+        and cache.get("grids_max_shots_per_batch") == max_shots_per_batch
+        and cache.get("grids_sampling_version") == 2
         and cache.grids_dir.exists()
     ):
         existing = sorted(cache.grids_dir.glob("grid_*.jpg"))
@@ -172,25 +294,19 @@ def build_storyboard_grids(
     if cache.shots_dir.exists():
         shutil.rmtree(cache.shots_dir)
     cache.shots_dir.mkdir(parents=True, exist_ok=True)
-    # Build sampling schedule: (shot_id, sample_ms, tag)
-    samples: list[tuple[int, int, str]] = []
-    for scene in scenes:
-        dur = scene.end_ms - scene.start_ms
-        if dur <= 600:
-            first_ms = scene.start_ms + dur // 2
-        else:
-            first_ms = scene.start_ms + 300
-        samples.append((scene.shot_id, first_ms, ""))
-        if dur > 5000:
-            mid_ms = scene.start_ms + dur // 2
-            samples.append((scene.shot_id, mid_ms, "mid"))
+
+    # Chunk samples per scene batch so no 3x3 grid straddles two packing batches.
+    grid_chunks: list[list[tuple[int, int, str]]] = []
+    for batch_scenes in split_scene_batches(scenes, max_shots_per_batch):
+        batch_samples = _build_batch_samples(batch_scenes)
+        for offset in range(0, len(batch_samples), TILES_PER_GRID):
+            grid_chunks.append(batch_samples[offset : offset + TILES_PER_GRID])
 
     cap = cv2.VideoCapture(str(video_path))
     font = _load_watermark_font(22)
     grid_paths: list[Path] = []
 
-    for grid_idx in range(0, len(samples), TILES_PER_GRID):
-        batch = samples[grid_idx : grid_idx + TILES_PER_GRID]
+    for grid_num, batch in enumerate(grid_chunks, start=1):
         canvas = Image.new("RGB", (TILE_W * GRID_COLS, TILE_H * GRID_ROWS), (18, 18, 18))
         draw = ImageDraw.Draw(canvas)
 
@@ -217,13 +333,16 @@ def build_storyboard_grids(
             draw.rectangle([x0 + 8, y0 + 8, x0 + 22 + tw, y0 + 18 + th], fill=(0, 0, 0))
             draw.text((x0 + 15, y0 + 12), label, fill=(255, 255, 255), font=font)
 
-        out_path = cache.grids_dir / f"grid_{(grid_idx // TILES_PER_GRID) + 1:03d}.jpg"
+        out_path = cache.grids_dir / f"grid_{grid_num:03d}.jpg"
         canvas.save(out_path, format="JPEG", quality=85)
         grid_paths.append(out_path)
 
     cap.release()
     cache.mark_done("grids", len(grid_paths))
     cache.mark_done("grids_sensitivity", sensitivity)
+    cache.mark_done("grids_min_duration_ms", min_duration_ms)
+    cache.mark_done("grids_max_shots_per_batch", max_shots_per_batch)
+    cache.mark_done("grids_sampling_version", 2)
     return grid_paths
 
 

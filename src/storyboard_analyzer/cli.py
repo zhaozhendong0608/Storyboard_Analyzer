@@ -7,6 +7,8 @@ import typer
 from rich.console import Console
 
 from .config import (
+    DEFAULT_MAX_SHOTS_PER_BATCH,
+    DEFAULT_MIN_SHOT_MS,
     DEFAULT_OUTPUT_DIR,
     DEFAULT_TEMP_DIR,
     DeviceOption,
@@ -52,6 +54,18 @@ def pack(
         "--sensitivity",
         help="切镜检测灵敏度: loose（宽松防过切）| standard（标准）| fine（精细抓口播跳切）",
     ),
+    min_shot_ms: int = typer.Option(
+        DEFAULT_MIN_SHOT_MS,
+        "--min-shot-ms",
+        min=0,
+        help="最短镜头时长阈值（毫秒），短于该值的碎片镜头将自动合并到相邻镜头；0 表示不合并",
+    ),
+    max_shots_per_batch: int = typer.Option(
+        DEFAULT_MAX_SHOTS_PER_BATCH,
+        "--max-shots-per-batch",
+        min=0,
+        help="单批最大镜头数，超过时自动拆分 part_01/part_02... 分段打包；0 表示不分段",
+    ),
     no_cache: bool = typer.Option(False, "--no-cache", help="忽略本地缓存强制重新预处理"),
     cookies_from_browser: Optional[str] = typer.Option(
         None, "--cookies-from-browser", help="传给 yt-dlp 的浏览器名称（如 chrome / safari）"
@@ -72,9 +86,22 @@ def pack(
     )
     console.print(f"    标题: {media.title} | 时长: {media.duration_ms / 1000:.1f}s | Hash: {media.content_hash}")
 
-    console.print(f"[bold cyan]2/4 切镜检测（灵敏度: {sensitivity}）与 3x3 故事板拼图...[/bold cyan]")
-    scenes = detect_scenes(media.video_path, media.duration_ms, cache, sensitivity=sensitivity)
-    grid_paths = build_storyboard_grids(media.video_path, scenes, cache, sensitivity=sensitivity)
+    console.print(f"[bold cyan]2/4 切镜检测（灵敏度: {sensitivity}，最短镜头: {min_shot_ms}ms）与 3x3 故事板拼图...[/bold cyan]")
+    scenes = detect_scenes(
+        media.video_path,
+        media.duration_ms,
+        cache,
+        sensitivity=sensitivity,
+        min_duration_ms=min_shot_ms,
+    )
+    grid_paths = build_storyboard_grids(
+        media.video_path,
+        scenes,
+        cache,
+        sensitivity=sensitivity,
+        min_duration_ms=min_shot_ms,
+        max_shots_per_batch=max_shots_per_batch,
+    )
     console.print(f"    检测到 {len(scenes)} 个镜头，生成 {len(grid_paths)} 张 3x3 拼图")
 
     console.print("[bold cyan]3/4 提取压缩音频与逐字稿...[/bold cyan]")
@@ -97,8 +124,16 @@ def pack(
         audio_path=audio_path,
         shots_dir=cache.shots_dir,
     )
-    pack_dir = create_prompt_pack(media, artifacts, style_focus, output_dir)
+    pack_dir = create_prompt_pack(
+        media,
+        artifacts,
+        style_focus,
+        output_dir,
+        max_shots_per_batch=max_shots_per_batch,
+    )
     console.print(f"\n[bold green]完成！[/bold green]拖放包已生成至: [underline]{pack_dir}[/underline]")
+    if (pack_dir / "parts_manifest.json").exists():
+        console.print("[bold yellow]提示：[/bold yellow]镜头数超过单批上限，已自动分段生成 `part_01/`、`part_02/`... 子包。")
     console.print("请按包内 [bold]README_操作指引.txt[/bold] 拖入 Google AI Studio 网页版。")
 
 

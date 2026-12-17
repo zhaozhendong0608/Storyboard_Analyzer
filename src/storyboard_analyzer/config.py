@@ -24,6 +24,8 @@ def resolve_scene_threshold(sensitivity: SceneSensitivity = "standard") -> float
 DEFAULT_TEMP_DIR = Path("./temp_workspace")
 DEFAULT_OUTPUT_DIR = Path("./output")
 PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
+DEFAULT_MIN_SHOT_MS = 400
+DEFAULT_MAX_SHOTS_PER_BATCH = 120
 
 
 @dataclass(frozen=True)

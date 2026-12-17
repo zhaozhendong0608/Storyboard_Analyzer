@@ -35,13 +35,13 @@
 - [x] **Obsidian 报告嵌入镜头缩略图**
   - **涉及文件**：`src/storyboard_analyzer/preprocessor.py`、`exporter.py`、`web/server.py`
   - **目标**：支持按镜头导出单帧缩略图至 Obsidian 附件目录，在 Markdown 分镜表中嵌入 `![[shot_001.jpg|160]]`，实现图文对照拉片。
-- [ ] **超多镜头保护（短镜合并 / 自动分段打包）**
+- [x] **超多镜头保护（短镜合并 / 自动分段打包）**
   - **涉及文件**：`src/storyboard_analyzer/preprocessor.py`、`packer.py`
   - **目标**：增加最短镜头时长合并阈值；当镜头数超过上限（如 150+）时支持自动分批打包，避免拼图过多导致 AI Studio 质量下降。
-- [ ] **中长镜头首/中/尾三帧采样**
+- [x] **中长镜头首/中/尾三帧采样**
   - **涉及文件**：`src/storyboard_analyzer/preprocessor.py`
   - **目标**：对较长镜头补充首/中/尾采样帧，提升模型对 `Dolly In / Pan / Handheld` 等运镜类型的判断准确度。
-- [ ] **Web 端量化数据可视化看板**
+- [x] **Web 端量化数据可视化看板**
   - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`
   - **目标**：基于 `StoryboardReport` 的毫秒级数据，在报告页渲染景别占比分布图与镜头时长节奏折线图。
 

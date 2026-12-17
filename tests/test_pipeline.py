@@ -378,3 +378,119 @@ def test_export_report_with_obsidian_thumbnails(tmp_path: Path) -> None:
     assert "| 镜头 | 画面与运镜 | 声音与转场 | 剪辑意图 |" in md_text
     assert r"![[assets/Test Geography Video_shots/shot_001.jpg\|200]]" in md_text
     assert (out_dir / "assets" / "Test Geography Video_shots" / "shot_001.jpg").is_file()
+
+
+def test_merge_short_scenes() -> None:
+    from storyboard_analyzer.preprocessor import merge_short_scenes
+    from storyboard_analyzer.schemas import SceneSegment
+
+    raw = [
+        SceneSegment(shot_id=1, start_ms=0, end_ms=200, transition_hint="Cut"),
+        SceneSegment(shot_id=2, start_ms=200, end_ms=1200, transition_hint="Cut"),
+        SceneSegment(shot_id=3, start_ms=1200, end_ms=1450, transition_hint="Dip to White"),
+        SceneSegment(shot_id=4, start_ms=1450, end_ms=3000, transition_hint="Cut"),
+        SceneSegment(shot_id=5, start_ms=3000, end_ms=3200, transition_hint="Cut"),
+    ]
+    merged = merge_short_scenes(raw, min_duration_ms=400)
+    assert len(merged) == 2
+    assert [(s.shot_id, s.start_ms, s.end_ms) for s in merged] == [
+        (1, 0, 1450),
+        (2, 1450, 3200),
+    ]
+
+    # Disabled threshold keeps all scenes untouched
+    unmerged = merge_short_scenes(raw, min_duration_ms=0)
+    assert len(unmerged) == 5
+
+    # All-short scenes collapse into a single scene covering the full span
+    all_short = [
+        SceneSegment(shot_id=1, start_ms=0, end_ms=150, transition_hint="Cut"),
+        SceneSegment(shot_id=2, start_ms=150, end_ms=300, transition_hint="Cut"),
+    ]
+    collapsed = merge_short_scenes(all_short, min_duration_ms=400)
+    assert len(collapsed) == 1
+    assert (collapsed[0].shot_id, collapsed[0].start_ms, collapsed[0].end_ms) == (1, 0, 300)
+
+
+def test_create_prompt_pack_auto_splits_batches(tmp_path: Path) -> None:
+    from storyboard_analyzer.ingestor import IngestedMedia
+    from storyboard_analyzer.packer import create_prompt_pack
+    from storyboard_analyzer.preprocessor import PreprocessedArtifacts, map_grids_to_batches
+    from storyboard_analyzer.schemas import SceneSegment, TranscriptSegment
+
+    # 5 scenes with max_shots_per_batch=3 -> 2 parts (3 scenes + 2 scenes)
+    scenes = [
+        SceneSegment(shot_id=i, start_ms=(i - 1) * 1000, end_ms=i * 1000, transition_hint="Cut")
+        for i in range(1, 6)
+    ]
+    grids_src = tmp_path / "src_grids"
+    grids_src.mkdir()
+    g1 = grids_src / "grid_001.jpg"
+    g2 = grids_src / "grid_002.jpg"
+    Image.new("RGB", (64, 36), (10, 20, 30)).save(g1, format="JPEG")
+    Image.new("RGB", (64, 36), (40, 50, 60)).save(g2, format="JPEG")
+
+    pairs = map_grids_to_batches(scenes, [g1, g2], max_shots_per_batch=3)
+    assert len(pairs) == 2
+    assert len(pairs[0][0]) == 3 and pairs[0][1] == [g1]
+    assert len(pairs[1][0]) == 2 and pairs[1][1] == [g2]
+
+    media = IngestedMedia(
+        title="Long Video",
+        source="local.mp4",
+        video_path=tmp_path / "local.mp4",
+        duration_ms=5000,
+        content_hash="abc123",
+    )
+    transcript = [
+        TranscriptSegment(start_ms=500, end_ms=1500, text="第一段台词"),
+        TranscriptSegment(start_ms=3500, end_ms=4500, text="第二段台词"),
+    ]
+    artifacts = PreprocessedArtifacts(
+        scenes=scenes,
+        grid_paths=[g1, g2],
+        transcript=transcript,
+        audio_path=None,
+        shots_dir=None,
+    )
+
+    out_root = tmp_path / "out"
+    pack_dir = create_prompt_pack(
+        media, artifacts, "explainer_doc", out_root, max_shots_per_batch=3
+    )
+
+    manifest = json.loads((pack_dir / "parts_manifest.json").read_text(encoding="utf-8"))
+    assert len(manifest) == 2
+    assert (pack_dir / "part_01" / "grids" / "grid_001.jpg").is_file()
+    assert (pack_dir / "part_02" / "grids" / "grid_002.jpg").is_file()
+    p1_prompt = (pack_dir / "part_01" / "02_user_prompt.md").read_text(encoding="utf-8")
+    p2_prompt = (pack_dir / "part_02" / "02_user_prompt.md").read_text(encoding="utf-8")
+    assert "第 1/2 段" in p1_prompt and "第一段台词" in p1_prompt and "第二段台词" not in p1_prompt
+    assert "第 2/2 段" in p2_prompt and "第二段台词" in p2_prompt and "第一段台词" not in p2_prompt
+
+    # Re-packing without splitting cleans up old part_* directories and manifest
+    create_prompt_pack(media, artifacts, "explainer_doc", out_root, max_shots_per_batch=10)
+    assert not (pack_dir / "parts_manifest.json").exists()
+    assert not (pack_dir / "part_01").exists()
+
+
+def test_build_batch_samples_tri_frame_strategy() -> None:
+    from storyboard_analyzer.preprocessor import _build_batch_samples
+    from storyboard_analyzer.schemas import SceneSegment
+
+    scenes = [
+        SceneSegment(shot_id=1, start_ms=0, end_ms=500, transition_hint="Cut"),
+        SceneSegment(shot_id=2, start_ms=500, end_ms=2500, transition_hint="Cut"),
+        SceneSegment(shot_id=3, start_ms=2500, end_ms=6500, transition_hint="Cut"),
+        SceneSegment(shot_id=4, start_ms=6500, end_ms=14500, transition_hint="Cut"),
+    ]
+    samples = _build_batch_samples(scenes)
+    assert samples == [
+        (1, 250, ""),
+        (2, 800, ""),
+        (3, 2800, ""),
+        (3, 6200, "end"),
+        (4, 6800, ""),
+        (4, 10500, "mid"),
+        (4, 14200, "end"),
+    ]
