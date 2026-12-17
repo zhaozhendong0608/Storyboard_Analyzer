@@ -10,3 +10,4 @@ temp_workspace/
 output/
 pack_out/
 .DS_Store
+.framemind_settings.json

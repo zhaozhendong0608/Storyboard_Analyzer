@@ -140,5 +140,17 @@ def render(
     console.print(f"  标准 JSON 数据: {json_path}")
 
 
+@app.command()
+def web(
+    host: str = typer.Option("127.0.0.1", "--host", help="监听地址"),
+    port: int = typer.Option(8000, "--port", "-p", help="监听端口"),
+) -> None:
+    """启动本地可视化 Web 工作台。"""
+    import uvicorn
+
+    console.print(f"[bold cyan]FrameMind Web 工作台已启动：[/bold cyan]http://{host}:{port}")
+    uvicorn.run("storyboard_analyzer.web.server:app", host=host, port=port, reload=True)
+
+
 if __name__ == "__main__":
     app()

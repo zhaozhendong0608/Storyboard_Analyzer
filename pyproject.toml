@@ -16,6 +16,9 @@ dependencies = [
     "scenedetect[opencv]>=0.6.4",
     "opencv-python>=4.9.0",
     "yt-dlp>=2024.10.0",
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "python-multipart>=0.0.9",
 ]
 
 [project.optional-dependencies]

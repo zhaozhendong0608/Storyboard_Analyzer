@@ -1,0 +1,1664 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FrameMind — 镜头语言与分镜拆解工作台</title>
+  <style>
+    :root,
+    [data-theme="dark"] {
+      --bg: #000000;
+      --surface: #111113;
+      --surface-hover: #19191c;
+      --border: #262629;
+      --border-strong: #3a3a40;
+      --ink: #f5f5f7;
+      --ink-muted: #86868b;
+      --ink-faint: #55555a;
+      --accent: #c8a97e;
+      --accent-ink: #0a0a0b;
+      --danger: #e5534b;
+      --ok: #57ab5a;
+      --overlay: rgba(0, 0, 0, 0.88);
+    }
+
+    [data-theme="light"] {
+      --bg: #ffffff;
+      --surface: #f7f7f8;
+      --surface-hover: #efeff1;
+      --border: #e5e5ea;
+      --border-strong: #c7c7cc;
+      --ink: #1d1d1f;
+      --ink-muted: #6e6e73;
+      --ink-faint: #aeaeb2;
+      --accent: #9a7b4f;
+      --accent-ink: #ffffff;
+      --danger: #d1242f;
+      --ok: #1a7f37;
+      --overlay: rgba(255, 255, 255, 0.92);
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Hiragino Sans GB", sans-serif;
+      font-size: 15px;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+      transition: background-color 0.2s ease, color 0.2s ease;
+    }
+
+    .serif {
+      font-family: "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+      font-weight: 500;
+      letter-spacing: -0.01em;
+    }
+
+    .mono {
+      font-family: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Top Bar */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      height: 60px;
+      background: var(--bg);
+      border-bottom: 1px solid var(--border);
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      padding: 0 32px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      cursor: pointer;
+    }
+
+    .brand-name {
+      font-size: 18px;
+      letter-spacing: 0.02em;
+    }
+
+    .brand-sub {
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    .steps-nav {
+      display: flex;
+      align-items: center;
+      gap: 32px;
+    }
+
+    .step-btn {
+      background: none;
+      border: none;
+      padding: 18px 0;
+      color: var(--ink-muted);
+      font-size: 13px;
+      cursor: pointer;
+      position: relative;
+      transition: color 0.15s ease;
+    }
+
+    .step-btn:hover { color: var(--ink); }
+
+    .step-btn.active {
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    .step-btn.active::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: -1px;
+      height: 2px;
+      background: var(--accent);
+    }
+
+    .topbar-actions {
+      display: flex;
+      justify-content: flex-end;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .ghost-btn {
+      background: none;
+      border: 1px solid var(--border);
+      color: var(--ink);
+      padding: 6px 14px;
+      border-radius: 6px;
+      font-size: 13px;
+      cursor: pointer;
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .ghost-btn:hover {
+      border-color: var(--border-strong);
+      background: var(--surface);
+    }
+
+    .primary-btn {
+      background: var(--accent);
+      color: var(--accent-ink);
+      border: none;
+      padding: 10px 22px;
+      border-radius: 6px;
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: opacity 0.15s ease;
+    }
+
+    .primary-btn:hover { opacity: 0.88; }
+    .primary-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    /* Layout Container */
+    .container {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 56px 32px 96px;
+    }
+
+    .view { display: none; }
+    .view.active { display: block; }
+
+    .page-title {
+      font-size: 36px;
+      line-height: 1.25;
+      margin: 0 0 12px;
+    }
+
+    .page-desc {
+      color: var(--ink-muted);
+      margin: 0 0 40px;
+      max-width: 62ch;
+    }
+
+    /* Step 1: Ingestion */
+    .ingest-shell {
+      max-width: 760px;
+      margin: 0 auto;
+    }
+
+    .dropzone {
+      border: 1px dashed var(--border-strong);
+      background: var(--surface);
+      border-radius: 10px;
+      padding: 44px 32px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .dropzone.dragover {
+      border-color: var(--accent);
+      background: var(--surface-hover);
+    }
+
+    .dropzone-title {
+      font-size: 16px;
+      margin-bottom: 6px;
+    }
+
+    .dropzone-hint {
+      font-size: 13px;
+      color: var(--ink-muted);
+    }
+
+    .divider-or {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      margin: 28px 0;
+      color: var(--ink-faint);
+      font-size: 12px;
+    }
+
+    .divider-or::before,
+    .divider-or::after {
+      content: "";
+      flex: 1;
+      height: 1px;
+      background: var(--border);
+    }
+
+    .field-label {
+      display: block;
+      font-size: 13px;
+      color: var(--ink-muted);
+      margin-bottom: 8px;
+    }
+
+    .text-input,
+    .textarea-input {
+      width: 100%;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--ink);
+      border-radius: 6px;
+      padding: 12px 14px;
+      font-size: 14px;
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.15s ease;
+    }
+
+    .text-input:focus,
+    .textarea-input:focus {
+      border-color: var(--accent);
+    }
+
+    .style-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      margin-top: 8px;
+    }
+
+    .style-option {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      border-radius: 6px;
+      padding: 12px;
+      text-align: left;
+      cursor: pointer;
+      transition: border-color 0.15s ease;
+    }
+
+    .style-option.active {
+      border-color: var(--accent);
+    }
+
+    .style-option-name {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink);
+      margin-bottom: 2px;
+    }
+
+    .style-option-desc {
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    .options-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 24px;
+      padding-top: 20px;
+      border-top: 1px solid var(--border);
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .checkbox-label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--ink-muted);
+      cursor: pointer;
+    }
+
+    .progress-box {
+      margin-top: 28px;
+      padding: 18px 20px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      border-radius: 8px;
+      display: none;
+    }
+
+    .progress-box.visible { display: block; }
+
+    .progress-bar-track {
+      height: 2px;
+      background: var(--border);
+      margin-top: 12px;
+      overflow: hidden;
+    }
+
+    .progress-bar-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--accent);
+      transition: width 0.3s ease;
+    }
+
+    /* Step 2: Pack Workbench */
+    .pack-layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 360px;
+      gap: 40px;
+      align-items: start;
+    }
+
+    .gallery-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 16px;
+    }
+
+    .grid-frame {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      border-radius: 6px;
+      overflow: hidden;
+      cursor: zoom-in;
+    }
+
+    .grid-frame img {
+      width: 100%;
+      display: block;
+    }
+
+    .grid-caption {
+      padding: 8px 12px;
+      font-size: 12px;
+      color: var(--ink-muted);
+      border-top: 1px solid var(--border);
+    }
+
+    .rail {
+      position: sticky;
+      top: 84px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      border-radius: 8px;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .rail-section-title {
+      font-size: 13px;
+      color: var(--ink-muted);
+      margin: 0 0 8px;
+    }
+
+    .rail audio {
+      width: 100%;
+      height: 36px;
+    }
+
+    .rail-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .rail-actions button,
+    .rail-actions a {
+      width: 100%;
+      text-align: center;
+      text-decoration: none;
+      display: inline-block;
+    }
+
+    /* Step 3: Report Viewer */
+    .render-input-panel {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      border-radius: 8px;
+      padding: 24px;
+      margin-bottom: 48px;
+    }
+
+    .render-controls {
+      display: flex;
+      gap: 12px;
+      margin-top: 14px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+
+    .metrics-strip {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      border-top: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
+      padding: 24px 0;
+      margin: 32px 0 40px;
+      gap: 24px;
+    }
+
+    .metric-label {
+      font-size: 12px;
+      color: var(--ink-muted);
+      margin-bottom: 6px;
+    }
+
+    .metric-val {
+      font-size: 24px;
+      font-weight: 500;
+    }
+
+    .section-heading {
+      font-size: 20px;
+      margin: 44px 0 18px;
+    }
+
+    .acts-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 16px;
+    }
+
+    .act-item {
+      border-left: 2px solid var(--accent);
+      padding: 4px 0 4px 16px;
+    }
+
+    .act-title {
+      font-weight: 500;
+      margin-bottom: 4px;
+    }
+
+    .act-time {
+      font-size: 12px;
+      color: var(--ink-muted);
+      margin-bottom: 6px;
+    }
+
+    .shot-table-wrap {
+      overflow-x: auto;
+      border-top: 1px solid var(--border);
+    }
+
+    table.shot-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    .shot-table th {
+      text-align: left;
+      font-weight: 500;
+      color: var(--ink-muted);
+      padding: 12px 10px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+
+    .shot-table td {
+      padding: 14px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    .shot-badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      font-size: 11px;
+    }
+
+    .rules-list {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .rule-item {
+      padding: 16px 20px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      border-radius: 6px;
+    }
+
+    /* Drawer */
+    .drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      background: var(--overlay);
+      z-index: 60;
+      display: none;
+      justify-content: flex-end;
+    }
+
+    .drawer-backdrop.open { display: flex; }
+
+    .drawer {
+      width: 380px;
+      max-width: 92vw;
+      height: 100%;
+      background: var(--bg);
+      border-left: 1px solid var(--border);
+      padding: 28px 24px;
+      overflow-y: auto;
+    }
+
+    .drawer-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .drawer-item {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      border-radius: 6px;
+      padding: 12px 14px;
+      cursor: pointer;
+      text-align: left;
+      color: var(--ink);
+    }
+
+    .drawer-item:hover { border-color: var(--accent); }
+
+    /* Lightbox */
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      background: var(--overlay);
+      z-index: 80;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 32px;
+      cursor: zoom-out;
+    }
+
+    .lightbox.open { display: flex; }
+    .lightbox img {
+      max-width: 100%;
+      max-height: 92vh;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      bottom: 28px;
+      right: 28px;
+      background: var(--ink);
+      color: var(--bg);
+      padding: 10px 18px;
+      border-radius: 6px;
+      font-size: 13px;
+      z-index: 90;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+    }
+
+    .toast.show { opacity: 1; }
+
+    /* Rendered Markdown Body */
+    .md-body {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 28px 32px;
+      font-size: 14px;
+      line-height: 1.8;
+      color: var(--ink);
+    }
+
+    .md-body h1, .md-body h2, .md-body h3, .md-body h4 {
+      font-family: "Noto Serif SC", "Songti SC", Georgia, serif;
+      font-weight: 500;
+      margin: 24px 0 12px;
+      line-height: 1.35;
+    }
+
+    .md-body h1 { font-size: 24px; margin-top: 0; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+    .md-body h2 { font-size: 20px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+    .md-body h3 { font-size: 16px; color: var(--accent); }
+    .md-body h4 { font-size: 15px; }
+
+    .md-body p { margin: 10px 0; }
+    .md-body ul, .md-body ol { margin: 10px 0; padding-left: 22px; }
+    .md-body li { margin: 5px 0; }
+
+    .md-body blockquote {
+      margin: 14px 0;
+      padding: 8px 16px;
+      border-left: 2px solid var(--accent);
+      color: var(--ink-muted);
+      background: var(--bg);
+      border-radius: 0 4px 4px 0;
+    }
+
+    .md-body hr {
+      border: none;
+      border-top: 1px solid var(--border);
+      margin: 24px 0;
+    }
+
+    .md-body table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 16px 0;
+      font-size: 13px;
+    }
+
+    .md-body th {
+      text-align: left;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border-strong);
+      color: var(--ink-muted);
+      font-weight: 500;
+    }
+
+    .md-body td {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    .md-body code {
+      font-family: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, monospace;
+      font-size: 12.5px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+
+    .md-body pre {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 14px 16px;
+      overflow-x: auto;
+      margin: 14px 0;
+    }
+
+    .md-body pre code {
+      border: none;
+      padding: 0;
+      background: none;
+    }
+
+    @media (max-width: 900px) {
+      .topbar { padding: 0 16px; grid-template-columns: auto 1fr auto; gap: 12px; }
+      .brand-sub { display: none; }
+      .steps-nav { gap: 16px; justify-content: center; }
+      .container { padding: 32px 16px 64px; }
+      .pack-layout { grid-template-columns: 1fr; }
+      .style-grid { grid-template-columns: repeat(2, 1fr); }
+      .metrics-strip { grid-template-columns: repeat(2, 1fr); }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand" onclick="switchStep(1)">
+      <span class="brand-name serif">FrameMind</span>
+      <span class="brand-sub">分镜拆解工作台</span>
+    </div>
+
+    <nav class="steps-nav" aria-label="工作流步骤">
+      <button class="step-btn active" data-step="1" onclick="switchStep(1)">1. 导入素材</button>
+      <button class="step-btn" data-step="2" onclick="switchStep(2)">2. 协作打包</button>
+      <button class="step-btn" data-step="3" onclick="switchStep(3)">3. 分镜报告</button>
+      <button class="step-btn" data-step="4" onclick="switchStep(4)">4. 深度蒸馏</button>
+    </nav>
+
+    <div class="topbar-actions">
+      <a class="ghost-btn" href="/guide" style="text-decoration:none;">帮助手册</a>
+      <button class="ghost-btn" onclick="openSettingsModal()">模型设置</button>
+      <button class="ghost-btn" id="themeToggle" onclick="toggleTheme()">浅色模式</button>
+      <button class="ghost-btn" onclick="openDrawer()">历史记录</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- STEP 1: INGEST -->
+    <section class="view active" id="view-1">
+      <div class="ingest-shell">
+        <h1 class="page-title serif">拆解一支影片的视听语言</h1>
+        <p class="page-desc">
+          拖入本地视频或粘贴在线链接，自动完成切镜、3x3 故事板拼图与音频压缩，生成可直接拖入 Google AI Studio 的协作素材包。
+        </p>
+
+        <div class="dropzone" id="dropzone" onclick="document.getElementById('fileInput').click()">
+          <input type="file" id="fileInput" accept="video/*" hidden />
+          <div class="dropzone-title" id="dropzoneTitle">点击或拖拽本地视频到此处</div>
+          <div class="dropzone-hint">支持 MP4 / MOV / MKV，仅在本地处理</div>
+        </div>
+
+        <div class="divider-or">或输入本地绝对路径 / 在线视频链接</div>
+
+        <label class="field-label" for="sourceInput">视频路径或网址（YouTube / B站）</label>
+        <input
+          id="sourceInput"
+          class="text-input"
+          type="text"
+          placeholder="例如：https://www.bilibili.com/video/BVxxxx 或 /Users/.../demo.mp4"
+        />
+
+        <div style="margin-top: 24px;">
+          <span class="field-label">镜头语言偏重风格</span>
+          <div class="style-grid" id="styleGrid">
+            <button type="button" class="style-option active" data-style="explainer_doc">
+              <div class="style-option-name">知识解说</div>
+              <div class="style-option-desc">信息密度、图表、悬念钩子</div>
+            </button>
+            <button type="button" class="style-option" data-style="travel_vlog">
+              <div class="style-option-name">旅行 Vlog</div>
+              <div class="style-option-desc">景别呼吸感、BGM 与转场</div>
+            </button>
+            <button type="button" class="style-option" data-style="talking_head">
+              <div class="style-option-name">口播访谈</div>
+              <div class="style-option-desc">跳切节奏、B-roll 与花字</div>
+            </button>
+            <button type="button" class="style-option" data-style="cinematic">
+              <div class="style-option-name">电影感短片</div>
+              <div class="style-option-desc">构图光影、运镜与留白</div>
+            </button>
+          </div>
+        </div>
+
+        <div class="options-row">
+          <label class="checkbox-label">
+            <input type="checkbox" id="skipWhisper" />
+            跳过本地语音转文字（直接用压缩音频让 Gemini 听）
+          </label>
+          <button class="primary-btn" id="startPackBtn" onclick="startPack()">开始预处理</button>
+        </div>
+
+        <div class="progress-box" id="progressBox">
+          <div id="progressMessage" style="font-size: 14px;">准备中...</div>
+          <div class="progress-bar-track">
+            <div class="progress-bar-fill" id="progressFill"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- STEP 2: PACK WORKBENCH -->
+    <section class="view" id="view-2">
+      <div style="display:flex; justify-content:space-between; align-items:baseline; margin-bottom:28px; flex-wrap:wrap; gap:12px;">
+        <div>
+          <h1 class="page-title serif" id="packTitle" style="margin-bottom:4px;">尚未选择素材包</h1>
+          <div style="font-size:13px; color:var(--ink-muted);" id="packSubtitle">请先在第一步生成素材包，或从右上角「历史记录」加载已有素材包。</div>
+        </div>
+        <button class="primary-btn" onclick="switchStep(3)">前往粘贴 JSON 结果</button>
+      </div>
+
+      <div class="pack-layout">
+        <div>
+          <div class="gallery-grid" id="galleryGrid"></div>
+        </div>
+
+        <aside class="rail">
+          <div>
+            <div class="rail-section-title">1. 原生压缩音频（16kHz MP3）</div>
+            <audio id="packAudio" controls style="display:none;"></audio>
+            <div id="noAudioHint" style="font-size:12px; color:var(--ink-muted);">无音频文件</div>
+          </div>
+
+          <div>
+            <div class="rail-section-title">2. 复制提示词到 Google AI Studio</div>
+            <div class="rail-actions">
+              <button class="ghost-btn" onclick="copyText(currentPack?.system_prompt, '已复制 System Prompt')">复制 System Prompt</button>
+              <button class="ghost-btn" onclick="copyText(currentPack?.user_prompt, '已复制 User Prompt')">复制 User Prompt</button>
+              <button class="ghost-btn" onclick="openPackFolder()">在访达中打开素材文件夹</button>
+              <a class="primary-btn" href="https://aistudio.google.com" target="_blank" rel="noopener">打开 Google AI Studio</a>
+            </div>
+          </div>
+
+          <div style="font-size:12px; color:var(--ink-muted); line-height:1.7;">
+            将左侧拼图与音频拖入 AI Studio 输入框，右侧 System instructions 粘贴 System Prompt，聊天框粘贴 User Prompt 并发送。
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- STEP 3: RENDER & REPORT VIEWER -->
+    <section class="view" id="view-3">
+      <h1 class="page-title serif">分镜拆解报告</h1>
+      <p class="page-desc">
+        粘贴 Google AI Studio 返回的 JSON（含代码块标记也可自动清洗），即时校验并导出为 Obsidian Markdown 笔记。
+      </p>
+
+      <div class="render-input-panel">
+        <label class="field-label" for="jsonInput">粘贴 AI Studio 返回的 JSON 内容</label>
+        <textarea
+          id="jsonInput"
+          class="textarea-input mono"
+          rows="7"
+          placeholder='{"schema_version": "1.0.0", ...}'
+        ></textarea>
+        <div class="render-controls">
+          <input
+            id="outputDirInput"
+            class="text-input"
+            style="flex:1; min-width:240px;"
+            type="text"
+            placeholder="本地 Obsidian 知识库目录（设置一次后自动记住）"
+          />
+          <button class="ghost-btn" type="button" onclick="pickObsidianFolder()">选择目录</button>
+          <button class="primary-btn" id="renderBtn" onclick="renderReport()">校验并生成报告</button>
+        </div>
+        <div id="renderStatus" style="margin-top:10px; font-size:13px; color:var(--ink-muted);"></div>
+      </div>
+
+      <div id="reportContainer" style="display:none;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+          <div>
+            <h2 class="serif" id="repTitle" style="font-size:28px; margin:0;"></h2>
+            <span class="mono" id="repCoverage" style="font-size:13px; color:var(--accent);"></span>
+          </div>
+          <button class="primary-btn" id="obsidianExportBtn" onclick="exportToObsidian()">一键导入 Obsidian</button>
+        </div>
+        <p id="repTone" style="color:var(--ink-muted); margin-top:8px;"></p>
+
+        <div class="metrics-strip">
+          <div>
+            <div class="metric-label">视频全长</div>
+            <div class="metric-val mono" id="mDuration">-</div>
+          </div>
+          <div>
+            <div class="metric-label">总镜头数</div>
+            <div class="metric-val mono" id="mShots">-</div>
+          </div>
+          <div>
+            <div class="metric-label">平均切镜频率</div>
+            <div class="metric-val mono" id="mAvg">-</div>
+          </div>
+          <div>
+            <div class="metric-label">前 30 秒钩子节奏</div>
+            <div class="metric-val mono" id="mHook">-</div>
+          </div>
+        </div>
+
+        <h3 class="section-heading serif">多幕叙事结构</h3>
+        <div class="acts-list" id="repActs"></div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:44px; margin-bottom:18px; flex-wrap:wrap; gap:12px;">
+          <h3 class="section-heading serif" style="margin:0;">逐场分镜拆解明细</h3>
+          <select id="shotFilter" class="text-input" style="width:auto; padding:6px 12px; font-size:13px;" onchange="filterShots()">
+            <option value="ALL">全部景别</option>
+            <option value="ECU">ECU 大特写</option>
+            <option value="CU">CU 特写</option>
+            <option value="MCU">MCU 中近景</option>
+            <option value="MS">MS 中景</option>
+            <option value="MLS">MLS 中全景</option>
+            <option value="LS">LS 全景</option>
+            <option value="ELS">ELS 远景</option>
+            <option value="GFX">GFX 图形动效</option>
+          </select>
+        </div>
+        <div class="shot-table-wrap">
+          <table class="shot-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>时间轴</th>
+                <th>景别</th>
+                <th>运镜与画面</th>
+                <th>台词与听觉特征</th>
+                <th>转场</th>
+                <th>剪辑意图</th>
+              </tr>
+            </thead>
+            <tbody id="repShotsBody"></tbody>
+          </table>
+        </div>
+
+        <h3 class="section-heading serif">可复用剪辑规则</h3>
+        <div class="rules-list" id="repRules"></div>
+      </div>
+    </section>
+
+    <!-- STEP 4: DEEPSEEK DISTILLATION -->
+    <section class="view" id="view-4">
+      <h1 class="page-title serif">博主方法论深度蒸馏</h1>
+      <p class="page-desc">
+        勾选 1 份或多份分镜报告，调用 DeepSeek 等大模型跨视频归纳博主的拍摄取景与剪辑手法，取其精华、去其糟粕，沉淀为你自己的拍摄剪辑 SOP。
+      </p>
+
+      <div class="pack-layout">
+        <div>
+          <div class="render-input-panel" style="margin-bottom:28px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+              <span class="field-label" style="margin:0;">1. 选择要参与分析的分镜报告（可多选）</span>
+              <button class="ghost-btn" style="padding:4px 10px; font-size:12px;" onclick="loadDistillReportList()">刷新列表</button>
+            </div>
+            <div id="distillReportChecklist" style="display:flex; flex-direction:column; gap:8px; max-height:240px; overflow-y:auto;"></div>
+          </div>
+
+          <div class="render-input-panel">
+            <span class="field-label">2. 选择蒸馏模式</span>
+            <div class="style-grid" style="grid-template-columns: repeat(3, 1fr); margin-bottom:20px;" id="distillModeGrid">
+              <button type="button" class="style-option active" data-mode="creator_playbook">
+                <div class="style-option-name">博主风格圣经</div>
+                <div class="style-option-desc">归纳同一博主的取景、节奏与套路</div>
+              </button>
+              <button type="button" class="style-option" data-mode="cross_fusion">
+                <div class="style-option-name">跨博主融合 SOP</div>
+                <div class="style-option-desc">多博主对比，取精华去糟粕</div>
+              </button>
+              <button type="button" class="style-option" data-mode="single_review">
+                <div class="style-option-name">单片深度复盘</div>
+                <div class="style-option-desc">拆解亮点、槽点与仿拍建议</div>
+              </button>
+            </div>
+
+            <div style="display:grid; grid-template-columns: 1fr 2fr; gap:12px; margin-bottom:16px;">
+              <div>
+                <label class="field-label" for="creatorNameInput">博主名称（可选）</label>
+                <input id="creatorNameInput" class="text-input" type="text" placeholder="如：Johnny Harris" />
+              </div>
+              <div>
+                <label class="field-label" for="customInstructionInput">补充要求（可选）</label>
+                <input id="customInstructionInput" class="text-input" type="text" placeholder="如：重点分析他的开篇 15 秒转场与 BGM 配合" />
+              </div>
+            </div>
+
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+              <span id="distillStatus" style="font-size:13px; color:var(--ink-muted);">使用右上角「模型设置」中配置的大模型（默认 DeepSeek）</span>
+              <button class="primary-btn" id="distillBtn" onclick="runDistill()">开始深度蒸馏</button>
+            </div>
+          </div>
+
+          <div id="distillResultBox" style="display:none; margin-top:32px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:12px;">
+              <h2 class="serif" id="distillResultTitle" style="margin:0; font-size:24px;"></h2>
+              <div style="display:flex; gap:10px;">
+                <button class="ghost-btn" onclick="copyText(currentDistillMarkdown, '已复制分析报告')">复制全文</button>
+                <button class="primary-btn" onclick="exportDistillToObsidian()">一键导入 Obsidian</button>
+              </div>
+            </div>
+            <div id="distillResultBody" class="md-body"></div>
+          </div>
+        </div>
+
+        <aside class="rail">
+          <div>
+            <div class="rail-section-title">工作流说明</div>
+            <div style="font-size:13px; color:var(--ink-muted); line-height:1.8;">
+              1. 先用前 3 步把多位博主的代表作拆成标准分镜报告。<br/>
+              2. 在左侧勾选同一博主的全部报告，生成他的《风格圣经》。<br/>
+              3. 勾选多位博主的报告，用「跨博主融合 SOP」提炼属于你自己的拍摄与剪辑手册。
+            </div>
+          </div>
+          <button class="ghost-btn" onclick="openSettingsModal()">配置 DeepSeek / 大模型 API</button>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <!-- Model Settings Modal -->
+  <div class="drawer-backdrop" id="settingsBackdrop" onclick="closeSettingsModal()">
+    <div class="drawer" onclick="event.stopPropagation()">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:24px;">
+        <h2 class="serif" style="margin:0; font-size:20px;">大模型与导出设置</h2>
+        <button class="ghost-btn" onclick="closeSettingsModal()">关闭</button>
+      </div>
+
+      <div style="display:flex; gap:8px; margin-bottom:20px; flex-wrap:wrap;">
+        <button class="ghost-btn" style="font-size:12px; padding:4px 10px;" onclick="applyPreset('https://api.deepseek.com', 'deepseek-chat')">DeepSeek-V3</button>
+        <button class="ghost-btn" style="font-size:12px; padding:4px 10px;" onclick="applyPreset('https://api.deepseek.com', 'deepseek-reasoner')">DeepSeek-R1</button>
+        <button class="ghost-btn" style="font-size:12px; padding:4px 10px;" onclick="applyPreset('https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-plus')">通义千问</button>
+      </div>
+
+      <div style="display:flex; flex-direction:column; gap:16px;">
+        <div>
+          <label class="field-label" for="cfgBaseUrl">API Base URL（OpenAI 兼容格式）</label>
+          <input id="cfgBaseUrl" class="text-input mono" type="text" placeholder="https://api.deepseek.com" />
+        </div>
+        <div>
+          <label class="field-label" for="cfgApiKey">API Key（仅保存在本地）</label>
+          <input id="cfgApiKey" class="text-input mono" type="password" placeholder="sk-..." />
+        </div>
+        <div>
+          <label class="field-label" for="cfgModel">模型名称</label>
+          <input id="cfgModel" class="text-input mono" type="text" placeholder="deepseek-chat" />
+        </div>
+        <div style="padding-top:12px; border-top:1px solid var(--border);">
+          <button class="primary-btn" style="width:100%;" onclick="saveModelSettings()">保存配置</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- History Drawer -->
+  <div class="drawer-backdrop" id="drawerBackdrop" onclick="closeDrawer(event)">
+    <div class="drawer" onclick="event.stopPropagation()">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:24px;">
+        <h2 class="serif" style="margin:0; font-size:20px;">本地历史记录</h2>
+        <button class="ghost-btn" onclick="closeDrawer()">关闭</button>
+      </div>
+
+      <div class="field-label">已生成的素材包（点击进入 Step 2）</div>
+      <div class="drawer-list" id="drawerPacks"></div>
+
+      <div class="field-label" style="margin-top:28px;">已渲染的分镜报告（点击进入 Step 3）</div>
+      <div class="drawer-list" id="drawerReports"></div>
+    </div>
+  </div>
+
+  <!-- Lightbox -->
+  <div class="lightbox" id="lightbox" onclick="this.classList.remove('open')">
+    <img id="lightboxImg" src="" alt="Storyboard Grid Preview" />
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    let selectedStyle = "explainer_doc";
+    let selectedDistillMode = "creator_playbook";
+    let selectedFile = null;
+    let currentPack = null;
+    let currentReport = null;
+    let currentDistillTitle = "";
+    let currentDistillMarkdown = "";
+
+    // Theme management
+    function applyTheme(theme) {
+      document.documentElement.setAttribute("data-theme", theme);
+      localStorage.setItem("framemind_theme", theme);
+      document.getElementById("themeToggle").textContent = theme === "dark" ? "浅色模式" : "深色模式";
+    }
+    function toggleTheme() {
+      const cur = document.documentElement.getAttribute("data-theme") || "dark";
+      applyTheme(cur === "dark" ? "light" : "dark");
+    }
+    applyTheme(localStorage.getItem("framemind_theme") || "dark");
+
+    function showToast(msg) {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.classList.add("show");
+      setTimeout(() => t.classList.remove("show"), 2200);
+    }
+
+    function switchStep(step) {
+      document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
+      document.querySelectorAll(".step-btn").forEach(b => b.classList.remove("active"));
+      document.getElementById(`view-${step}`).classList.add("active");
+      document.querySelector(`.step-btn[data-step="${step}"]`).classList.add("active");
+      if (step === 4) loadDistillReportList();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    function formatMs(ms) {
+      const s = Math.max(0, ms) / 1000;
+      const m = Math.floor(s / 60);
+      const rem = (s - m * 60).toFixed(1).padStart(4, "0");
+      return `${String(m).padStart(2, "0")}:${rem}`;
+    }
+
+    // Style selection
+    document.querySelectorAll(".style-option").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".style-option").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        selectedStyle = btn.dataset.style;
+      });
+    });
+
+    // Drag & Drop
+    const dropzone = document.getElementById("dropzone");
+    const fileInput = document.getElementById("fileInput");
+    dropzone.addEventListener("dragover", e => { e.preventDefault(); dropzone.classList.add("dragover"); });
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+    dropzone.addEventListener("drop", e => {
+      e.preventDefault();
+      dropzone.classList.remove("dragover");
+      if (e.dataTransfer.files.length) {
+        selectedFile = e.dataTransfer.files[0];
+        document.getElementById("dropzoneTitle").textContent = `已选择：${selectedFile.name}`;
+      }
+    });
+    fileInput.addEventListener("change", () => {
+      if (fileInput.files.length) {
+        selectedFile = fileInput.files[0];
+        document.getElementById("dropzoneTitle").textContent = `已选择：${selectedFile.name}`;
+      }
+    });
+
+    async function startPack() {
+      const sourceText = document.getElementById("sourceInput").value.trim();
+      const skipWhisper = document.getElementById("skipWhisper").checked;
+      if (!selectedFile && !sourceText) {
+        showToast("请先拖入视频文件或输入链接/路径");
+        return;
+      }
+
+      const btn = document.getElementById("startPackBtn");
+      const box = document.getElementById("progressBox");
+      const msg = document.getElementById("progressMessage");
+      const fill = document.getElementById("progressFill");
+      btn.disabled = true;
+      box.classList.add("visible");
+      msg.textContent = "正在提交预处理任务...";
+      fill.style.width = "10%";
+
+      try {
+        let res;
+        if (selectedFile && !sourceText) {
+          const fd = new FormData();
+          fd.append("file", selectedFile);
+          fd.append("style_focus", selectedStyle);
+          fd.append("skip_whisper", String(skipWhisper));
+          res = await fetch("/api/pack/upload", { method: "POST", body: fd });
+        } else {
+          res = await fetch("/api/pack/source", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ source: sourceText, style_focus: selectedStyle, skip_whisper: skipWhisper }),
+          });
+        }
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "提交失败");
+
+        const poll = setInterval(async () => {
+          const r = await fetch(`/api/tasks/${data.task_id}`);
+          const t = await r.json();
+          msg.textContent = t.message || "处理中...";
+          fill.style.width = `${Math.min(100, (t.step || 1) * 25)}%`;
+          if (t.status === "done") {
+            clearInterval(poll);
+            btn.disabled = false;
+            showToast("预处理完成");
+            await loadPack(t.pack_name);
+            switchStep(2);
+          } else if (t.status === "error") {
+            clearInterval(poll);
+            btn.disabled = false;
+            msg.textContent = `处理失败：${t.message}`;
+          }
+        }, 1200);
+      } catch (err) {
+        btn.disabled = false;
+        msg.textContent = `出错：${err.message}`;
+      }
+    }
+
+    async function loadPack(packName) {
+      const res = await fetch(`/api/packs/${encodeURIComponent(packName)}`);
+      if (!res.ok) return;
+      currentPack = await res.json();
+      document.getElementById("packTitle").textContent = currentPack.title;
+      document.getElementById("packSubtitle").textContent = `${currentPack.grids.length} 张 3x3 故事板拼图 · ${currentPack.local_path}`;
+
+      const gallery = document.getElementById("galleryGrid");
+      gallery.innerHTML = "";
+      currentPack.grids.forEach((url, idx) => {
+        const div = document.createElement("div");
+        div.className = "grid-frame";
+        div.innerHTML = `<img src="${url}" alt="Grid ${idx + 1}" loading="lazy" /><div class="grid-caption mono">Grid ${String(idx + 1).padStart(2, "0")}</div>`;
+        div.onclick = () => {
+          document.getElementById("lightboxImg").src = url;
+          document.getElementById("lightbox").classList.add("open");
+        };
+        gallery.appendChild(div);
+      });
+
+      const audio = document.getElementById("packAudio");
+      const noAudio = document.getElementById("noAudioHint");
+      if (currentPack.audio_url) {
+        audio.src = currentPack.audio_url;
+        audio.style.display = "block";
+        noAudio.style.display = "none";
+      } else {
+        audio.style.display = "none";
+        noAudio.style.display = "block";
+      }
+
+      document.getElementById("jsonInput").value = currentPack.raw_result || "";
+    }
+
+    async function copyText(text, successMsg) {
+      if (!text) { showToast("暂无可复制内容"); return; }
+      await navigator.clipboard.writeText(text);
+      showToast(successMsg);
+    }
+
+    async function openPackFolder() {
+      if (!currentPack) return;
+      await fetch(`/api/packs/${encodeURIComponent(currentPack.name)}/open-folder`, { method: "POST" });
+      showToast("已在访达中打开素材文件夹");
+    }
+
+    async function renderReport() {
+      const rawText = document.getElementById("jsonInput").value;
+      const outputDir = document.getElementById("outputDirInput").value.trim() || null;
+      const status = document.getElementById("renderStatus");
+      status.textContent = "正在校验并导出...";
+      try {
+        const res = await fetch("/api/render", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            raw_text: rawText,
+            output_dir: outputDir,
+            pack_name: currentPack ? currentPack.name : null,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "校验失败");
+        const rawNote = data.raw_result_path ? ` · 已同步备份 ${data.raw_result_path}` : "";
+        status.textContent = `已导出 Markdown：${data.md_path}${rawNote}`;
+        displayReport(data.report, data.coverage_pct);
+        showToast("分镜报告已生成");
+      } catch (err) {
+        status.textContent = err.message;
+      }
+    }
+
+    function displayReport(rep, coveragePct) {
+      currentReport = rep;
+      document.getElementById("reportContainer").style.display = "block";
+      document.getElementById("repTitle").textContent = rep.metadata.title;
+      document.getElementById("repCoverage").textContent = `时序覆盖率 ${coveragePct}%`;
+      document.getElementById("repTone").textContent = rep.metadata.audiovisual_tone;
+
+      document.getElementById("mDuration").textContent = formatMs(rep.metadata.duration_ms);
+      document.getElementById("mShots").textContent = `${rep.metadata.total_shots}`;
+      document.getElementById("mAvg").textContent = `${(rep.metadata.avg_shot_duration_ms / 1000).toFixed(1)}s`;
+      document.getElementById("mHook").textContent = `${(rep.pacing_metrics.hook_avg_shot_ms / 1000).toFixed(1)}s`;
+
+      const actsEl = document.getElementById("repActs");
+      actsEl.innerHTML = rep.narrative_structure.map(a => `
+        <div class="act-item">
+          <div class="act-title">${a.act_name}</div>
+          <div class="act-time mono">${formatMs(a.start_ms)} – ${formatMs(a.end_ms)}</div>
+          <div style="font-size:13px; color:var(--ink-muted);">${a.summary}</div>
+        </div>
+      `).join("");
+
+      filterShots();
+
+      const rulesEl = document.getElementById("repRules");
+      rulesEl.innerHTML = rep.reusable_rules.map((r, i) => `
+        <div class="rule-item">
+          <div style="font-weight:500; margin-bottom:4px;">${i + 1}. ${r.rule_name}</div>
+          <div style="font-size:13px; color:var(--ink-muted); margin-bottom:4px;">触发条件：${r.trigger_condition}</div>
+          <div style="font-size:13px;">${r.action_description}</div>
+        </div>
+      `).join("");
+    }
+
+    const SHOT_SIZE_LABELS = {
+      ECU: "大特写 (ECU)",
+      CU: "特写 (CU)",
+      MCU: "中近景 (MCU)",
+      MS: "中景 (MS)",
+      MLS: "中全景 (MLS)",
+      LS: "全景 (LS)",
+      ELS: "远景 (ELS)",
+      GFX: "图形动效 (GFX)",
+      UNKNOWN: "未知 (UNKNOWN)",
+    };
+
+    function filterShots() {
+      if (!currentReport) return;
+      const val = document.getElementById("shotFilter").value;
+      const shots = val === "ALL" ? currentReport.shots : currentReport.shots.filter(s => s.shot_size === val);
+      document.getElementById("repShotsBody").innerHTML = shots.map(s => `
+        <tr>
+          <td class="mono" style="color:var(--ink-muted);">${s.shot_id}</td>
+          <td class="mono" style="white-space:nowrap;">${formatMs(s.start_ms)} – ${formatMs(s.end_ms)}</td>
+          <td style="white-space:nowrap;"><span class="shot-badge">${SHOT_SIZE_LABELS[s.shot_size] || s.shot_size}</span></td>
+          <td>
+            <div style="color:var(--accent); font-size:12px; margin-bottom:2px;">${s.camera_movement}</div>
+            <div>${s.visual_description}</div>
+            ${s.on_screen_text ? `<div style="font-size:12px; color:var(--ink-muted); margin-top:4px;">屏幕文字：${s.on_screen_text}</div>` : ""}
+          </td>
+          <td>${s.dialogue_and_audio}</td>
+          <td style="white-space:nowrap; color:var(--ink-muted);">${s.transition_in}</td>
+          <td style="color:var(--ink-muted);">${s.editing_intent}</td>
+        </tr>
+      `).join("");
+    }
+
+    async function openDrawer() {
+      document.getElementById("drawerBackdrop").classList.add("open");
+      const [packsRes, repsRes] = await Promise.all([fetch("/api/packs"), fetch("/api/reports")]);
+      const packs = await packsRes.json();
+      const reps = await repsRes.json();
+
+      document.getElementById("drawerPacks").innerHTML = packs.length
+        ? packs.map(p => `
+            <button class="drawer-item" onclick="loadPack('${p.name}'); closeDrawer(); switchStep(2);">
+              <div style="font-weight:500;">${p.title}</div>
+              <div style="font-size:12px; color:var(--ink-muted);">${p.grid_count} 张拼图 ${p.has_audio ? "· 含音频" : ""}</div>
+            </button>
+          `).join("")
+        : `<div style="font-size:13px; color:var(--ink-muted);">暂无素材包</div>`;
+
+      document.getElementById("drawerReports").innerHTML = reps.length
+        ? reps.map(r => `
+            <button class="drawer-item" onclick="loadSavedReport('${r.filename}'); closeDrawer(); switchStep(3);">
+              <div style="font-weight:500;">${r.title}</div>
+              <div style="font-size:12px; color:var(--ink-muted);">${r.total_shots} 个镜头 · ${formatMs(r.duration_ms)}</div>
+            </button>
+          `).join("")
+        : `<div style="font-size:13px; color:var(--ink-muted);">暂无已渲染报告</div>`;
+    }
+
+    function closeDrawer() {
+      document.getElementById("drawerBackdrop").classList.remove("open");
+    }
+
+    async function loadSavedReport(filename) {
+      const res = await fetch(`/api/reports/${encodeURIComponent(filename)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      document.getElementById("jsonInput").value = JSON.stringify(data.report, null, 2);
+      displayReport(data.report, data.coverage_pct);
+      document.getElementById("renderStatus").textContent = `已加载本地报告：${data.md_path || data.json_path}`;
+    }
+
+    async function loadSettings() {
+      try {
+        const res = await fetch("/api/settings");
+        if (!res.ok) return;
+        const s = await res.json();
+        if (s.obsidian_dir) document.getElementById("outputDirInput").value = s.obsidian_dir;
+        if (s.llm_base_url) document.getElementById("cfgBaseUrl").value = s.llm_base_url;
+        if (s.llm_api_key) document.getElementById("cfgApiKey").value = s.llm_api_key;
+        if (s.llm_model) document.getElementById("cfgModel").value = s.llm_model;
+      } catch (_) {}
+    }
+
+    function openSettingsModal() {
+      loadSettings();
+      document.getElementById("settingsBackdrop").classList.add("open");
+    }
+
+    function closeSettingsModal() {
+      document.getElementById("settingsBackdrop").classList.remove("open");
+    }
+
+    function applyPreset(url, model) {
+      document.getElementById("cfgBaseUrl").value = url;
+      document.getElementById("cfgModel").value = model;
+    }
+
+    async function saveModelSettings() {
+      const res = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          llm_base_url: document.getElementById("cfgBaseUrl").value,
+          llm_api_key: document.getElementById("cfgApiKey").value,
+          llm_model: document.getElementById("cfgModel").value,
+        }),
+      });
+      if (res.ok) {
+        showToast("模型配置已保存到本地");
+        closeSettingsModal();
+      }
+    }
+
+    document.querySelectorAll("#distillModeGrid .style-option").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("#distillModeGrid .style-option").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        selectedDistillMode = btn.dataset.mode;
+      });
+    });
+
+    async function loadDistillReportList() {
+      const container = document.getElementById("distillReportChecklist");
+      const res = await fetch("/api/reports");
+      const reps = await res.json();
+      if (!reps.length) {
+        container.innerHTML = `<div style="font-size:13px; color:var(--ink-muted);">暂无已渲染的分镜报告，请先在「3. 分镜报告」中生成至少一份报告。</div>`;
+        return;
+      }
+      container.innerHTML = reps.map((r, idx) => `
+        <label class="checkbox-label" style="padding:10px 12px; border:1px solid var(--border); border-radius:6px; background:var(--bg); color:var(--ink);">
+          <input type="checkbox" class="distill-report-cb" value="${r.filename}" ${idx === 0 ? "checked" : ""} />
+          <span style="font-weight:500;">${r.title}</span>
+          <span class="mono" style="margin-left:auto; font-size:12px; color:var(--ink-muted);">${r.total_shots} 镜 · ${formatMs(r.duration_ms)}</span>
+        </label>
+      `).join("");
+    }
+
+    async function runDistill() {
+      const checked = Array.from(document.querySelectorAll(".distill-report-cb:checked")).map(cb => cb.value);
+      if (!checked.length) {
+        showToast("请至少勾选 1 份分镜报告");
+        return;
+      }
+      const btn = document.getElementById("distillBtn");
+      const status = document.getElementById("distillStatus");
+      btn.disabled = true;
+      status.textContent = `正在调用大模型深度分析 ${checked.length} 份报告，请稍候（约 15–40 秒）...`;
+
+      try {
+        const res = await fetch("/api/analyze/distill", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            report_filenames: checked,
+            mode: selectedDistillMode,
+            creator_name: document.getElementById("creatorNameInput").value,
+            custom_instruction: document.getElementById("customInstructionInput").value,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "分析失败");
+        currentDistillTitle = data.title;
+        currentDistillMarkdown = data.markdown;
+        document.getElementById("distillResultTitle").textContent = data.title;
+        document.getElementById("distillResultBody").innerHTML = renderMarkdownToHtml(data.markdown);
+        document.getElementById("distillResultBox").style.display = "block";
+        status.textContent = `分析完成（模型：${data.model}）`;
+        showToast("深度蒸馏完成");
+      } catch (err) {
+        status.textContent = err.message;
+        showToast(err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function exportDistillToObsidian() {
+      if (!currentDistillMarkdown) return;
+      let dir = document.getElementById("outputDirInput").value.trim();
+      if (!dir) {
+        await pickObsidianFolder();
+        dir = document.getElementById("outputDirInput").value.trim();
+      }
+      const res = await fetch("/api/export/markdown", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: currentDistillTitle || "分镜深度分析报告",
+          markdown_content: currentDistillMarkdown,
+          obsidian_dir: dir || null,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        document.getElementById("distillStatus").textContent = `已导入：${data.md_path}`;
+        showToast("已一键导入 Obsidian 知识库");
+      } else {
+        showToast(data.detail || "导入失败");
+      }
+    }
+
+    async function pickObsidianFolder() {
+      try {
+        const res = await fetch("/api/pick-folder", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "选择目录失败");
+        if (data.path) {
+          document.getElementById("outputDirInput").value = data.path;
+          showToast("已记住 Obsidian 目录");
+        }
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    async function exportToObsidian() {
+      if (!currentReport) {
+        showToast("请先生成或加载一份分镜报告");
+        return;
+      }
+      let dir = document.getElementById("outputDirInput").value.trim();
+      if (!dir) {
+        await pickObsidianFolder();
+        dir = document.getElementById("outputDirInput").value.trim();
+        if (!dir) return;
+      } else {
+        await fetch("/api/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ obsidian_dir: dir }),
+        });
+      }
+      try {
+        const res = await fetch("/api/export/obsidian", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ report: currentReport, obsidian_dir: dir }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "导入失败");
+        document.getElementById("renderStatus").textContent = `已导入 Obsidian：${data.md_path}`;
+        showToast("已一键导入 Obsidian 知识库");
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    function renderMarkdownToHtml(md) {
+      const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      const inline = (s) => esc(s)
+        .replace(/`([^`]+)`/g, "<code>$1</code>")
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/\*([^*]+)\*/g, "<em>$1</em>");
+
+      const lines = md.replace(/\r\n/g, "\n").split("\n");
+      let html = "";
+      let i = 0;
+
+      while (i < lines.length) {
+        const line = lines[i];
+
+        // Code block
+        if (line.trim().startsWith("```")) {
+          i++;
+          const codeLines = [];
+          while (i < lines.length && !lines[i].trim().startsWith("```")) {
+            codeLines.push(esc(lines[i]));
+            i++;
+          }
+          i++;
+          html += `<pre><code>${codeLines.join("\n")}</code></pre>`;
+          continue;
+        }
+
+        // Table
+        if (line.trim().startsWith("|") && i + 1 < lines.length && /^\s*\|[\s:-]+\|/.test(lines[i + 1])) {
+          const splitRow = (r) => r.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim());
+          const headers = splitRow(line);
+          i += 2;
+          const rows = [];
+          while (i < lines.length && lines[i].trim().startsWith("|")) {
+            rows.push(splitRow(lines[i]));
+            i++;
+          }
+          html += `<table><thead><tr>${headers.map(h => `<th>${inline(h)}</th>`).join("")}</tr></thead><tbody>` +
+            rows.map(r => `<tr>${r.map(c => `<td>${inline(c)}</td>`).join("")}</tr>`).join("") +
+            `</tbody></table>`;
+          continue;
+        }
+
+        // Heading
+        const hMatch = line.match(/^(#{1,4})\s+(.*)$/);
+        if (hMatch) {
+          const lvl = hMatch[1].length;
+          html += `<h${lvl}>${inline(hMatch[2])}</h${lvl}>`;
+          i++;
+          continue;
+        }
+
+        // HR
+        if (/^\s*---+\s*$/.test(line)) {
+          html += "<hr />";
+          i++;
+          continue;
+        }
+
+        // Blockquote
+        if (line.trim().startsWith(">")) {
+          const bqLines = [];
+          while (i < lines.length && lines[i].trim().startsWith(">")) {
+            bqLines.push(inline(lines[i].replace(/^\s*>\s?/, "")));
+            i++;
+          }
+          html += `<blockquote>${bqLines.join("<br />")}</blockquote>`;
+          continue;
+        }
+
+        // Unordered list
+        if (/^\s*[-*]\s+/.test(line)) {
+          const items = [];
+          while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+            const itemText = lines[i].replace(/^\s*[-*]\s+/, "")
+              .replace(/^\[ \]\s*/, "☐ ")
+              .replace(/^\[x\]\s*/i, "☑ ");
+            items.push(`<li>${inline(itemText)}</li>`);
+            i++;
+          }
+          html += `<ul>${items.join("")}</ul>`;
+          continue;
+        }
+
+        // Ordered list
+        if (/^\s*\d+\.\s+/.test(line)) {
+          const items = [];
+          while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+            items.push(`<li>${inline(lines[i].replace(/^\s*\d+\.\s+/, ""))}</li>`);
+            i++;
+          }
+          html += `<ol>${items.join("")}</ol>`;
+          continue;
+        }
+
+        // Blank line
+        if (!line.trim()) {
+          i++;
+          continue;
+        }
+
+        // Paragraph
+        const pLines = [];
+        while (
+          i < lines.length &&
+          lines[i].trim() &&
+          !/^(#{1,4}\s|```|\||>|---|\s*[-*]\s|\s*\d+\.\s)/.test(lines[i])
+        ) {
+          pLines.push(inline(lines[i]));
+          i++;
+        }
+        html += `<p>${pLines.join("<br />")}</p>`;
+      }
+      return html;
+    }
+
+    loadSettings();
+  </script>
+</body>
+</html>

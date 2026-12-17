@@ -1,75 +1,83 @@
-# Storyboard Analyzer（AI 镜头语言与分镜拆解工具）
+# FrameMind — Storyboard Analyzer（AI 镜头语言与分镜拆解工具）
 
-无需接入任何大模型 API Key，采用 **“本地自动化预处理 → Google AI Studio 网页版推理 → 本地结构化归档”** 的零门槛闭环，将本地视频或在线视频（B站 / YouTube）一键拆解为 Obsidian 分镜报告与标准 JSON。
+面向自媒体创作者与剪辑师的**「视听语言逆向工程与方法论蒸馏」**工具：
+1. **单视频拉片（零 API）**：本地自动预处理（切镜 + 3x3 带时间戳拼图 + 16kHz 压缩音频 + 字幕/Whisper）→ 拖入 **Google AI Studio 网页版** → 本地校验渲染为 **Obsidian Markdown 报告** 与 **标准 JSON**。
+2. **博主方法论深度蒸馏（DeepSeek）**：勾选同一博主或多位博主的多份分镜报告，调用 **DeepSeek V3 / R1**（或任意 OpenAI 兼容模型）跨视频提炼《博主拍摄与剪辑圣经》与《个人专属拍摄剪辑 SOP》，一键导入 Obsidian。
 
-## 快速安装
+---
 
-前置依赖：Python 3.10+、系统已安装 `ffmpeg`（macOS: `brew install ffmpeg`）。
+## 快速启动
 
+前置依赖：Python 3.10+（推荐 3.12）、系统已安装 `ffmpeg`（macOS: `brew install ffmpeg`）。
+
+### 方式一：可视化 Web 工作台（最推荐）
 ```bash
-python3.12 -m venv .venv
-source .venv/bin/activate
-pip install -e ".[dev]"
-
-# 可选：如果需要本地无字幕转文字（Whisper）
-# pip install -e ".[whisper]"
-# Apple Silicon Mac 可选安装 Metal 加速：
-# pip install -e ".[mlx]"
+./run_web.sh
 ```
+首次运行会自动创建 `.venv` 并安装依赖，启动后访问：
+* **主工作台**：`http://127.0.0.1:8000/`（支持深色 OLED / 浅色画廊双主题切换）
+* **功能与帮助手册**：`http://127.0.0.1:8000/guide`
 
-## 使用方式
-
-### 方式一：使用一键脚本 `./run.sh`（最推荐）
-无需手动激活虚拟环境，直接传视频路径或 URL 即可：
+### 方式二：命令行一键脚本 `./run.sh`
 ```bash
 # 1. 预处理本地视频（默认 explainer_doc 风格）
 ./run.sh /你的/视频路径.mp4
 
-# 2. 指定风格（例如 travel_vlog）
+# 2. 指定风格（如 travel_vlog）
 ./run.sh /你的/视频路径.mp4 travel_vlog
 
-# 3. 预处理在线视频（B站 / YouTube）
-./run.sh "https://www.bilibili.com/video/BVxxxx" travel_vlog
+# 3. 预处理在线视频（B站 / YouTube，记得加双引号）
+./run.sh "https://www.youtube.com/watch?v=xxxx" explainer_doc
 
 # 4. 将 AI Studio 网页版返回的 JSON 渲染为 Obsidian 报告
 ./run.sh ./output/你的视频_pack/raw_result.json
 ```
 
-### 内置 4 种风格（`--style` / `./run.sh` 第二个参数）
+---
+
+## 核心功能一览
+
+* **四步可视化闭环**：`1. 导入素材` → `2. 协作打包` → `3. 分镜报告` → `4. 深度蒸馏`。
+* **本地 + 全网视频接入**：支持 MP4/MOV/MKV 及 YouTube/B站链接（`yt-dlp` 字幕 429 自动容错降级）；`explainer_doc` 自动拉取 720p，其余 480p。
+* **断点缓存与边界转场检测**：基于文件指纹缓存在 `temp_workspace/`，换风格秒出包；切镜点 ±2 帧亮度检测自动识别白闪/黑场转场。
+* **Pydantic 强契约 + 截断 JSON 自动修复**：自动剥离代码块标记；长视频输出被中途截断时自动修复补全结构，并计算时序覆盖率。
+* **中英文双语景别 + `raw_result.json` 自动归档**：Web 表格与 Obsidian Markdown 均显示双语景别（如 `特写 (CU)`、`中景 (MS)`），渲染时自动备份 `raw_result.json` 到对应 `*_pack/` 并支持历史记录一键回显。
+* **一键导入本地 Obsidian**：支持 macOS 原生弹窗选择仓库目录并持久化保存（`.framemind_settings.json`，已加入 `.gitignore`）。
+* **DeepSeek V3 / R1 深度蒸馏**：支持「单片复盘」、「博主风格圣经」、「跨博主融合 SOP」三种模式，结果支持 Markdown 富文本预览与一键导入 Obsidian。
+
+---
+
+## 内置 4 种镜头语言风格（`--style`）
 
 | 风格参数 | 适用类型 | AI 重点拆解维度 |
 | :--- | :--- | :--- |
-| **`explainer_doc`**（默认） | 知识解说 / 深度纪录片（如 Johnny Harris） | 信息密度、地图/图表屏幕文字、前 30 秒悬念钩子、重音与音效打点 |
+| **`explainer_doc`**（默认） | 知识解说 / 深度纪录片 | 信息密度、地图/图表屏幕文字、前 30 秒悬念钩子、重音与音效打点 |
 | **`travel_vlog`** | 旅行 / 生活 Vlog | 景别呼吸感（远→中→特）、环境音与 BGM 情绪转折、卡点切镜与转场 |
 | **`talking_head`** | 口播 / 访谈 / 知识 IP | 单镜最长耐受时长、跳切/推镜/B-roll 打破视觉疲劳、台词重音与花字 |
 | **`cinematic`** | 电影感叙事短片 / 旅拍大片 | 构图与光影对比、运镜轨迹、留白呼吸感、声音桥（J-cut / L-cut） |
 
-> 风格提示词模板位于 `src/storyboard_analyzer/prompts/styles/`，可随时按需微调或扩展。
+---
 
-### 方式二：直接使用 `storyboard` CLI 命令
+## 工程目录结构
 
-### 1. 本地/在线视频一键打包（给 Google AI Studio 网页版用）
-```bash
-# 本地视频
-storyboard pack --source "./demo.mp4" --style explainer_doc --output "./output"
-
-# 在线视频（B站 / YouTube）
-storyboard pack --source "https://www.bilibili.com/video/BVxxxx" --style travel_vlog
-```
-运行后会在 `./output/<视频名>_pack/` 生成：
-- `grids/`：3x3 带时间戳故事板拼图
-- `audio.mp3`：16kHz 压缩原生音频
-- `01_system_prompt.md` 与 `02_user_prompt.md`：组装好的提示词与逐字稿
-- `README_操作指引.txt`
-
-### 2. 公开 YouTube 短视频极速模式
-直接导出标准 System Prompt，去 `https://aistudio.google.com` 粘贴 YouTube 链接即可：
-```bash
-storyboard prompt --style explainer_doc --output "./system_prompt.md"
-```
-
-### 3. 将网页版返回的 JSON 渲染为 Obsidian 报告
-把 Google AI Studio 生成的 JSON 保存为 `raw_result.json` 后运行：
-```bash
-storyboard render --input "./output/demo_pack/raw_result.json" --output "./output"
+```text
+FrameMind/
+├── run.sh / run_web.sh             # 命令行 / Web 工作台一键启动脚本
+├── pyproject.toml                  # 依赖配置与 CLI 注册
+├── src/storyboard_analyzer/
+│   ├── cli.py                      # Typer CLI（pack / prompt / render / web）
+│   ├── config.py                   # 硬件探测（Apple Silicon / CUDA / CPU）与默认配置
+│   ├── schemas.py                  # Pydantic 1.0.0 毫秒级数据契约
+│   ├── cache.py                    # Content Hash 断点缓存
+│   ├── ingestor.py                 # 本地校验与 yt-dlp 在线拉取
+│   ├── preprocessor.py             # 切镜、边界转场、3x3 拼图、压缩音频、Whisper
+│   ├── packer.py                   # Google AI Studio 拖放包组装
+│   ├── exporter.py                 # JSON 清洗、截断修复、双语景别与 Obsidian 导出
+│   ├── prompts/                    # System Prompt 与 4 套风格模板
+│   └── web/
+│       ├── server.py               # FastAPI 后端（打包、渲染、Obsidian、DeepSeek 蒸馏）
+│       └── static/
+│           ├── index.html          # 极简双主题 Web 工作台
+│           └── guide.html          # 项目功能与帮助手册（/guide）
+└── tests/test_pipeline.py          # 单元测试
 ```

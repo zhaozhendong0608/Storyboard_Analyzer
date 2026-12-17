@@ -11,6 +11,18 @@ from .schemas import StoryboardReport, format_ms
 
 _CODE_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*\})\s*```", re.DOTALL)
 
+SHOT_SIZE_LABELS: dict[str, str] = {
+    "ECU": "大特写 (ECU)",
+    "CU": "特写 (CU)",
+    "MCU": "中近景 (MCU)",
+    "MS": "中景 (MS)",
+    "MLS": "中全景 (MLS)",
+    "LS": "全景 (LS)",
+    "ELS": "远景 (ELS)",
+    "GFX": "图形动效 (GFX)",
+    "UNKNOWN": "未知 (UNKNOWN)",
+}
+
 
 def extract_json_payload(raw_text: str) -> str:
     """Strip markdown code fences or surrounding prose to recover the JSON object."""
@@ -25,10 +37,47 @@ def extract_json_payload(raw_text: str) -> str:
     return text
 
 
+def _repair_truncated_json(text: str) -> str:
+    """Best-effort repair when an LLM hits max output tokens mid-way through `shots`."""
+    # Find the last complete shot object ending with `}` before truncation
+    last_brace = text.rfind("}")
+    if last_brace == -1:
+        return text
+    candidate = text[: last_brace + 1].rstrip().rstrip(",")
+    # Try closing `shots` array and top-level object with empty reusable_rules if missing
+    if '"reusable_rules"' not in candidate:
+        return candidate + '], "reusable_rules": []}'
+    # Otherwise close any unclosed brackets/braces in reverse order
+    stack: list[str] = []
+    in_str = False
+    escape = False
+    for ch in candidate:
+        if escape:
+            escape = False
+            continue
+        if ch == "\\" and in_str:
+            escape = True
+            continue
+        if ch == '"':
+            in_str = not in_str
+            continue
+        if in_str:
+            continue
+        if ch in "{[":
+            stack.append("}" if ch == "{" else "]")
+        elif ch in "}]" and stack and stack[-1] == ch:
+            stack.pop()
+    return candidate + "".join(reversed(stack))
+
+
 def parse_report_from_text(raw_text: str) -> StoryboardReport:
     """Clean and validate raw JSON text from Google AI Studio into StoryboardReport."""
     cleaned = extract_json_payload(raw_text)
-    return StoryboardReport.model_validate_json(cleaned)
+    try:
+        return StoryboardReport.model_validate_json(cleaned)
+    except Exception:
+        repaired = _repair_truncated_json(cleaned)
+        return StoryboardReport.model_validate_json(repaired)
 
 
 def render_obsidian_markdown(report: StoryboardReport) -> str:
@@ -91,8 +140,9 @@ def render_obsidian_markdown(report: StoryboardReport) -> str:
     for shot in report.shots:
         time_range = f"{format_ms(shot.start_ms)} - {format_ms(shot.end_ms)}"
         visual = f"[{shot.camera_movement}] {shot.visual_description}"
+        shot_size_label = SHOT_SIZE_LABELS.get(shot.shot_size, shot.shot_size)
         lines.append(
-            f"| {shot.shot_id} | {time_range} | {shot.shot_size} | {_esc(visual)} | "
+            f"| {shot.shot_id} | {time_range} | {shot_size_label} | {_esc(visual)} | "
             f"{_esc(shot.on_screen_text)} | {_esc(shot.dialogue_and_audio)} | "
             f"{_esc(shot.transition_in)} | {_esc(shot.editing_intent)} |"
         )
