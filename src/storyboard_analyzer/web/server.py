@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from datetime import date
@@ -15,17 +16,28 @@ from typing import Any
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from ..config import DEFAULT_OUTPUT_DIR, DEFAULT_TEMP_DIR, SceneSensitivity, StyleFocus
+from ..config import (
+    DEFAULT_CREATOR_DIR,
+    DEFAULT_OUTPUT_DIR,
+    DEFAULT_TEMP_DIR,
+    SceneSensitivity,
+    StyleFocus,
+)
 from ..exporter import (
     build_continuation_prompt,
     export_report,
     merge_report_continuation,
     parse_report_from_text,
 )
-from ..ingestor import ingest_source
-from ..packer import create_prompt_pack
+from ..ingestor import ingest_source, sanitize_filename
+from ..packer import (
+    create_prompt_pack,
+    normalize_tags,
+    resolve_creator_folder,
+    resolve_video_archive_dir,
+)
 from ..preprocessor import (
     PreprocessedArtifacts,
     build_storyboard_grids,
@@ -125,6 +137,8 @@ def _run_pack_job(
     skip_whisper: bool,
     cookies_from_browser: str | None,
     scene_sensitivity: SceneSensitivity = "standard",
+    creator: str = "",
+    tags: list[str] | str | None = None,
 ) -> None:
     try:
         _update_task(task_id, status="running", step=1, message="正在接入视频源...")
@@ -167,13 +181,21 @@ def _run_pack_job(
             audio_path=audio_path,
             shots_dir=cache.shots_dir,
         )
-        pack_dir = create_prompt_pack(media, artifacts, style_focus, OUTPUT_ROOT)
+        pack_dir = create_prompt_pack(
+            media,
+            artifacts,
+            style_focus,
+            OUTPUT_ROOT,
+            creator=creator,
+            tags=tags,
+        )
+        pack_rel = pack_dir.relative_to(OUTPUT_ROOT).as_posix()
         _update_task(
             task_id,
             status="done",
             step=4,
             message="预处理完成",
-            pack_name=pack_dir.name,
+            pack_name=pack_rel,
             total_scenes=len(scenes),
             total_grids=len(grid_paths),
         )
@@ -187,12 +209,20 @@ class PackUrlRequest(BaseModel):
     skip_whisper: bool = False
     scene_sensitivity: SceneSensitivity = "standard"
     cookies_from_browser: str | None = None
+    creator: str = ""
+    tags: list[str] = Field(default_factory=list)
+
+
+class PackActionRequest(BaseModel):
+    pack_name: str
 
 
 class RenderRequest(BaseModel):
     raw_text: str
     output_dir: str | None = None
     pack_name: str | None = None
+    creator: str | None = None
+    tags: list[str] | None = None
 
 
 class MergeRenderRequest(BaseModel):
@@ -200,6 +230,12 @@ class MergeRenderRequest(BaseModel):
     continuation_text: str
     output_dir: str | None = None
     pack_name: str | None = None
+
+
+class UpdateReportMetaRequest(BaseModel):
+    filename: str
+    creator: str = ""
+    tags: list[str] = Field(default_factory=list)
 
 
 class SettingsRequest(BaseModel):
@@ -225,6 +261,7 @@ class ExportMarkdownRequest(BaseModel):
     title: str
     markdown_content: str
     obsidian_dir: str | None = None
+    creator_name: str = ""
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -260,6 +297,8 @@ def start_pack_source(req: PackUrlRequest) -> dict[str, Any]:
             req.skip_whisper,
             req.cookies_from_browser,
             req.scene_sensitivity,
+            req.creator,
+            req.tags,
         ),
         daemon=True,
     )
@@ -273,6 +312,8 @@ async def start_pack_upload(
     style_focus: StyleFocus = Form("explainer_doc"),
     skip_whisper: bool = Form(False),
     scene_sensitivity: SceneSensitivity = Form("standard"),
+    creator: str = Form(""),
+    tags: str = Form(""),
 ) -> dict[str, Any]:
     UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
     safe_name = Path(file.filename or "upload.mp4").name
@@ -290,7 +331,16 @@ async def start_pack_upload(
         }
     t = threading.Thread(
         target=_run_pack_job,
-        args=(task_id, str(dest), style_focus, skip_whisper, None, scene_sensitivity),
+        args=(
+            task_id,
+            str(dest),
+            style_focus,
+            skip_whisper,
+            None,
+            scene_sensitivity,
+            creator,
+            normalize_tags(tags),
+        ),
         daemon=True,
     )
     t.start()
@@ -306,24 +356,123 @@ def get_task_status(task_id: str) -> dict[str, Any]:
     return task
 
 
-@app.get("/api/packs")
-def list_packs() -> list[dict[str, Any]]:
+def _read_pack_meta(pack_dir: Path | None) -> dict[str, Any]:
+    if not pack_dir:
+        return {}
+    meta_file = pack_dir / "pack_meta.json"
+    if not meta_file.is_file():
+        return {}
+    try:
+        data = json.loads(meta_file.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _infer_pack_info(pack_dir: Path) -> dict[str, Any]:
+    rel_id = pack_dir.relative_to(OUTPUT_ROOT).as_posix()
+    meta = _read_pack_meta(pack_dir)
+    is_plan_b = pack_dir.name == "pack" and pack_dir.parent != OUTPUT_ROOT
+    if is_plan_b:
+        default_title = pack_dir.parent.name
+        parent_creator = (
+            pack_dir.parent.parent.name
+            if pack_dir.parent.parent != OUTPUT_ROOT
+            else ""
+        )
+        default_creator = "" if parent_creator == DEFAULT_CREATOR_DIR else parent_creator
+    else:
+        default_title = pack_dir.name[:-5] if pack_dir.name.endswith("_pack") else pack_dir.name
+        default_creator = ""
+
+    title = str(meta.get("title") or default_title)
+    creator = str(meta.get("creator") if meta.get("creator") is not None else default_creator).strip()
+    tags = normalize_tags(meta.get("tags"))
+    grids = sorted((pack_dir / "grids").glob("*.jpg")) if (pack_dir / "grids").exists() else []
+    return {
+        "name": rel_id,
+        "title": title,
+        "creator": creator,
+        "tags": tags,
+        "grid_count": len(grids),
+        "has_audio": (pack_dir / "audio.mp3").exists(),
+        "has_raw_result": (pack_dir / "raw_result.json").exists(),
+    }
+
+
+def _iter_pack_dirs() -> list[Path]:
+    """Discover packs in both Plan B (output/<creator>/<video>/pack) and legacy (output/*_pack)."""
     if not OUTPUT_ROOT.exists():
         return []
-    items: list[dict[str, Any]] = []
-    for p in sorted(OUTPUT_ROOT.iterdir(), key=lambda x: x.stat().st_mtime, reverse=True):
-        if p.is_dir() and p.name.endswith("_pack"):
-            grids = sorted((p / "grids").glob("*.jpg")) if (p / "grids").exists() else []
-            items.append(
-                {
-                    "name": p.name,
-                    "title": p.name[:-5],
-                    "grid_count": len(grids),
-                    "has_audio": (p / "audio.mp3").exists(),
-                    "has_raw_result": (p / "raw_result.json").exists(),
-                }
-            )
-    return items
+    found: list[Path] = []
+    seen: set[Path] = set()
+    for p in OUTPUT_ROOT.iterdir():
+        if not p.is_dir():
+            continue
+        if p.name.endswith("_pack"):
+            rp = p.resolve()
+            if rp not in seen:
+                seen.add(rp)
+                found.append(p)
+            continue
+        # Plan B: output/<creator>/<video>/pack
+        for video_dir in p.iterdir():
+            if not video_dir.is_dir():
+                continue
+            pack_candidate = video_dir / "pack"
+            if pack_candidate.is_dir():
+                rp = pack_candidate.resolve()
+                if rp not in seen:
+                    seen.add(rp)
+                    found.append(pack_candidate)
+    found.sort(key=lambda x: x.stat().st_mtime, reverse=True)
+    return found
+
+
+def _iter_report_files() -> list[Path]:
+    """Discover report JSONs in both Plan B (output/<creator>/<video>/storyboard.json) and legacy (output/*.json)."""
+    if not OUTPUT_ROOT.exists():
+        return []
+    found: list[Path] = []
+    seen: set[Path] = set()
+    # Legacy top-level JSONs
+    for p in OUTPUT_ROOT.glob("*.json"):
+        if p.is_file():
+            rp = p.resolve()
+            if rp not in seen:
+                seen.add(rp)
+                found.append(p)
+    # Plan B nested JSONs: output/<creator>/<video>/*.json (excluding pack/)
+    for creator_dir in OUTPUT_ROOT.iterdir():
+        if not creator_dir.is_dir() or creator_dir.name.endswith("_pack") or creator_dir.name == "assets":
+            continue
+        for video_dir in creator_dir.iterdir():
+            if not video_dir.is_dir() or video_dir.name == "pack":
+                continue
+            for jf in video_dir.glob("*.json"):
+                if jf.is_file():
+                    rp = jf.resolve()
+                    if rp not in seen:
+                        seen.add(rp)
+                        found.append(jf)
+    found.sort(key=lambda x: x.stat().st_mtime, reverse=True)
+    return found
+
+
+def _resolve_report_path(filename: str) -> Path:
+    target = (OUTPUT_ROOT / filename).resolve()
+    if target.is_relative_to(OUTPUT_ROOT) and target.is_file():
+        return target
+    # Backwards-compatible fallback by basename
+    for candidate in _iter_report_files():
+        if candidate.name == filename:
+            return candidate
+    raise HTTPException(status_code=404, detail="报告不存在")
+
+
+@app.get("/api/packs")
+def list_packs() -> list[dict[str, Any]]:
+    return [_infer_pack_info(p) for p in _iter_pack_dirs()]
 
 
 def _resolve_pack_dir(pack_name: str) -> Path:
@@ -333,12 +482,17 @@ def _resolve_pack_dir(pack_name: str) -> Path:
     return pack_dir
 
 
-@app.get("/api/packs/{pack_name}")
-def get_pack_detail(pack_name: str) -> dict[str, Any]:
+def _build_pack_detail_response(pack_name: str) -> dict[str, Any]:
     pack_dir = _resolve_pack_dir(pack_name)
+    pack_rel = pack_dir.relative_to(OUTPUT_ROOT).as_posix()
+    info = _infer_pack_info(pack_dir)
+    q_pack = urllib.parse.quote(pack_rel, safe="")
     grids_dir = pack_dir / "grids"
     grid_urls = (
-        [f"/api/packs/{pack_name}/files/grids/{g.name}" for g in sorted(grids_dir.glob("*.jpg"))]
+        [
+            f"/api/packs/file?pack={q_pack}&rel={urllib.parse.quote(f'grids/{g.name}', safe='')}"
+            for g in sorted(grids_dir.glob("*.jpg"))
+        ]
         if grids_dir.exists()
         else []
     )
@@ -377,11 +531,13 @@ def get_pack_detail(pack_name: str) -> dict[str, Any]:
         except Exception:
             parts = []
     return {
-        "name": pack_name,
-        "title": pack_name[:-5] if pack_name.endswith("_pack") else pack_name,
+        "name": pack_rel,
+        "title": info["title"],
+        "creator": info["creator"],
+        "tags": info["tags"],
         "local_path": str(pack_dir),
         "grids": grid_urls,
-        "audio_url": f"/api/packs/{pack_name}/files/audio.mp3"
+        "audio_url": f"/api/packs/file?pack={q_pack}&rel=audio.mp3"
         if (pack_dir / "audio.mp3").exists()
         else None,
         "system_prompt": sys_prompt,
@@ -389,6 +545,25 @@ def get_pack_detail(pack_name: str) -> dict[str, Any]:
         "raw_result": raw_result,
         "parts": parts,
     }
+
+
+@app.get("/api/packs/detail")
+def get_pack_detail_query(pack: str) -> dict[str, Any]:
+    return _build_pack_detail_response(pack)
+
+
+@app.get("/api/packs/file")
+def serve_pack_file_query(pack: str, rel: str) -> FileResponse:
+    pack_dir = _resolve_pack_dir(pack)
+    target = (pack_dir / rel).resolve()
+    if not target.is_relative_to(pack_dir) or not target.is_file():
+        raise HTTPException(status_code=404, detail="文件不存在")
+    return FileResponse(target)
+
+
+@app.post("/api/packs/open-folder")
+def open_pack_folder_body(req: PackActionRequest) -> dict[str, str]:
+    return open_pack_folder(req.pack_name)
 
 
 @app.get("/api/packs/{pack_name}/files/{rel_path:path}")
@@ -413,6 +588,11 @@ def open_pack_folder(pack_name: str) -> dict[str, str]:
     return {"status": "opened", "path": str(pack_dir)}
 
 
+@app.get("/api/packs/{pack_name:path}")
+def get_pack_detail(pack_name: str) -> dict[str, Any]:
+    return _build_pack_detail_response(pack_name)
+
+
 def _continuation_meta(report: Any) -> dict[str, Any]:
     coverage_pct = round(report.timeline_coverage() * 100.0, 1)
     needs_continuation = coverage_pct < 90.0
@@ -423,20 +603,29 @@ def _continuation_meta(report: Any) -> dict[str, Any]:
     }
 
 
-def _save_raw_result_to_pack(
-    report: Any, raw_text: str, pack_name: str | None = None
-) -> str:
-    from ..ingestor import sanitize_filename
-
-    pack_dir: Path | None = None
+def _find_pack_dir_for_report(report: Any, pack_name: str | None = None) -> Path | None:
     if pack_name:
         candidate = (OUTPUT_ROOT / pack_name).resolve()
         if candidate.is_relative_to(OUTPUT_ROOT) and candidate.is_dir():
-            pack_dir = candidate
-    if pack_dir is None:
-        by_title = OUTPUT_ROOT / f"{sanitize_filename(report.metadata.title)}_pack"
-        if by_title.is_dir():
-            pack_dir = by_title
+            return candidate
+    plan_b = resolve_video_archive_dir(OUTPUT_ROOT, report.metadata.title, report.metadata.creator) / "pack"
+    if plan_b.is_dir():
+        return plan_b
+    legacy = OUTPUT_ROOT / f"{sanitize_filename(report.metadata.title)}_pack"
+    if legacy.is_dir():
+        return legacy
+    target_stem = sanitize_filename(report.metadata.title)
+    for p in _iter_pack_dirs():
+        info = _infer_pack_info(p)
+        if sanitize_filename(info["title"]) == target_stem:
+            return p
+    return None
+
+
+def _save_raw_result_to_pack(
+    report: Any, raw_text: str, pack_name: str | None = None
+) -> str:
+    pack_dir = _find_pack_dir_for_report(report, pack_name)
     if pack_dir is not None:
         raw_file = pack_dir / "raw_result.json"
         raw_file.write_text(raw_text, encoding="utf-8")
@@ -445,18 +634,47 @@ def _save_raw_result_to_pack(
 
 
 def _find_shots_dir_for_report(report: Any, pack_name: str | None = None) -> Path | None:
-    from ..ingestor import sanitize_filename
-
-    candidates: list[Path] = []
-    if pack_name:
-        p = (OUTPUT_ROOT / pack_name).resolve()
-        if p.is_relative_to(OUTPUT_ROOT):
-            candidates.append(p / "shots")
-    candidates.append(OUTPUT_ROOT / f"{sanitize_filename(report.metadata.title)}_pack" / "shots")
-    for c in candidates:
-        if c.is_dir():
-            return c
+    pack_dir = _find_pack_dir_for_report(report, pack_name)
+    if pack_dir is not None and (pack_dir / "shots").is_dir():
+        return pack_dir / "shots"
     return None
+
+
+def _resolve_report_pack_rel(report: Any, pack_name: str | None = None) -> str:
+    pack_dir = _find_pack_dir_for_report(report, pack_name)
+    if pack_dir is not None and (pack_dir / "shots").is_dir():
+        return pack_dir.relative_to(OUTPUT_ROOT).as_posix()
+    return ""
+
+
+def _export_report_plan_b(
+    report: Any,
+    shots_src: Path | None,
+) -> tuple[Path, Path]:
+    """Export report into local Plan B directory: output/<creator>/<video>/storyboard.{md,json}."""
+    video_dir = resolve_video_archive_dir(OUTPUT_ROOT, report.metadata.title, report.metadata.creator)
+    return export_report(
+        report,
+        video_dir,
+        shots_source_dir=shots_src,
+        file_stem="storyboard",
+        assets_root=video_dir,
+        write_json=True,
+    )
+
+
+def _prune_empty_archive_parents(path: Path) -> None:
+    """Clean up empty video/creator folders under OUTPUT_ROOT after moving an archive."""
+    cur = path
+    while cur != OUTPUT_ROOT and cur.is_relative_to(OUTPUT_ROOT):
+        try:
+            if cur.is_dir() and not any(cur.iterdir()):
+                cur.rmdir()
+                cur = cur.parent
+            else:
+                break
+        except OSError:
+            break
 
 
 @app.post("/api/render")
@@ -468,18 +686,41 @@ def render_json_report(req: RenderRequest) -> dict[str, Any]:
     except Exception as exc:
         raise HTTPException(status_code=422, detail=f"JSON 契约校验失败: {exc}")
 
-    shots_src = _find_shots_dir_for_report(report, req.pack_name)
-    target_dir = Path(req.output_dir).expanduser().resolve() if req.output_dir else OUTPUT_ROOT
-    md_path, json_path = export_report(report, target_dir, shots_source_dir=shots_src)
+    pack_dir = _find_pack_dir_for_report(report, req.pack_name)
+    pack_meta = _read_pack_meta(pack_dir)
+    # Resolve creator & tags: explicit request > report JSON > pack_meta
+    creator = (
+        req.creator.strip()
+        if req.creator is not None
+        else (report.metadata.creator.strip() or str(pack_meta.get("creator", "")).strip())
+    )
+    tags = (
+        normalize_tags(req.tags)
+        if req.tags is not None
+        else (normalize_tags(report.metadata.tags) or normalize_tags(pack_meta.get("tags")))
+    )
+    report = report.model_copy(
+        update={
+            "metadata": report.metadata.model_copy(
+                update={"creator": creator, "tags": tags}
+            )
+        }
+    )
 
-    # Always keep a copy in local OUTPUT_ROOT so History & Step 4 Distillation can list it
-    if target_dir != OUTPUT_ROOT:
-        export_report(report, OUTPUT_ROOT, shots_source_dir=shots_src)
+    shots_src = _find_shots_dir_for_report(report, req.pack_name)
+    local_md, local_json = _export_report_plan_b(report, shots_src)
+    if req.output_dir:
+        target_dir = Path(req.output_dir).expanduser().resolve()
+        md_path, json_path = export_report(report, target_dir, shots_source_dir=shots_src)
+    else:
+        md_path, json_path = local_md, local_json
 
     raw_saved_path = _save_raw_result_to_pack(report, req.raw_text, req.pack_name)
 
     return {
         "report": report.model_dump(),
+        "filename": local_json.relative_to(OUTPUT_ROOT).as_posix(),
+        "pack_name": _resolve_report_pack_rel(report, req.pack_name),
         **_continuation_meta(report),
         "md_path": str(md_path),
         "json_path": str(json_path),
@@ -500,10 +741,12 @@ def merge_json_report(req: MergeRenderRequest) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail=f"续写合并失败: {exc}")
 
     shots_src = _find_shots_dir_for_report(merged, req.pack_name)
-    target_dir = Path(req.output_dir).expanduser().resolve() if req.output_dir else OUTPUT_ROOT
-    md_path, json_path = export_report(merged, target_dir, shots_source_dir=shots_src)
-    if target_dir != OUTPUT_ROOT:
-        export_report(merged, OUTPUT_ROOT, shots_source_dir=shots_src)
+    local_md, local_json = _export_report_plan_b(merged, shots_src)
+    if req.output_dir:
+        target_dir = Path(req.output_dir).expanduser().resolve()
+        md_path, json_path = export_report(merged, target_dir, shots_source_dir=shots_src)
+    else:
+        md_path, json_path = local_md, local_json
 
     raw_saved_path = _save_raw_result_to_pack(
         merged, merged.model_dump_json(indent=2), req.pack_name
@@ -511,6 +754,8 @@ def merge_json_report(req: MergeRenderRequest) -> dict[str, Any]:
 
     return {
         "report": merged.model_dump(),
+        "filename": local_json.relative_to(OUTPUT_ROOT).as_posix(),
+        "pack_name": _resolve_report_pack_rel(merged, req.pack_name),
         **_continuation_meta(merged),
         "md_path": str(md_path),
         "json_path": str(json_path),
@@ -520,16 +765,23 @@ def merge_json_report(req: MergeRenderRequest) -> dict[str, Any]:
 
 @app.get("/api/reports")
 def list_reports() -> list[dict[str, Any]]:
-    if not OUTPUT_ROOT.exists():
-        return []
     reports: list[dict[str, Any]] = []
-    for p in sorted(OUTPUT_ROOT.glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True):
+    for p in _iter_report_files():
         try:
             rep = parse_report_from_text(p.read_text(encoding="utf-8"))
+            rel_id = p.relative_to(OUTPUT_ROOT).as_posix()
+            # Infer creator from Plan B directory if metadata.creator is empty
+            creator = rep.metadata.creator.strip()
+            if not creator and p.parent != OUTPUT_ROOT and p.parent.parent != OUTPUT_ROOT:
+                dir_creator = p.parent.parent.name
+                if dir_creator != DEFAULT_CREATOR_DIR:
+                    creator = dir_creator
             reports.append(
                 {
-                    "filename": p.name,
+                    "filename": rel_id,
                     "title": rep.metadata.title,
+                    "creator": creator,
+                    "tags": normalize_tags(rep.metadata.tags),
                     "style_focus": rep.style_focus,
                     "total_shots": rep.metadata.total_shots,
                     "duration_ms": rep.metadata.duration_ms,
@@ -540,15 +792,118 @@ def list_reports() -> list[dict[str, Any]]:
     return reports
 
 
-@app.get("/api/reports/{filename}")
+@app.get("/api/reports/item")
+def get_report_query(filename: str) -> dict[str, Any]:
+    return get_report(filename)
+
+
+@app.patch("/api/reports/meta")
+def update_report_meta(req: UpdateReportMetaRequest) -> dict[str, Any]:
+    old_json = _resolve_report_path(req.filename)
+    old_md = old_json.with_suffix(".md")
+    report = parse_report_from_text(old_json.read_text(encoding="utf-8"))
+
+    new_creator = req.creator.strip()
+    new_tags = normalize_tags(req.tags)
+    updated_report = report.model_copy(
+        update={
+            "metadata": report.metadata.model_copy(
+                update={"creator": new_creator, "tags": new_tags}
+            )
+        }
+    )
+
+    new_video_dir = resolve_video_archive_dir(
+        OUTPUT_ROOT, updated_report.metadata.title, new_creator
+    )
+    new_video_dir.mkdir(parents=True, exist_ok=True)
+
+    old_video_dir = old_json.parent
+    moved = False
+
+    # Move associated pack & assets into the new Plan B archive folder if directory changed
+    if old_video_dir.resolve() != new_video_dir.resolve():
+        moved = True
+        old_pack: Path | None = None
+        if old_video_dir == OUTPUT_ROOT:
+            legacy_pack = OUTPUT_ROOT / f"{sanitize_filename(updated_report.metadata.title)}_pack"
+            if legacy_pack.is_dir():
+                old_pack = legacy_pack
+        else:
+            nested_pack = old_video_dir / "pack"
+            if nested_pack.is_dir():
+                old_pack = nested_pack
+
+        new_pack = new_video_dir / "pack"
+        if old_pack is not None and not new_pack.exists():
+            shutil.move(str(old_pack), str(new_pack))
+
+        if old_video_dir != OUTPUT_ROOT:
+            old_assets = old_video_dir / "assets"
+            new_assets = new_video_dir / "assets"
+            if old_assets.is_dir() and not new_assets.exists():
+                shutil.move(str(old_assets), str(new_assets))
+
+    # Sync pack_meta.json if pack exists under new_video_dir
+    pack_meta_path = new_video_dir / "pack" / "pack_meta.json"
+    if (new_video_dir / "pack").is_dir():
+        pack_meta = _read_pack_meta(new_video_dir / "pack")
+        pack_meta.update(
+            {
+                "title": updated_report.metadata.title,
+                "creator": new_creator,
+                "tags": new_tags,
+                "style_focus": updated_report.style_focus,
+            }
+        )
+        pack_meta_path.write_text(
+            json.dumps(pack_meta, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+
+    shots_src = (
+        new_video_dir / "pack" / "shots"
+        if (new_video_dir / "pack" / "shots").is_dir()
+        else _find_shots_dir_for_report(updated_report)
+    )
+    new_md, new_json = _export_report_plan_b(updated_report, shots_src)
+
+    # Clean up old report files if path changed
+    if old_json.resolve() != new_json.resolve():
+        try:
+            old_json.unlink(missing_ok=True)
+        except OSError:
+            pass
+    if old_md.exists() and old_md.resolve() != new_md.resolve():
+        try:
+            old_md.unlink(missing_ok=True)
+        except OSError:
+            pass
+    if old_video_dir.resolve() != new_video_dir.resolve() and old_video_dir != OUTPUT_ROOT:
+        _prune_empty_archive_parents(old_video_dir)
+
+    new_rel = new_json.relative_to(OUTPUT_ROOT).as_posix()
+    return {
+        "report": updated_report.model_dump(),
+        "filename": new_rel,
+        "pack_name": _resolve_report_pack_rel(updated_report),
+        "moved": moved,
+        **_continuation_meta(updated_report),
+        "md_path": str(new_md),
+        "json_path": str(new_json),
+    }
+
+
+@app.get("/api/reports/{filename:path}")
 def get_report(filename: str) -> dict[str, Any]:
-    target = (OUTPUT_ROOT / filename).resolve()
-    if not target.is_relative_to(OUTPUT_ROOT) or not target.is_file():
-        raise HTTPException(status_code=404, detail="报告不存在")
+    target = _resolve_report_path(filename)
     report = parse_report_from_text(target.read_text(encoding="utf-8"))
     md_path = target.with_suffix(".md")
+    rel_id = target.relative_to(OUTPUT_ROOT).as_posix()
     return {
         "report": report.model_dump(),
+        "filename": rel_id,
+        "pack_name": _resolve_report_pack_rel(report),
         **_continuation_meta(report),
         "md_path": str(md_path) if md_path.exists() else "",
         "json_path": str(target),
@@ -652,14 +1007,21 @@ def export_to_obsidian(req: ExportObsidianRequest) -> dict[str, str]:
     target_str = (req.obsidian_dir or _load_settings().get("obsidian_dir") or "").strip()
     if not target_str:
         raise HTTPException(status_code=400, detail="请先设置本地 Obsidian 知识库目录")
-    target_dir = Path(target_str).expanduser().resolve()
+    vault_root = Path(target_str).expanduser().resolve()
     report = StoryboardReport.model_validate(req.report)
     shots_src = _find_shots_dir_for_report(report)
-    md_path, json_path = export_report(report, target_dir, shots_source_dir=shots_src)
+    creator_dir = vault_root / resolve_creator_folder(report.metadata.creator)
+    md_path, _ = export_report(
+        report,
+        creator_dir,
+        shots_source_dir=shots_src,
+        assets_root=vault_root,
+        write_json=False,
+    )
     return {
         "status": "exported",
         "md_path": str(md_path),
-        "json_path": str(json_path),
+        "json_path": "",
     }
 
 
@@ -713,8 +1075,9 @@ def _prepare_distill_payload(req: DistillRequest) -> dict[str, Any]:
     docs: list[str] = []
     titles: list[str] = []
     for fname in req.report_filenames:
-        target = (OUTPUT_ROOT / fname).resolve()
-        if not target.is_relative_to(OUTPUT_ROOT) or not target.is_file():
+        try:
+            target = _resolve_report_path(fname)
+        except HTTPException:
             continue
         md_candidate = target.with_suffix(".md")
         content = (
@@ -722,8 +1085,16 @@ def _prepare_distill_payload(req: DistillRequest) -> dict[str, Any]:
             if md_candidate.exists()
             else target.read_text(encoding="utf-8")
         )
-        titles.append(target.stem)
-        docs.append(f"=== 分镜报告：{target.stem} ===\n{content}")
+        # Prefer human-readable title from JSON metadata when file is named storyboard.json
+        doc_title = target.parent.name if target.stem == "storyboard" else target.stem
+        try:
+            rep = parse_report_from_text(target.read_text(encoding="utf-8"))
+            if rep.metadata.title:
+                doc_title = rep.metadata.title
+        except Exception:
+            pass
+        titles.append(doc_title)
+        docs.append(f"=== 分镜报告：{doc_title} ===\n{content}")
 
     if not docs:
         raise HTTPException(status_code=404, detail="未找到有效的分镜报告文件")
@@ -928,17 +1299,19 @@ def distill_reports_stream(req: DistillRequest) -> StreamingResponse:
 
 @app.post("/api/export/markdown")
 def export_distilled_markdown(req: ExportMarkdownRequest) -> dict[str, str]:
-    from ..ingestor import sanitize_filename
-
     target_str = (req.obsidian_dir or _load_settings().get("obsidian_dir") or "").strip()
-    target_dir = Path(target_str).expanduser().resolve() if target_str else OUTPUT_ROOT
+    base_dir = Path(target_str).expanduser().resolve() if target_str else OUTPUT_ROOT
+    clean_creator = req.creator_name.strip()
+    target_dir = base_dir / resolve_creator_folder(clean_creator) if clean_creator else base_dir
     target_dir.mkdir(parents=True, exist_ok=True)
 
     stem = sanitize_filename(req.title)
     md_path = target_dir / f"{stem}.md"
+    creator_yaml = f'creator: "{clean_creator}"\n' if clean_creator else ""
     frontmatter = (
         f"---\n"
         f'title: "{req.title}"\n'
+        f"{creator_yaml}"
         f"created_at: {date.today().isoformat()}\n"
         f"tags:\n"
         f"  - storyboard-distillation\n"

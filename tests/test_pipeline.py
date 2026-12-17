@@ -494,3 +494,92 @@ def test_build_batch_samples_tri_frame_strategy() -> None:
         (4, 10500, "mid"),
         (4, 14200, "end"),
     ]
+
+
+def test_plan_b_creator_tags_archive_and_move(tmp_path: Path) -> None:
+    from storyboard_analyzer.ingestor import IngestedMedia
+    from storyboard_analyzer.packer import create_prompt_pack
+    from storyboard_analyzer.preprocessor import PreprocessedArtifacts
+    from storyboard_analyzer.schemas import SceneSegment
+    from storyboard_analyzer.web import server
+
+    orig_output = server.OUTPUT_ROOT
+    try:
+        server.OUTPUT_ROOT = (tmp_path / "output").resolve()
+        server.OUTPUT_ROOT.mkdir(parents=True, exist_ok=True)
+
+        # 1. Create a pack with no creator -> lands in 未分类/<title>/pack
+        grids_src = tmp_path / "g"
+        grids_src.mkdir()
+        g1 = grids_src / "grid_001.jpg"
+        Image.new("RGB", (64, 36), (10, 20, 30)).save(g1, format="JPEG")
+        shots_src = tmp_path / "s"
+        shots_src.mkdir()
+        Image.new("RGB", (64, 36), (100, 120, 140)).save(shots_src / "shot_001.jpg", format="JPEG")
+
+        media = IngestedMedia(
+            title="Test Geography Video",
+            source="local.mp4",
+            video_path=tmp_path / "local.mp4",
+            duration_ms=14000,
+            content_hash="xyz789",
+        )
+        artifacts = PreprocessedArtifacts(
+            scenes=[SceneSegment(shot_id=1, start_ms=0, end_ms=6000, transition_hint="Cut")],
+            grid_paths=[g1],
+            transcript=[],
+            audio_path=None,
+            shots_dir=shots_src,
+        )
+        pack_dir = create_prompt_pack(
+            media, artifacts, "explainer_doc", server.OUTPUT_ROOT, creator="", tags=["地理科普"]
+        )
+        assert pack_dir == server.OUTPUT_ROOT / "未分类" / "Test Geography Video" / "pack"
+
+        packs = server.list_packs()
+        assert len(packs) == 1
+        assert packs[0]["name"] == "未分类/Test Geography Video/pack"
+        assert packs[0]["tags"] == ["地理科普"]
+
+        # 2. Render report -> inherits tags from pack_meta and writes Plan B storyboard.{json,md}
+        render_res = server.render_json_report(
+            server.RenderRequest(
+                raw_text=json.dumps(SAMPLE_REPORT, ensure_ascii=False),
+                pack_name=packs[0]["name"],
+            )
+        )
+        assert render_res["filename"] == "未分类/Test Geography Video/storyboard.json"
+        assert render_res["report"]["metadata"]["tags"] == ["地理科普"]
+        assert (server.OUTPUT_ROOT / "未分类" / "Test Geography Video" / "storyboard.md").is_file()
+
+        # 3. Assign creator via PATCH /api/reports/meta -> automatically moves report + pack!
+        moved_res = server.update_report_meta(
+            server.UpdateReportMetaRequest(
+                filename=render_res["filename"],
+                creator="Johnny Harris",
+                tags=["地理科普", "地图动效"],
+            )
+        )
+        assert moved_res["moved"] is True
+        assert moved_res["filename"] == "Johnny Harris/Test Geography Video/storyboard.json"
+        assert (server.OUTPUT_ROOT / "Johnny Harris" / "Test Geography Video" / "pack" / "shots" / "shot_001.jpg").is_file()
+        assert not (server.OUTPUT_ROOT / "未分类" / "Test Geography Video").exists()
+
+        md_text = Path(moved_res["md_path"]).read_text(encoding="utf-8")
+        assert 'creator: "Johnny Harris"' in md_text
+        assert "  - 地图动效" in md_text
+
+        # 4. Export to Obsidian vault -> creator subfolder, clean .md only, vault-root assets/
+        vault = (tmp_path / "obsidian_vault").resolve()
+        obs_res = server.export_to_obsidian(
+            server.ExportObsidianRequest(
+                report=moved_res["report"],
+                obsidian_dir=str(vault),
+            )
+        )
+        assert Path(obs_res["md_path"]) == vault / "Johnny Harris" / "Test Geography Video.md"
+        assert Path(obs_res["md_path"]).is_file()
+        assert not (vault / "Johnny Harris" / "Test Geography Video.json").exists()
+        assert (vault / "assets" / "Test Geography Video_shots" / "shot_001.jpg").is_file()
+    finally:
+        server.OUTPUT_ROOT = orig_output

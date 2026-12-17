@@ -188,6 +188,12 @@ def render_obsidian_markdown(
     body_sec = report.pacing_metrics.body_avg_shot_ms / 1000.0
     coverage_pct = report.timeline_coverage() * 100.0
 
+    yaml_tags = ["storyboard-breakdown", "visual-language", "editing-rules"]
+    for t in meta.tags:
+        clean_t = t.strip().lstrip("#")
+        if clean_t and clean_t not in yaml_tags:
+            yaml_tags.append(clean_t)
+
     lines: list[str] = [
         "---",
         f'title: "{meta.title} - 分镜深度拆解报告"',
@@ -195,22 +201,37 @@ def render_obsidian_markdown(
         f"analyzed_at: {today}",
         f"style_focus: {report.style_focus}",
         f"schema_version: {report.schema_version}",
-        "tags:",
-        "  - storyboard-breakdown",
-        "  - visual-language",
-        "  - editing-rules",
-        "---",
-        "",
-        f"# {meta.title} - 视频分镜深度拆解报告",
-        "",
-        "## 一、视频元数据摘要",
-        f"* **视频标题**：{meta.title}",
-        f"* **视频全长**：{format_ms(meta.duration_ms)} (`{meta.duration_ms} ms`)",
-        f"* **镜头统计**：共计 {meta.total_shots} 个镜头，平均切镜频率 {avg_sec:.1f} 秒/镜（时序覆盖率 {coverage_pct:.1f}%）",
-        f"* **视听基调**：{meta.audiovisual_tone}",
-        "",
-        "## 二、多幕叙事结构图谱",
     ]
+    if meta.creator.strip():
+        lines.append(f'creator: "{meta.creator.strip()}"')
+    lines.append("tags:")
+    for t in yaml_tags:
+        lines.append(f"  - {t}")
+    lines.extend(
+        [
+            "---",
+            "",
+            f"# {meta.title} - 视频分镜深度拆解报告",
+            "",
+            "## 一、视频元数据摘要",
+            f"* **视频标题**：{meta.title}",
+        ]
+    )
+    if meta.creator.strip():
+        lines.append(f"* **归属博主**：{meta.creator.strip()}")
+    if meta.tags:
+        tag_str = " ".join(f"`#{t.strip().lstrip('#')}`" for t in meta.tags if t.strip())
+        if tag_str:
+            lines.append(f"* **合集标签**：{tag_str}")
+    lines.extend(
+        [
+            f"* **视频全长**：{format_ms(meta.duration_ms)} (`{meta.duration_ms} ms`)",
+            f"* **镜头统计**：共计 {meta.total_shots} 个镜头，平均切镜频率 {avg_sec:.1f} 秒/镜（时序覆盖率 {coverage_pct:.1f}%）",
+            f"* **视听基调**：{meta.audiovisual_tone}",
+            "",
+            "## 二、多幕叙事结构图谱",
+        ]
+    )
 
     for act in report.narrative_structure:
         lines.append(
@@ -285,17 +306,22 @@ def export_report(
     report: StoryboardReport,
     output_dir: Path,
     shots_source_dir: Path | None = None,
+    file_stem: str | None = None,
+    assets_root: Path | None = None,
+    write_json: bool = True,
 ) -> tuple[Path, Path]:
     """Write Obsidian Markdown (.md), canonical JSON (.json), and optional shot thumbnails."""
     output_dir.mkdir(parents=True, exist_ok=True)
-    stem = sanitize_filename(report.metadata.title)
+    title_stem = sanitize_filename(report.metadata.title)
+    stem = sanitize_filename(file_stem) if file_stem else title_stem
     md_path = output_dir / f"{stem}.md"
     json_path = output_dir / f"{stem}.json"
 
     thumbnail_map: dict[int, str] = {}
     if shots_source_dir and shots_source_dir.is_dir():
-        assets_rel_dir = f"assets/{stem}_shots"
-        assets_dir = output_dir / "assets" / f"{stem}_shots"
+        assets_base = assets_root if assets_root is not None else output_dir
+        assets_rel_dir = f"assets/{title_stem}_shots"
+        assets_dir = assets_base / "assets" / f"{title_stem}_shots"
         for shot in report.shots:
             src_img = shots_source_dir / f"shot_{shot.shot_id:03d}.jpg"
             if src_img.is_file():
@@ -307,8 +333,9 @@ def export_report(
         render_obsidian_markdown(report, thumbnail_map=thumbnail_map or None),
         encoding="utf-8",
     )
-    json_path.write_text(
-        report.model_dump_json(indent=2),
-        encoding="utf-8",
-    )
+    if write_json:
+        json_path.write_text(
+            report.model_dump_json(indent=2),
+            encoding="utf-8",
+        )
     return md_path, json_path

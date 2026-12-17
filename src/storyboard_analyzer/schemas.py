@@ -11,6 +11,8 @@ class VideoMetadata(BaseModel):
     total_shots: int = Field(ge=0)
     avg_shot_duration_ms: int = Field(ge=0)
     audiovisual_tone: str = Field(description="整体视听基调一句话总结")
+    creator: str = Field(default="", description="归属博主或主分类名称")
+    tags: list[str] = Field(default_factory=list, description="自定义合集标签列表")
 
 
 class NarrativeAct(BaseModel):

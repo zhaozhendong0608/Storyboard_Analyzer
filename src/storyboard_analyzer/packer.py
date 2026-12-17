@@ -4,10 +4,37 @@ import json
 import shutil
 from pathlib import Path
 
-from .config import DEFAULT_MAX_SHOTS_PER_BATCH, PROMPTS_DIR, StyleFocus
+from .config import DEFAULT_CREATOR_DIR, DEFAULT_MAX_SHOTS_PER_BATCH, PROMPTS_DIR, StyleFocus
 from .ingestor import IngestedMedia, sanitize_filename
 from .preprocessor import PreprocessedArtifacts, map_grids_to_batches
 from .schemas import SceneSegment, StoryboardReport, TranscriptSegment, format_ms
+
+
+def resolve_creator_folder(creator: str | None) -> str:
+    """Resolve safe directory name for a creator, defaulting to 未分类."""
+    clean = (creator or "").strip()
+    return sanitize_filename(clean) if clean else DEFAULT_CREATOR_DIR
+
+
+def resolve_video_archive_dir(output_root: Path, title: str, creator: str | None = None) -> Path:
+    """Plan B archive layout: output/<creator>/<video_title>/."""
+    return output_root / resolve_creator_folder(creator) / sanitize_filename(title)
+
+
+def normalize_tags(tags: list[str] | str | None) -> list[str]:
+    """Normalize tags from a list or comma/whitespace-separated string into unique clean strings."""
+    if not tags:
+        return []
+    raw_items = [tags] if isinstance(tags, str) else list(tags)
+    seen: set[str] = set()
+    result: list[str] = []
+    for item in raw_items:
+        for part in str(item).replace("，", ",").split(","):
+            clean = part.strip().lstrip("#").strip()
+            if clean and clean not in seen:
+                seen.add(clean)
+                result.append(clean)
+    return result
 
 
 def build_system_prompt(style_focus: StyleFocus) -> str:
@@ -64,6 +91,7 @@ def build_user_prompt(
     part_index: int | None = None,
     total_parts: int | None = None,
     total_scenes: int | None = None,
+    creator: str = "",
 ) -> str:
     """Build the user prompt combining metadata, scene cuts, and transcript."""
     part_notice = ""
@@ -78,10 +106,12 @@ def build_user_prompt(
             f"- 请严格保持 `shot_id` 与下方时间轴编号一致，仅输出本段覆盖的镜头，后续将在本地合并为完整报告。\n"
         )
 
+    creator_line = f"- 归属博主 (`creator`): {creator.strip()}\n" if creator.strip() else ""
     header = (
         f"请分析以下视频并严格按照 System Instructions 中的 JSON Schema 输出分镜拆解报告。\n\n"
         f"### 视频基础信息\n"
         f"- 标题: {media.title}\n"
+        f"{creator_line}"
         f"- 来源: {media.source}\n"
         f"- 总时长: {format_ms(media.duration_ms)} ({media.duration_ms} ms)\n"
         f"- 风格预设 (`style_focus`): {style_focus}\n"
@@ -101,9 +131,14 @@ def create_prompt_pack(
     style_focus: StyleFocus,
     output_root: Path,
     max_shots_per_batch: int = DEFAULT_MAX_SHOTS_PER_BATCH,
+    creator: str = "",
+    tags: list[str] | str | None = None,
 ) -> Path:
-    """Export a ready-to-drag folder for Google AI Studio web UI."""
-    pack_dir = output_root / f"{sanitize_filename(media.title)}_pack"
+    """Export a ready-to-drag folder in Plan B layout: output/<creator>/<video_title>/pack/."""
+    clean_creator = creator.strip()
+    clean_tags = normalize_tags(tags)
+    video_dir = resolve_video_archive_dir(output_root, media.title, clean_creator)
+    pack_dir = video_dir / "pack"
     grids_out = pack_dir / "grids"
     if grids_out.exists():
         shutil.rmtree(grids_out)
@@ -131,10 +166,29 @@ def create_prompt_pack(
         shutil.copy2(artifacts.audio_path, pack_dir / "audio.mp3")
 
     system_prompt = build_system_prompt(style_focus)
-    user_prompt = build_user_prompt(media, style_focus, artifacts.scenes, artifacts.transcript)
+    user_prompt = build_user_prompt(
+        media,
+        style_focus,
+        artifacts.scenes,
+        artifacts.transcript,
+        creator=clean_creator,
+    )
 
     (pack_dir / "01_system_prompt.md").write_text(system_prompt, encoding="utf-8")
     (pack_dir / "02_user_prompt.md").write_text(user_prompt, encoding="utf-8")
+    (pack_dir / "pack_meta.json").write_text(
+        json.dumps(
+            {
+                "title": media.title,
+                "creator": clean_creator,
+                "tags": clean_tags,
+                "style_focus": style_focus,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
 
     batches = map_grids_to_batches(
         artifacts.scenes,
@@ -168,6 +222,7 @@ def create_prompt_pack(
                 part_index=part_idx,
                 total_parts=total_parts,
                 total_scenes=total_scenes,
+                creator=clean_creator,
             )
             (part_dir / "02_user_prompt.md").write_text(part_prompt, encoding="utf-8")
             parts_manifest.append(

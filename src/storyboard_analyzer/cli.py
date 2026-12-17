@@ -66,6 +66,16 @@ def pack(
         min=0,
         help="单批最大镜头数，超过时自动拆分 part_01/part_02... 分段打包；0 表示不分段",
     ),
+    creator: str = typer.Option(
+        "",
+        "--creator",
+        help="归属博主或分类名称（用于按 output/<博主>/<视频>/pack/ 归档；留空归入 未分类）",
+    ),
+    tags: str = typer.Option(
+        "",
+        "--tags",
+        help="合集标签，多个标签用逗号分隔（如: 地理科普,地图动效）",
+    ),
     no_cache: bool = typer.Option(False, "--no-cache", help="忽略本地缓存强制重新预处理"),
     cookies_from_browser: Optional[str] = typer.Option(
         None, "--cookies-from-browser", help="传给 yt-dlp 的浏览器名称（如 chrome / safari）"
@@ -130,6 +140,8 @@ def pack(
         style_focus,
         output_dir,
         max_shots_per_batch=max_shots_per_batch,
+        creator=creator,
+        tags=tags,
     )
     console.print(f"\n[bold green]完成！[/bold green]拖放包已生成至: [underline]{pack_dir}[/underline]")
     if (pack_dir / "parts_manifest.json").exists():

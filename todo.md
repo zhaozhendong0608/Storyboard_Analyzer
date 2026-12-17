@@ -52,7 +52,7 @@
 - [ ] **可选的多模态 API 一键自动拆解模式**
   - **涉及文件**：`src/storyboard_analyzer/web/server.py`、`web/static/index.html`、新增模型调用模块
   - **目标**：在保留零 API 手动模式的同时，支持配置 Gemini API（或 OpenAI 兼容多模态接口）直接完成单视频与批量拉片，降低多视频蒸馏的前置人工成本。
-- [ ] **报告「博主 / 合集」标签管理**
+- [x] **报告「博主 / 合集」标签管理**
   - **涉及文件**：`src/storyboard_analyzer/schemas.py`、`web/server.py`、`web/static/index.html`
   - **目标**：为分镜报告增加博主名与自定义标签筛选，方便按博主一键勾选进行方法论蒸馏。
 - [ ] **后台任务状态持久化与取消机制**

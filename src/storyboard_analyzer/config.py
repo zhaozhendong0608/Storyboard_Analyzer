@@ -26,6 +26,7 @@ DEFAULT_OUTPUT_DIR = Path("./output")
 PROMPTS_DIR = Path(__file__).resolve().parent / "prompts"
 DEFAULT_MIN_SHOT_MS = 400
 DEFAULT_MAX_SHOTS_PER_BATCH = 120
+DEFAULT_CREATOR_DIR = "未分类"
 
 
 @dataclass(frozen=True)
