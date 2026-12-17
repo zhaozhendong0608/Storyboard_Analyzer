@@ -12,7 +12,12 @@ import cv2
 from PIL import Image, ImageDraw, ImageFont
 
 from .cache import TaskCache
-from .config import DeviceOption, resolve_whisper_device
+from .config import (
+    DeviceOption,
+    SceneSensitivity,
+    resolve_scene_threshold,
+    resolve_whisper_device,
+)
 from .schemas import SceneSegment, TranscriptSegment, format_ms
 
 
@@ -29,6 +34,7 @@ class PreprocessedArtifacts:
     grid_paths: list[Path]
     transcript: list[TranscriptSegment]
     audio_path: Path | None
+    shots_dir: Path | None = None
 
 
 def _detect_boundary_transition(cap: cv2.VideoCapture, boundary_ms: int, fps: float) -> str:
@@ -55,16 +61,24 @@ def _detect_boundary_transition(cap: cv2.VideoCapture, boundary_ms: int, fps: fl
 
 
 def detect_scenes(
-    video_path: Path, duration_ms: int, cache: TaskCache
+    video_path: Path,
+    duration_ms: int,
+    cache: TaskCache,
+    sensitivity: SceneSensitivity = "standard",
 ) -> list[SceneSegment]:
     """Detect scene cuts via PySceneDetect AdaptiveDetector + boundary brightness check."""
-    if cache.is_done("scenes") and cache.scenes_path.exists():
+    if (
+        cache.is_done("scenes")
+        and cache.get("scenes_sensitivity", "standard") == sensitivity
+        and cache.scenes_path.exists()
+    ):
         raw = json.loads(cache.scenes_path.read_text(encoding="utf-8"))
         return [SceneSegment.model_validate(item) for item in raw]
 
     from scenedetect import AdaptiveDetector, detect  # type: ignore
 
-    scene_list = detect(str(video_path), AdaptiveDetector())
+    threshold = resolve_scene_threshold(sensitivity)
+    scene_list = detect(str(video_path), AdaptiveDetector(adaptive_threshold=threshold))
 
     cap = cv2.VideoCapture(str(video_path))
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
@@ -95,6 +109,7 @@ def detect_scenes(
         encoding="utf-8",
     )
     cache.mark_done("scenes", len(segments))
+    cache.mark_done("scenes_sensitivity", sensitivity)
     return segments
 
 
@@ -112,18 +127,51 @@ def _load_watermark_font(size: int = 24) -> ImageFont.ImageFont | ImageFont.Free
     return ImageFont.load_default()
 
 
+def _fit_frame_to_tile(
+    frame_img: Image.Image,
+    target_w: int = TILE_W,
+    target_h: int = TILE_H,
+    bg_color: tuple[int, int, int] = (18, 18, 18),
+) -> Image.Image:
+    """Resize a video frame preserving aspect ratio and pad with letterbox/pillarbox bars."""
+    src_w, src_h = frame_img.size
+    if src_w <= 0 or src_h <= 0:
+        return Image.new("RGB", (target_w, target_h), bg_color)
+    scale = min(target_w / src_w, target_h / src_h)
+    new_w = max(1, int(round(src_w * scale)))
+    new_h = max(1, int(round(src_h * scale)))
+    resized = frame_img.resize((new_w, new_h), Image.Resampling.LANCZOS)
+    if new_w == target_w and new_h == target_h:
+        return resized
+    tile = Image.new("RGB", (target_w, target_h), bg_color)
+    offset_x = (target_w - new_w) // 2
+    offset_y = (target_h - new_h) // 2
+    tile.paste(resized, (offset_x, offset_y))
+    return tile
+
+
 def build_storyboard_grids(
     video_path: Path,
     scenes: list[SceneSegment],
     cache: TaskCache,
+    sensitivity: SceneSensitivity = "standard",
 ) -> list[Path]:
     """Sample anti-ghosting keyframes (offset +0.3s, plus midpoint for >5s shots) into 3x3 grids."""
-    if cache.is_done("grids") and cache.grids_dir.exists():
+    if (
+        cache.is_done("grids")
+        and cache.get("grids_sensitivity", "standard") == sensitivity
+        and cache.grids_dir.exists()
+    ):
         existing = sorted(cache.grids_dir.glob("grid_*.jpg"))
         if existing:
             return existing
 
+    if cache.grids_dir.exists():
+        shutil.rmtree(cache.grids_dir)
     cache.grids_dir.mkdir(parents=True, exist_ok=True)
+    if cache.shots_dir.exists():
+        shutil.rmtree(cache.shots_dir)
+    cache.shots_dir.mkdir(parents=True, exist_ok=True)
     # Build sampling schedule: (shot_id, sample_ms, tag)
     samples: list[tuple[int, int, str]] = []
     for scene in scenes:
@@ -152,7 +200,10 @@ def build_storyboard_grids(
             if not ok or frame is None:
                 continue
             rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-            tile = Image.fromarray(rgb).resize((TILE_W, TILE_H), Image.Resampling.LANCZOS)
+            tile = _fit_frame_to_tile(Image.fromarray(rgb), TILE_W, TILE_H)
+            if not tag:
+                thumb = tile.resize((TILE_W // 2, TILE_H // 2), Image.Resampling.LANCZOS)
+                thumb.save(cache.shots_dir / f"shot_{shot_id:03d}.jpg", format="JPEG", quality=80)
 
             col = tile_pos % GRID_COLS
             row = tile_pos // GRID_COLS
@@ -172,6 +223,7 @@ def build_storyboard_grids(
 
     cap.release()
     cache.mark_done("grids", len(grid_paths))
+    cache.mark_done("grids_sensitivity", sensitivity)
     return grid_paths
 
 

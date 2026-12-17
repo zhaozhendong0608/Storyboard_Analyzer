@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import platform
 import shutil
 import subprocess
@@ -13,11 +14,16 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from pydantic import BaseModel
 
-from ..config import DEFAULT_OUTPUT_DIR, DEFAULT_TEMP_DIR, StyleFocus
-from ..exporter import export_report, parse_report_from_text
+from ..config import DEFAULT_OUTPUT_DIR, DEFAULT_TEMP_DIR, SceneSensitivity, StyleFocus
+from ..exporter import (
+    build_continuation_prompt,
+    export_report,
+    merge_report_continuation,
+    parse_report_from_text,
+)
 from ..ingestor import ingest_source
 from ..packer import create_prompt_pack
 from ..preprocessor import (
@@ -47,6 +53,58 @@ def _load_settings() -> dict[str, Any]:
 def _save_settings(data: dict[str, Any]) -> None:
     SETTINGS_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
 
+
+_ENV_API_KEY_NAMES = ("FRAMEMIND_LLM_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY")
+
+
+def _resolve_llm_api_key(settings: dict[str, Any] | None = None) -> tuple[str, str]:
+    """Return (raw_api_key, source) where source is 'settings', 'env', or ''."""
+    s = settings if settings is not None else _load_settings()
+    saved = str(s.get("llm_api_key", "") or "").strip()
+    if saved:
+        return saved, "settings"
+    for env_name in _ENV_API_KEY_NAMES:
+        val = os.environ.get(env_name, "").strip()
+        if val:
+            return val, "env"
+    return "", ""
+
+
+def _mask_api_key(key: str) -> str:
+    """Mask an API key for safe display, e.g. 'sk-****1234'."""
+    key = key.strip()
+    if not key:
+        return ""
+    if len(key) <= 8:
+        return "*" * len(key)
+    return f"{key[:3]}****{key[-4:]}"
+
+
+def _format_bytes(num_bytes: int) -> str:
+    """Format byte count into human-readable string (e.g. '128.4 MB')."""
+    size = float(max(0, num_bytes))
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if size < 1024.0 or unit == "TB":
+            return f"{int(size)} {unit}" if unit == "B" else f"{size:.2f} {unit}"
+        size /= 1024.0
+    return f"{size:.2f} TB"
+
+
+def _get_dir_stats(root: Path) -> tuple[int, int]:
+    """Return (total_bytes, file_count) for all files under root."""
+    if not root.exists():
+        return 0, 0
+    total_bytes = 0
+    file_count = 0
+    for item in root.rglob("*"):
+        if item.is_file():
+            try:
+                total_bytes += item.stat().st_size
+                file_count += 1
+            except OSError:
+                continue
+    return total_bytes, file_count
+
 app = FastAPI(title="FrameMind — Storyboard Analyzer", version="0.1.0")
 
 # In-memory background task registry
@@ -66,6 +124,7 @@ def _run_pack_job(
     style_focus: StyleFocus,
     skip_whisper: bool,
     cookies_from_browser: str | None,
+    scene_sensitivity: SceneSensitivity = "standard",
 ) -> None:
     try:
         _update_task(task_id, status="running", step=1, message="正在接入视频源...")
@@ -78,10 +137,14 @@ def _run_pack_job(
         _update_task(
             task_id,
             step=2,
-            message=f"正在切镜检测与生成 3x3 故事板拼图（{media.title}）...",
+            message=f"正在切镜检测（{scene_sensitivity}）与生成 3x3 故事板拼图（{media.title}）...",
         )
-        scenes = detect_scenes(media.video_path, media.duration_ms, cache)
-        grid_paths = build_storyboard_grids(media.video_path, scenes, cache)
+        scenes = detect_scenes(
+            media.video_path, media.duration_ms, cache, sensitivity=scene_sensitivity
+        )
+        grid_paths = build_storyboard_grids(
+            media.video_path, scenes, cache, sensitivity=scene_sensitivity
+        )
 
         _update_task(
             task_id,
@@ -102,6 +165,7 @@ def _run_pack_job(
             grid_paths=grid_paths,
             transcript=transcript,
             audio_path=audio_path,
+            shots_dir=cache.shots_dir,
         )
         pack_dir = create_prompt_pack(media, artifacts, style_focus, OUTPUT_ROOT)
         _update_task(
@@ -121,11 +185,19 @@ class PackUrlRequest(BaseModel):
     source: str
     style_focus: StyleFocus = "explainer_doc"
     skip_whisper: bool = False
+    scene_sensitivity: SceneSensitivity = "standard"
     cookies_from_browser: str | None = None
 
 
 class RenderRequest(BaseModel):
     raw_text: str
+    output_dir: str | None = None
+    pack_name: str | None = None
+
+
+class MergeRenderRequest(BaseModel):
+    base_report: dict[str, Any]
+    continuation_text: str
     output_dir: str | None = None
     pack_name: str | None = None
 
@@ -181,7 +253,14 @@ def start_pack_source(req: PackUrlRequest) -> dict[str, Any]:
         }
     t = threading.Thread(
         target=_run_pack_job,
-        args=(task_id, req.source.strip(), req.style_focus, req.skip_whisper, req.cookies_from_browser),
+        args=(
+            task_id,
+            req.source.strip(),
+            req.style_focus,
+            req.skip_whisper,
+            req.cookies_from_browser,
+            req.scene_sensitivity,
+        ),
         daemon=True,
     )
     t.start()
@@ -193,6 +272,7 @@ async def start_pack_upload(
     file: UploadFile = File(...),
     style_focus: StyleFocus = Form("explainer_doc"),
     skip_whisper: bool = Form(False),
+    scene_sensitivity: SceneSensitivity = Form("standard"),
 ) -> dict[str, Any]:
     UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
     safe_name = Path(file.filename or "upload.mp4").name
@@ -210,7 +290,7 @@ async def start_pack_upload(
         }
     t = threading.Thread(
         target=_run_pack_job,
-        args=(task_id, str(dest), style_focus, skip_whisper, None),
+        args=(task_id, str(dest), style_focus, skip_whisper, None, scene_sensitivity),
         daemon=True,
     )
     t.start()
@@ -313,29 +393,24 @@ def open_pack_folder(pack_name: str) -> dict[str, str]:
     return {"status": "opened", "path": str(pack_dir)}
 
 
-@app.post("/api/render")
-def render_json_report(req: RenderRequest) -> dict[str, Any]:
+def _continuation_meta(report: Any) -> dict[str, Any]:
+    coverage_pct = round(report.timeline_coverage() * 100.0, 1)
+    needs_continuation = coverage_pct < 90.0
+    return {
+        "coverage_pct": coverage_pct,
+        "needs_continuation": needs_continuation,
+        "continuation_prompt": build_continuation_prompt(report) if needs_continuation else "",
+    }
+
+
+def _save_raw_result_to_pack(
+    report: Any, raw_text: str, pack_name: str | None = None
+) -> str:
     from ..ingestor import sanitize_filename
 
-    if not req.raw_text.strip():
-        raise HTTPException(status_code=400, detail="请先粘贴 Google AI Studio 返回的 JSON 内容")
-    try:
-        report = parse_report_from_text(req.raw_text)
-    except Exception as exc:
-        raise HTTPException(status_code=422, detail=f"JSON 契约校验失败: {exc}")
-
-    target_dir = Path(req.output_dir).expanduser().resolve() if req.output_dir else OUTPUT_ROOT
-    md_path, json_path = export_report(report, target_dir)
-
-    # Always keep a copy in local OUTPUT_ROOT so History & Step 4 Distillation can list it
-    if target_dir != OUTPUT_ROOT:
-        export_report(report, OUTPUT_ROOT)
-
-    # Auto-save raw_result.json into the matching *_pack folder
-    raw_saved_path = ""
     pack_dir: Path | None = None
-    if req.pack_name:
-        candidate = (OUTPUT_ROOT / req.pack_name).resolve()
+    if pack_name:
+        candidate = (OUTPUT_ROOT / pack_name).resolve()
         if candidate.is_relative_to(OUTPUT_ROOT) and candidate.is_dir():
             pack_dir = candidate
     if pack_dir is None:
@@ -344,12 +419,79 @@ def render_json_report(req: RenderRequest) -> dict[str, Any]:
             pack_dir = by_title
     if pack_dir is not None:
         raw_file = pack_dir / "raw_result.json"
-        raw_file.write_text(req.raw_text, encoding="utf-8")
-        raw_saved_path = str(raw_file)
+        raw_file.write_text(raw_text, encoding="utf-8")
+        return str(raw_file)
+    return ""
+
+
+def _find_shots_dir_for_report(report: Any, pack_name: str | None = None) -> Path | None:
+    from ..ingestor import sanitize_filename
+
+    candidates: list[Path] = []
+    if pack_name:
+        p = (OUTPUT_ROOT / pack_name).resolve()
+        if p.is_relative_to(OUTPUT_ROOT):
+            candidates.append(p / "shots")
+    candidates.append(OUTPUT_ROOT / f"{sanitize_filename(report.metadata.title)}_pack" / "shots")
+    for c in candidates:
+        if c.is_dir():
+            return c
+    return None
+
+
+@app.post("/api/render")
+def render_json_report(req: RenderRequest) -> dict[str, Any]:
+    if not req.raw_text.strip():
+        raise HTTPException(status_code=400, detail="请先粘贴 Google AI Studio 返回的 JSON 内容")
+    try:
+        report = parse_report_from_text(req.raw_text)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"JSON 契约校验失败: {exc}")
+
+    shots_src = _find_shots_dir_for_report(report, req.pack_name)
+    target_dir = Path(req.output_dir).expanduser().resolve() if req.output_dir else OUTPUT_ROOT
+    md_path, json_path = export_report(report, target_dir, shots_source_dir=shots_src)
+
+    # Always keep a copy in local OUTPUT_ROOT so History & Step 4 Distillation can list it
+    if target_dir != OUTPUT_ROOT:
+        export_report(report, OUTPUT_ROOT, shots_source_dir=shots_src)
+
+    raw_saved_path = _save_raw_result_to_pack(report, req.raw_text, req.pack_name)
 
     return {
         "report": report.model_dump(),
-        "coverage_pct": round(report.timeline_coverage() * 100.0, 1),
+        **_continuation_meta(report),
+        "md_path": str(md_path),
+        "json_path": str(json_path),
+        "raw_result_path": raw_saved_path,
+    }
+
+
+@app.post("/api/render/merge")
+def merge_json_report(req: MergeRenderRequest) -> dict[str, Any]:
+    from ..schemas import StoryboardReport
+
+    if not req.continuation_text.strip():
+        raise HTTPException(status_code=400, detail="请先粘贴 Google AI Studio 续写返回的 JSON 片段")
+    try:
+        base_report = StoryboardReport.model_validate(req.base_report)
+        merged = merge_report_continuation(base_report, req.continuation_text)
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"续写合并失败: {exc}")
+
+    shots_src = _find_shots_dir_for_report(merged, req.pack_name)
+    target_dir = Path(req.output_dir).expanduser().resolve() if req.output_dir else OUTPUT_ROOT
+    md_path, json_path = export_report(merged, target_dir, shots_source_dir=shots_src)
+    if target_dir != OUTPUT_ROOT:
+        export_report(merged, OUTPUT_ROOT, shots_source_dir=shots_src)
+
+    raw_saved_path = _save_raw_result_to_pack(
+        merged, merged.model_dump_json(indent=2), req.pack_name
+    )
+
+    return {
+        "report": merged.model_dump(),
+        **_continuation_meta(merged),
         "md_path": str(md_path),
         "json_path": str(json_path),
         "raw_result_path": raw_saved_path,
@@ -387,7 +529,7 @@ def get_report(filename: str) -> dict[str, Any]:
     md_path = target.with_suffix(".md")
     return {
         "report": report.model_dump(),
-        "coverage_pct": round(report.timeline_coverage() * 100.0, 1),
+        **_continuation_meta(report),
         "md_path": str(md_path) if md_path.exists() else "",
         "json_path": str(target),
     }
@@ -396,10 +538,14 @@ def get_report(filename: str) -> dict[str, Any]:
 @app.get("/api/settings")
 def get_settings() -> dict[str, Any]:
     s = _load_settings()
+    raw_key, key_source = _resolve_llm_api_key(s)
     return {
         "obsidian_dir": s.get("obsidian_dir", ""),
         "llm_base_url": s.get("llm_base_url", "https://api.deepseek.com"),
-        "llm_api_key": s.get("llm_api_key", ""),
+        "llm_api_key": "",
+        "llm_api_key_masked": _mask_api_key(raw_key),
+        "llm_api_key_configured": bool(raw_key),
+        "llm_api_key_source": key_source,
         "llm_model": s.get("llm_model", "deepseek-chat"),
     }
 
@@ -412,11 +558,52 @@ def update_settings(req: SettingsRequest) -> dict[str, Any]:
     if req.llm_base_url is not None:
         settings["llm_base_url"] = req.llm_base_url.strip().rstrip("/")
     if req.llm_api_key is not None:
-        settings["llm_api_key"] = req.llm_api_key.strip()
+        new_key = req.llm_api_key.strip()
+        if new_key and "****" not in new_key:
+            settings["llm_api_key"] = new_key
     if req.llm_model is not None:
         settings["llm_model"] = req.llm_model.strip()
     _save_settings(settings)
     return get_settings()
+
+
+@app.get("/api/cache/stats")
+def get_cache_stats() -> dict[str, Any]:
+    total_bytes, file_count = _get_dir_stats(TEMP_ROOT)
+    return {
+        "path": str(TEMP_ROOT),
+        "total_bytes": total_bytes,
+        "file_count": file_count,
+        "human_size": _format_bytes(total_bytes),
+    }
+
+
+@app.post("/api/cache/clear")
+def clear_cache() -> dict[str, Any]:
+    with _TASKS_LOCK:
+        active = any(t.get("status") in ("queued", "running") for t in _TASKS.values())
+    if active:
+        raise HTTPException(status_code=409, detail="当前有正在进行的预处理任务，请等待完成后再清理缓存")
+
+    freed_bytes, _ = _get_dir_stats(TEMP_ROOT)
+    if TEMP_ROOT.exists():
+        for child in TEMP_ROOT.iterdir():
+            if child.is_dir():
+                shutil.rmtree(child, ignore_errors=True)
+            else:
+                try:
+                    child.unlink()
+                except OSError:
+                    pass
+    TEMP_ROOT.mkdir(parents=True, exist_ok=True)
+    return {
+        "status": "cleared",
+        "freed_bytes": freed_bytes,
+        "freed_human": _format_bytes(freed_bytes),
+        "total_bytes": 0,
+        "file_count": 0,
+        "human_size": "0 B",
+    }
 
 
 @app.post("/api/pick-folder")
@@ -447,7 +634,8 @@ def export_to_obsidian(req: ExportObsidianRequest) -> dict[str, str]:
         raise HTTPException(status_code=400, detail="请先设置本地 Obsidian 知识库目录")
     target_dir = Path(target_str).expanduser().resolve()
     report = StoryboardReport.model_validate(req.report)
-    md_path, json_path = export_report(report, target_dir)
+    shots_src = _find_shots_dir_for_report(report)
+    md_path, json_path = export_report(report, target_dir, shots_source_dir=shots_src)
     return {
         "status": "exported",
         "md_path": str(md_path),
@@ -486,17 +674,21 @@ _DISTILL_PROMPTS: dict[str, str] = {
 }
 
 
-@app.post("/api/analyze/distill")
-def distill_reports(req: DistillRequest) -> dict[str, Any]:
+_DISTILL_TOKEN_WARN_THRESHOLD = 30000
+
+
+def _estimate_tokens(text: str) -> int:
+    """Fast local token estimate for mixed Chinese/English text (zero API cost)."""
+    if not text:
+        return 0
+    cjk = sum(1 for ch in text if "\u4e00" <= ch <= "\u9fff")
+    other = len(text) - cjk
+    return max(1, int(round(cjk * 0.75 + other * 0.3)))
+
+
+def _prepare_distill_payload(req: DistillRequest) -> dict[str, Any]:
     if not req.report_filenames:
         raise HTTPException(status_code=400, detail="请至少选择 1 份分镜报告")
-
-    settings = get_settings()
-    api_key = settings.get("llm_api_key", "")
-    base_url = settings.get("llm_base_url", "https://api.deepseek.com").rstrip("/")
-    model = settings.get("llm_model", "deepseek-chat")
-    if not api_key:
-        raise HTTPException(status_code=400, detail="请先在右上角「模型设置」中填写 API Key")
 
     docs: list[str] = []
     titles: list[str] = []
@@ -520,6 +712,57 @@ def distill_reports(req: DistillRequest) -> dict[str, Any]:
     extra = f"\n\n用户补充要求：{req.custom_instruction.strip()}" if req.custom_instruction.strip() else ""
     creator_hint = f"目标博主：{req.creator_name.strip()}\n" if req.creator_name.strip() else ""
     user_content = f"{creator_hint}共提供 {len(docs)} 份分镜报告：\n\n" + "\n\n".join(docs) + extra
+
+    mode_titles = {
+        "single_review": f"{titles[0]} - 深度复盘",
+        "creator_playbook": f"{req.creator_name.strip() or titles[0]} - 博主拍摄与剪辑圣经",
+        "cross_fusion": "跨博主融合 - 个人拍摄与剪辑SOP",
+    }
+    return {
+        "system_prompt": system_prompt,
+        "user_content": user_content,
+        "title": mode_titles.get(req.mode, "分镜深度分析报告"),
+        "report_count": len(docs),
+        "total_chars": len(system_prompt) + len(user_content),
+    }
+
+
+@app.post("/api/analyze/distill/estimate")
+def estimate_distill_tokens(req: DistillRequest) -> dict[str, Any]:
+    prepared = _prepare_distill_payload(req)
+    est_tokens = _estimate_tokens(prepared["system_prompt"] + prepared["user_content"])
+    warning = est_tokens > _DISTILL_TOKEN_WARN_THRESHOLD
+    warning_msg = (
+        f"当前已选 {prepared['report_count']} 份报告（约 {est_tokens:,} tokens），"
+        "接近上下文上限，建议减少勾选数量或分批蒸馏。"
+        if warning
+        else ""
+    )
+    return {
+        "report_count": prepared["report_count"],
+        "total_chars": prepared["total_chars"],
+        "estimated_tokens": est_tokens,
+        "warning": warning,
+        "warning_message": warning_msg,
+    }
+
+
+@app.post("/api/analyze/distill")
+def distill_reports(req: DistillRequest) -> dict[str, Any]:
+    prepared = _prepare_distill_payload(req)
+
+    raw_settings = _load_settings()
+    api_key, _ = _resolve_llm_api_key(raw_settings)
+    base_url = str(raw_settings.get("llm_base_url") or "https://api.deepseek.com").rstrip("/")
+    model = str(raw_settings.get("llm_model") or "deepseek-chat")
+    if not api_key:
+        raise HTTPException(
+            status_code=400,
+            detail="请先在右上角「模型设置」中填写 API Key（或配置环境变量 FRAMEMIND_LLM_API_KEY / DEEPSEEK_API_KEY）",
+        )
+
+    system_prompt = prepared["system_prompt"]
+    user_content = prepared["user_content"]
 
     endpoint = f"{base_url}/v1/chat/completions" if not base_url.endswith("/v1") else f"{base_url}/chat/completions"
     payload = json.dumps(
@@ -556,16 +799,111 @@ def distill_reports(req: DistillRequest) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail="模型未返回有效内容")
     markdown = choices[0].get("message", {}).get("content", "").strip()
 
-    mode_titles = {
-        "single_review": f"{titles[0]} - 深度复盘",
-        "creator_playbook": f"{req.creator_name.strip() or titles[0]} - 博主拍摄与剪辑圣经",
-        "cross_fusion": "跨博主融合 - 个人拍摄与剪辑SOP",
-    }
     return {
-        "title": mode_titles.get(req.mode, "分镜深度分析报告"),
+        "title": prepared["title"],
         "markdown": markdown,
         "model": model,
     }
+
+
+def _sse_event(event: str, data: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+@app.post("/api/analyze/distill/stream")
+def distill_reports_stream(req: DistillRequest) -> StreamingResponse:
+    prepared = _prepare_distill_payload(req)
+
+    raw_settings = _load_settings()
+    api_key, _ = _resolve_llm_api_key(raw_settings)
+    base_url = str(raw_settings.get("llm_base_url") or "https://api.deepseek.com").rstrip("/")
+    model = str(raw_settings.get("llm_model") or "deepseek-chat")
+    if not api_key:
+        raise HTTPException(
+            status_code=400,
+            detail="请先在右上角「模型设置」中填写 API Key（或配置环境变量 FRAMEMIND_LLM_API_KEY / DEEPSEEK_API_KEY）",
+        )
+
+    endpoint = f"{base_url}/v1/chat/completions" if not base_url.endswith("/v1") else f"{base_url}/chat/completions"
+    payload = json.dumps(
+        {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": prepared["system_prompt"]},
+                {"role": "user", "content": prepared["user_content"]},
+            ],
+            "temperature": 0.4,
+            "max_tokens": 8192,
+            "stream": True,
+        }
+    ).encode("utf-8")
+
+    http_req = urllib.request.Request(
+        endpoint,
+        data=payload,
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+            "Accept": "text/event-stream",
+        },
+        method="POST",
+    )
+
+    def _event_generator():
+        yield _sse_event("meta", {"title": prepared["title"], "model": model})
+        finish_reason: str | None = None
+        saw_done = False
+        try:
+            with urllib.request.urlopen(http_req, timeout=180) as resp:
+                for raw_line in resp:
+                    line = raw_line.decode("utf-8", errors="ignore").strip()
+                    if not line or line.startswith(":") or not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if data_str == "[DONE]":
+                        saw_done = True
+                        break
+                    try:
+                        chunk = json.loads(data_str)
+                    except json.JSONDecodeError:
+                        continue
+                    choices = chunk.get("choices") or []
+                    if not choices:
+                        continue
+                    fr = choices[0].get("finish_reason")
+                    if fr:
+                        finish_reason = str(fr)
+                    delta = choices[0].get("delta") or {}
+                    reasoning = delta.get("reasoning_content")
+                    if reasoning:
+                        yield _sse_event("reasoning", {"text": reasoning})
+                    content = delta.get("content")
+                    if content:
+                        yield _sse_event("delta", {"text": content})
+            yield _sse_event(
+                "done",
+                {
+                    "title": prepared["title"],
+                    "model": model,
+                    "finish_reason": finish_reason or "unknown",
+                    "saw_done": saw_done,
+                },
+            )
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="ignore")
+            yield _sse_event("error", {"detail": f"模型接口报错 ({exc.code}): {err_body[:300]}"})
+        except Exception as exc:
+            yield _sse_event("error", {"detail": f"请求大模型失败: {exc}"})
+
+    return StreamingResponse(
+        _event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @app.post("/api/export/markdown")

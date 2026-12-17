@@ -267,36 +267,36 @@
         <div class="feature-desc">知识解说类自动拉取 720p 保证地图图表清晰，其余体裁 480p 省带宽；同一视频基于内容指纹缓存，换风格 1 秒出新包。</div>
       </div>
       <div class="feature-card">
-        <div class="feature-title">防重影切镜 + 边界转场 CV 检测</div>
-        <div class="feature-desc">PySceneDetect 自适应切镜，延迟 0.3s 抽帧避开叠化重影，超过 5s 镜头自动补抽中段帧；切镜边界 ±2 帧亮度检测自动识别白闪与黑场转场。</div>
+        <div class="feature-title">三档切镜灵敏度 + 竖屏防拉伸拼图</div>
+        <div class="feature-desc">支持宽松（暗场/Vlog 防过切）、标准、精细（抓口播跳切）三档切镜灵敏度，切换档位自动重算并复用音视频缓存；9:16 竖屏与超宽屏视频自动等比缩放加黑边填充，画面不再拉伸变形。</div>
       </div>
       <div class="feature-card">
-        <div class="feature-title">3x3 时间戳故事板拼图 + 16kHz 原生音频</div>
-        <div class="feature-desc">每 9 帧拼为一张带镜头编号与绝对时间戳水印的 1080p 网格图，同时提取超轻量单声道 MP3，让 Gemini 真正“看图听声”。</div>
+        <div class="feature-title">3x3 故事板拼图 + 单镜缩略图 + 16kHz 原生音频</div>
+        <div class="feature-desc">每 9 帧拼为带镜头编号与绝对时间戳水印的 1080p 网格图，同时自动保存 320×180 单镜缩略图（shots/）与超轻量单声道 MP3，让 Gemini 真正“看图听声”。</div>
       </div>
       <div class="feature-card">
         <div class="feature-title">字幕优先与跨平台 Whisper 适配</div>
         <div class="feature-desc">优先复用本地或在线字幕；无字幕时支持本地 Whisper（自动识别 Apple Silicon Metal / CUDA / CPU int8），也可一键跳过直接让 Gemini 听音频。</div>
       </div>
       <div class="feature-card">
-        <div class="feature-title">Pydantic 强契约校验、截断自动修复与双语景别</div>
-        <div class="feature-desc">自动剥离网页复制的 Markdown 代码块，强制校验 1.0.0 毫秒级 JSON Schema；长视频输出被中途截断时自动修复补全结构，Web 表格与 Obsidian 报告均支持中英文双语景别标注（如 特写 (CU)）。</div>
+        <div class="feature-title">长视频断点续写与多次合并（零 API 接力）</div>
+        <div class="feature-desc">Pydantic 强契约校验 + 截断自动修复；当长视频时序覆盖率低于 90% 时，自动生成续写 Prompt，一键复制回同一个 AI Studio 对话接力生成（建议将 AI Studio 右侧 Thinking level 调为 Low 提速 5~10 倍），支持多次合并直到 100% 完整。</div>
       </div>
       <div class="feature-card">
-        <div class="feature-title">raw_result.json 自动归档与历史一键回显</div>
-        <div class="feature-desc">点击「校验并生成报告」时自动将原始 JSON 同步备份至对应 *_pack/raw_result.json；在右上角「历史记录」点击素材包或报告时，自动回显 JSON 内容与完整分镜表。</div>
+        <div class="feature-title">Obsidian 4 列图文对照分镜表 + 一键导入</div>
+        <div class="feature-desc">支持 macOS 原生弹窗选择 Obsidian 目录并持久化；导出时自动将单镜缩略图归档至 assets/&lt;视频名&gt;_shots/，以清爽 4 列卡片表格嵌入 200px 画面缩略图与中英文双语景别，实现真正的图文对照拉片。</div>
       </div>
       <div class="feature-card">
-        <div class="feature-title">一键导入本地 Obsidian 知识库</div>
-        <div class="feature-desc">支持 macOS 原生弹窗选择 Obsidian 仓库目录并永久记住；分镜报告与蒸馏 SOP 均自动附带 YAML Frontmatter 标签，一键归档并同步保留本地副本供深度蒸馏使用。</div>
+        <div class="feature-title">DeepSeek V3 / R1 流式蒸馏 + Token 预估</div>
+        <div class="feature-desc">勾选报告时实时估算总字符与 Token 数并在超限时预警；采用 SSE 流式输出（兼容 R1 思考进度显示与 finish_reason 截断检测），支持单片复盘、《博主风格圣经》与《跨博主融合 SOP》。</div>
       </div>
       <div class="feature-card">
-        <div class="feature-title">DeepSeek V3 / R1 跨视频方法论蒸馏</div>
-        <div class="feature-desc">内置 OpenAI 兼容模型设置，支持单片复盘、同一博主多片提炼《风格圣经》、以及多位博主横向对比融合《个人拍摄剪辑 SOP》。</div>
+        <div class="feature-title">API Key 脱敏、环境变量与一键清理缓存</div>
+        <div class="feature-desc">接口返回掩码密钥并支持环境变量（FRAMEMIND_LLM_API_KEY / DEEPSEEK_API_KEY / OPENAI_API_KEY）；右上角「模型设置」底部可实时查看 temp_workspace/ 磁盘占用并一键清理临时缓存，不影响已生成的成品报告。</div>
       </div>
       <div class="feature-card">
-        <div class="feature-title">深色 OLED / 浅色画廊双主题工作台</div>
-        <div class="feature-desc">支持深色与浅色主题一键切换并自动记忆；内置拼图灯箱放大、景别筛选、历史记录抽屉与一键打开访达文件夹。</div>
+        <div class="feature-title">raw_result.json 自动归档与双主题工作台</div>
+        <div class="feature-desc">渲染与合并时自动同步备份 raw_result.json 并支持历史一键回显；深色 OLED / 浅色画廊双主题切换、拼图灯箱放大与景别筛选。</div>
       </div>
     </div>
 

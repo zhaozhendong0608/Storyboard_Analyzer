@@ -8,6 +8,18 @@ from typing import Literal
 
 StyleFocus = Literal["explainer_doc", "travel_vlog", "talking_head", "cinematic"]
 DeviceOption = Literal["auto", "mps", "cuda", "cpu"]
+SceneSensitivity = Literal["loose", "standard", "fine"]
+
+SCENE_SENSITIVITY_THRESHOLDS: dict[SceneSensitivity, float] = {
+    "loose": 4.5,
+    "standard": 3.0,
+    "fine": 1.8,
+}
+
+
+def resolve_scene_threshold(sensitivity: SceneSensitivity = "standard") -> float:
+    """Return PySceneDetect AdaptiveDetector threshold for the given sensitivity preset."""
+    return SCENE_SENSITIVITY_THRESHOLDS.get(sensitivity, 3.0)
 
 DEFAULT_TEMP_DIR = Path("./temp_workspace")
 DEFAULT_OUTPUT_DIR = Path("./output")

@@ -87,6 +87,14 @@ def create_prompt_pack(
     for grid_path in artifacts.grid_paths:
         shutil.copy2(grid_path, grids_out / grid_path.name)
 
+    shots_out = pack_dir / "shots"
+    if shots_out.exists():
+        shutil.rmtree(shots_out)
+    if artifacts.shots_dir and artifacts.shots_dir.exists():
+        shots_out.mkdir(parents=True, exist_ok=True)
+        for shot_img in sorted(artifacts.shots_dir.glob("shot_*.jpg")):
+            shutil.copy2(shot_img, shots_out / shot_img.name)
+
     if artifacts.audio_path and artifacts.audio_path.exists():
         shutil.copy2(artifacts.audio_path, pack_dir / "audio.mp3")
 

@@ -39,11 +39,12 @@
 
 * **四步可视化闭环**：`1. 导入素材` → `2. 协作打包` → `3. 分镜报告` → `4. 深度蒸馏`。
 * **本地 + 全网视频接入**：支持 MP4/MOV/MKV 及 YouTube/B站链接（`yt-dlp` 字幕 429 自动容错降级）；`explainer_doc` 自动拉取 720p，其余 480p。
-* **断点缓存与边界转场检测**：基于文件指纹缓存在 `temp_workspace/`，换风格秒出包；切镜点 ±2 帧亮度检测自动识别白闪/黑场转场。
-* **Pydantic 强契约 + 截断 JSON 自动修复**：自动剥离代码块标记；长视频输出被中途截断时自动修复补全结构，并计算时序覆盖率。
-* **中英文双语景别 + `raw_result.json` 自动归档**：Web 表格与 Obsidian Markdown 均显示双语景别（如 `特写 (CU)`、`中景 (MS)`），渲染时自动备份 `raw_result.json` 到对应 `*_pack/` 并支持历史记录一键回显。
-* **一键导入本地 Obsidian**：支持 macOS 原生弹窗选择仓库目录并持久化保存（`.framemind_settings.json`，已加入 `.gitignore`）。
-* **DeepSeek V3 / R1 深度蒸馏**：支持「单片复盘」、「博主风格圣经」、「跨博主融合 SOP」三种模式，结果支持 Markdown 富文本预览与一键导入 Obsidian。
+* **三档切镜灵敏度 + 竖屏防拉伸拼图**：支持 `loose`（宽松防过切）/ `standard`（标准）/ `fine`（精细抓口播跳切）三档切镜灵敏度（CLI `--sensitivity` 与 Web 端可选）；9:16 竖屏与超宽屏视频自动等比缩放加黑边填充（Letterbox / Pillarbox），避免画面拉伸变形。
+* **断点缓存 + 一键清理缓存**：基于文件指纹缓存在 `temp_workspace/`，换风格秒出包；右上角「模型设置」支持实时查看缓存磁盘占用并一键清理临时文件（不影响 `output/` 成品）。
+* **长视频断点续写与多次合并**：Pydantic 强契约 + 截断 JSON 自动修复；当时序覆盖率 `< 90%` 时自动生成续写 Prompt，一键复制回同一个 Google AI Studio 对话接力生成并支持多次合并（提示：AI Studio 右侧 `Thinking level` 设为 `Low` 可提速 5~10 倍）。
+* **Obsidian 4 列图文对照分镜表**：预处理时同步保存单镜缩略图，导出 Obsidian 时自动归档至 `assets/<视频名>_shots/` 并在 4 列清爽表格中嵌入 `200px` 画面缩略图与双语景别（如 `特写 (CU)`），支持 macOS 原生弹窗选择仓库目录并持久化保存。
+* **DeepSeek V3 / R1 流式蒸馏 + Token 预估**：支持「单片复盘」、「博主风格圣经」、「跨博主融合 SOP」三种模式；勾选报告时实时估算字符与 Token 量并超限预警，采用 SSE 流式输出（兼容 R1 思考进度与 `finish_reason` 截断提示）。
+* **API Key 脱敏与环境变量支持**：接口仅返回掩码密钥，支持通过 `FRAMEMIND_LLM_API_KEY`、`DEEPSEEK_API_KEY`、`OPENAI_API_KEY` 环境变量注入。
 
 ---
 

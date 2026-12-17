@@ -1,0 +1,74 @@
+# FrameMind 待办清单（按难易度与性价比排序）
+
+> 排序原则：**实现简单、立竿见影的项优先级更高**，逐步过渡到高复杂度架构与生态功能。
+
+---
+
+## P0 — 快速见效（低复杂度，改动集中）
+
+- [x] **竖屏视频拼图防拉伸（保持宽高比）**
+  - **涉及文件**：`src/storyboard_analyzer/preprocessor.py`
+  - **目标**：`build_storyboard_grids` 缩放单帧时改用等比缩放 + 黑边填充（Letterbox / Pillarbox），解决抖音 / Reels / Shorts 等 9:16 竖屏视频被强行压扁成 16:9 的问题。
+- [x] **API Key 脱敏返回与环境变量支持**
+  - **涉及文件**：`src/storyboard_analyzer/web/server.py`
+  - **目标**：`GET /api/settings` 返回掩码格式（如 `sk-****1234`），避免明文暴露给前端；同时支持通过环境变量读取默认 API Key。
+- [x] **暴露切镜检测敏感度参数**
+  - **涉及文件**：`src/storyboard_analyzer/preprocessor.py`、`cli.py`、`web/server.py`、`web/static/index.html`
+  - **目标**：为 `AdaptiveDetector` 暴露可调阈值（如宽松 / 标准 / 精细三档预设），应对暗场电影感、口播微跳切或快剪 Vlog。
+- [x] **缓存与上传目录一键清理**
+  - **涉及文件**：`src/storyboard_analyzer/web/server.py`、`web/static/index.html`
+  - **目标**：在 Web 端展示 `temp_workspace/` 磁盘占用并提供一键清理入口，防止上传文件与下载缓存持续堆积。
+- [x] **补充核心边界单元测试**
+  - **涉及文件**：`tests/test_pipeline.py`
+  - **目标**：补充 `_repair_truncated_json` 各类截断场景、无音轨视频降级、字幕 429 容错以及 FastAPI 核心接口的回归测试。
+
+---
+
+## P1 — 高性价比体验升级（中等复杂度）
+
+- [x] **DeepSeek 蒸馏接口改造为 SSE 流式输出**
+  - **涉及文件**：`src/storyboard_analyzer/web/server.py`、`web/static/index.html`
+  - **目标**：将 `/api/analyze/distill` 从同步阻塞（180s 超时）改为流式输出，并在提交前估算多份报告的总字符 / Token 量，超出阈值时提前提示。
+- [x] **长视频截断 JSON 断点续写与合并**
+  - **涉及文件**：`src/storyboard_analyzer/exporter.py`、`web/server.py`、`web/static/index.html`
+  - **目标**：当检测到 `timeline_coverage() < 0.9` 时，自动生成「从最后一个已完成 `shot_id` 继续拆解」的续写 Prompt，并支持将多段 JSON 合并为一份完整报告。
+- [x] **Obsidian 报告嵌入镜头缩略图**
+  - **涉及文件**：`src/storyboard_analyzer/preprocessor.py`、`exporter.py`、`web/server.py`
+  - **目标**：支持按镜头导出单帧缩略图至 Obsidian 附件目录，在 Markdown 分镜表中嵌入 `![[shot_001.jpg|160]]`，实现图文对照拉片。
+- [ ] **超多镜头保护（短镜合并 / 自动分段打包）**
+  - **涉及文件**：`src/storyboard_analyzer/preprocessor.py`、`packer.py`
+  - **目标**：增加最短镜头时长合并阈值；当镜头数超过上限（如 150+）时支持自动分批打包，避免拼图过多导致 AI Studio 质量下降。
+- [ ] **中长镜头首/中/尾三帧采样**
+  - **涉及文件**：`src/storyboard_analyzer/preprocessor.py`
+  - **目标**：对较长镜头补充首/中/尾采样帧，提升模型对 `Dolly In / Pan / Handheld` 等运镜类型的判断准确度。
+- [ ] **Web 端量化数据可视化看板**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`
+  - **目标**：基于 `StoryboardReport` 的毫秒级数据，在报告页渲染景别占比分布图与镜头时长节奏折线图。
+
+---
+
+## P2 — 批量化与工程完善（较高复杂度）
+
+- [ ] **可选的多模态 API 一键自动拆解模式**
+  - **涉及文件**：`src/storyboard_analyzer/web/server.py`、`web/static/index.html`、新增模型调用模块
+  - **目标**：在保留零 API 手动模式的同时，支持配置 Gemini API（或 OpenAI 兼容多模态接口）直接完成单视频与批量拉片，降低多视频蒸馏的前置人工成本。
+- [ ] **报告「博主 / 合集」标签管理**
+  - **涉及文件**：`src/storyboard_analyzer/schemas.py`、`web/server.py`、`web/static/index.html`
+  - **目标**：为分镜报告增加博主名与自定义标签筛选，方便按博主一键勾选进行方法论蒸馏。
+- [ ] **后台任务状态持久化与取消机制**
+  - **涉及文件**：`src/storyboard_analyzer/web/server.py`
+  - **目标**：替代纯内存 `_TASKS` 字典，支持任务取消、异常重试以及服务重启后的历史任务恢复。
+- [ ] **跨平台本地目录选择兼容**
+  - **涉及文件**：`src/storyboard_analyzer/web/server.py`
+  - **目标**：为 Windows / Linux 提供目录浏览或文件树选择接口，补齐当前仅 macOS 可用 `osascript` 弹窗的限制。
+
+---
+
+## P3 — 生态延伸（高复杂度）
+
+- [ ] **下游剪辑软件工程导出桥接**
+  - **涉及文件**：新增 `src/storyboard_analyzer/bridges/`
+  - **目标**：利用 `HeuristicEditingRule.preset_params` 导出 DaVinci / Premiere 标记点（EDL / FCPXML）或 `pyJianYingDraft` 剪映草稿模板。
+- [ ] **轻量光流（Optical Flow）与进阶转场检测**
+  - **涉及文件**：`src/storyboard_analyzer/preprocessor.py`
+  - **目标**：引入光流运动强度辅助运镜判断，并扩展叠化（Dissolve）等转场识别能力。

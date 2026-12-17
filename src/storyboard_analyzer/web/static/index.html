@@ -771,10 +771,20 @@
         </div>
 
         <div class="options-row">
-          <label class="checkbox-label">
-            <input type="checkbox" id="skipWhisper" />
-            跳过本地语音转文字（直接用压缩音频让 Gemini 听）
-          </label>
+          <div style="display: flex; align-items: center; gap: 16px; flex-wrap: wrap;">
+            <label class="checkbox-label" style="gap: 8px;">
+              <span>切镜灵敏度</span>
+              <select id="sceneSensitivity" style="padding: 5px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 13px;">
+                <option value="standard" selected>标准（默认）</option>
+                <option value="loose">宽松（暗场/Vlog 防过切）</option>
+                <option value="fine">精细（抓口播跳切）</option>
+              </select>
+            </label>
+            <label class="checkbox-label">
+              <input type="checkbox" id="skipWhisper" />
+              跳过本地语音转文字（直接用压缩音频让 Gemini 听）
+            </label>
+          </div>
           <button class="primary-btn" id="startPackBtn" onclick="startPack()">开始预处理</button>
         </div>
 
@@ -864,6 +874,26 @@
           <button class="primary-btn" id="obsidianExportBtn" onclick="exportToObsidian()">一键导入 Obsidian</button>
         </div>
         <p id="repTone" style="color:var(--ink-muted); margin-top:8px;"></p>
+
+        <div id="continuationBox" style="display:none; margin-top:20px; padding:18px 20px; border:1px solid rgba(229, 160, 13, 0.55); border-radius:10px; background:rgba(229, 160, 13, 0.06);">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:10px;">
+            <strong id="continuationTitle" style="font-size:14px; color:#d48b06;">⚠️ 检测到输出被截断，可继续接力补全剩余镜头</strong>
+            <button class="ghost-btn" onclick="copyText(currentContinuationPrompt, '已复制续写 Prompt，请粘回同一个 AI Studio 对话发送')">复制续写 Prompt</button>
+          </div>
+          <div style="font-size:12px; color:var(--ink-muted); margin-bottom:12px; line-height:1.6;">
+            操作：点击「复制续写 Prompt」→ 粘回同一个 Google AI Studio 对话发送（无需重传图片/音频）→ 将返回的续写 JSON 粘入下方并合并。
+          </div>
+          <textarea
+            id="continuationInput"
+            class="textarea-input mono"
+            rows="4"
+            placeholder='粘贴 AI Studio 续写返回的 JSON（如 {"shots": [...], "reusable_rules": [...]}）'
+          ></textarea>
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-top:10px; gap:12px; flex-wrap:wrap;">
+            <span id="mergeStatus" style="font-size:12px; color:var(--ink-muted);">支持超长视频连续多次续写合并</span>
+            <button class="primary-btn" id="mergeBtn" onclick="mergeContinuation()">合并续写片段</button>
+          </div>
+        </div>
 
         <div class="metrics-strip">
           <div>
@@ -1031,6 +1061,17 @@
         <div style="padding-top:12px; border-top:1px solid var(--border);">
           <button class="primary-btn" style="width:100%;" onclick="saveModelSettings()">保存配置</button>
         </div>
+
+        <div style="margin-top:12px; padding-top:16px; border-top:1px solid var(--border);">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <span class="field-label" style="margin:0;">本地缓存与上传临时文件</span>
+            <span id="cacheSizeText" class="mono" style="font-size:13px; color:var(--ink-muted);">计算中...</span>
+          </div>
+          <div style="font-size:12px; color:var(--ink-muted); margin-bottom:12px; line-height:1.6;">
+            清理 <code class="mono">temp_workspace/</code> 下的临时视频与缓存，不会删除已生成的素材包与分镜报告。
+          </div>
+          <button class="ghost-btn" id="clearCacheBtn" style="width:100%;" onclick="clearLocalCache()">一键清理缓存</button>
+        </div>
       </div>
     </div>
   </div>
@@ -1134,6 +1175,7 @@
     async function startPack() {
       const sourceText = document.getElementById("sourceInput").value.trim();
       const skipWhisper = document.getElementById("skipWhisper").checked;
+      const sceneSensitivity = document.getElementById("sceneSensitivity").value;
       if (!selectedFile && !sourceText) {
         showToast("请先拖入视频文件或输入链接/路径");
         return;
@@ -1155,12 +1197,18 @@
           fd.append("file", selectedFile);
           fd.append("style_focus", selectedStyle);
           fd.append("skip_whisper", String(skipWhisper));
+          fd.append("scene_sensitivity", sceneSensitivity);
           res = await fetch("/api/pack/upload", { method: "POST", body: fd });
         } else {
           res = await fetch("/api/pack/source", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ source: sourceText, style_focus: selectedStyle, skip_whisper: skipWhisper }),
+            body: JSON.stringify({
+              source: sourceText,
+              style_focus: selectedStyle,
+              skip_whisper: skipWhisper,
+              scene_sensitivity: sceneSensitivity,
+            }),
           });
         }
         const data = await res.json();
@@ -1254,16 +1302,65 @@
         if (!res.ok) throw new Error(data.detail || "校验失败");
         const rawNote = data.raw_result_path ? ` · 已同步备份 ${data.raw_result_path}` : "";
         status.textContent = `已导出 Markdown：${data.md_path}${rawNote}`;
-        displayReport(data.report, data.coverage_pct);
+        displayReport(data.report, data.coverage_pct, data.needs_continuation, data.continuation_prompt);
         showToast("分镜报告已生成");
       } catch (err) {
         status.textContent = err.message;
       }
     }
 
-    function displayReport(rep, coveragePct) {
+    let currentContinuationPrompt = "";
+
+    async function mergeContinuation() {
+      if (!currentReport) return;
+      const contText = document.getElementById("continuationInput").value;
+      if (!contText.trim()) {
+        showToast("请先粘贴 AI Studio 续写返回的 JSON");
+        return;
+      }
+      const btn = document.getElementById("mergeBtn");
+      const mergeStatus = document.getElementById("mergeStatus");
+      const outputDir = document.getElementById("outputDirInput").value.trim() || null;
+      btn.disabled = true;
+      mergeStatus.textContent = "正在合并并重新导出...";
+      try {
+        const res = await fetch("/api/render/merge", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            base_report: currentReport,
+            continuation_text: contText,
+            output_dir: outputDir,
+            pack_name: currentPack ? currentPack.name : null,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "合并失败");
+        document.getElementById("continuationInput").value = "";
+        document.getElementById("renderStatus").textContent = `已合并并重新导出：${data.md_path}`;
+        mergeStatus.textContent = `合并成功，当前共 ${data.report.metadata.total_shots} 个镜头（覆盖率 ${data.coverage_pct}%）`;
+        displayReport(data.report, data.coverage_pct, data.needs_continuation, data.continuation_prompt);
+        showToast(`续写合并成功（覆盖率 ${data.coverage_pct}%）`);
+      } catch (err) {
+        mergeStatus.textContent = err.message;
+        showToast(`合并失败：${err.message}`);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function displayReport(rep, coveragePct, needsContinuation = false, continuationPrompt = "") {
       currentReport = rep;
+      currentContinuationPrompt = continuationPrompt || "";
       document.getElementById("reportContainer").style.display = "block";
+      const contBox = document.getElementById("continuationBox");
+      if (needsContinuation && currentContinuationPrompt) {
+        document.getElementById("continuationTitle").textContent =
+          `⚠️ 检测到输出被截断（当前覆盖率 ${coveragePct}%，已拆解 ${rep.metadata.total_shots} 镜）`;
+        contBox.style.display = "block";
+      } else {
+        contBox.style.display = "none";
+      }
       document.getElementById("repTitle").textContent = rep.metadata.title;
       document.getElementById("repCoverage").textContent = `时序覆盖率 ${coveragePct}%`;
       document.getElementById("repTone").textContent = rep.metadata.audiovisual_tone;
@@ -1361,7 +1458,7 @@
       if (!res.ok) return;
       const data = await res.json();
       document.getElementById("jsonInput").value = JSON.stringify(data.report, null, 2);
-      displayReport(data.report, data.coverage_pct);
+      displayReport(data.report, data.coverage_pct, data.needs_continuation, data.continuation_prompt);
       document.getElementById("renderStatus").textContent = `已加载本地报告：${data.md_path || data.json_path}`;
     }
 
@@ -1372,14 +1469,53 @@
         const s = await res.json();
         if (s.obsidian_dir) document.getElementById("outputDirInput").value = s.obsidian_dir;
         if (s.llm_base_url) document.getElementById("cfgBaseUrl").value = s.llm_base_url;
-        if (s.llm_api_key) document.getElementById("cfgApiKey").value = s.llm_api_key;
+        const apiKeyInput = document.getElementById("cfgApiKey");
+        apiKeyInput.value = "";
+        if (s.llm_api_key_configured) {
+          const srcLabel = s.llm_api_key_source === "env" ? " · 环境变量" : "";
+          apiKeyInput.placeholder = `已配置 (${s.llm_api_key_masked}${srcLabel})，留空则保持不变`;
+        } else {
+          apiKeyInput.placeholder = "sk-...";
+        }
         if (s.llm_model) document.getElementById("cfgModel").value = s.llm_model;
       } catch (_) {}
     }
 
     function openSettingsModal() {
       loadSettings();
+      loadCacheStats();
       document.getElementById("settingsBackdrop").classList.add("open");
+    }
+
+    async function loadCacheStats() {
+      const el = document.getElementById("cacheSizeText");
+      if (!el) return;
+      try {
+        const res = await fetch("/api/cache/stats");
+        if (!res.ok) return;
+        const data = await res.json();
+        el.textContent = `${data.human_size}（${data.file_count} 个文件）`;
+      } catch (_) {
+        el.textContent = "读取失败";
+      }
+    }
+
+    async function clearLocalCache() {
+      const btn = document.getElementById("clearCacheBtn");
+      btn.disabled = true;
+      btn.textContent = "清理中...";
+      try {
+        const res = await fetch("/api/cache/clear", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "清理失败");
+        showToast(`已释放 ${data.freed_human} 缓存空间`);
+        await loadCacheStats();
+      } catch (err) {
+        showToast(`清理失败：${err.message}`);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "一键清理缓存";
+      }
     }
 
     function closeSettingsModal() {
@@ -1392,16 +1528,19 @@
     }
 
     async function saveModelSettings() {
+      const payload = {
+        llm_base_url: document.getElementById("cfgBaseUrl").value,
+        llm_model: document.getElementById("cfgModel").value,
+      };
+      const newKey = document.getElementById("cfgApiKey").value.trim();
+      if (newKey) payload.llm_api_key = newKey;
       const res = await fetch("/api/settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          llm_base_url: document.getElementById("cfgBaseUrl").value,
-          llm_api_key: document.getElementById("cfgApiKey").value,
-          llm_model: document.getElementById("cfgModel").value,
-        }),
+        body: JSON.stringify(payload),
       });
       if (res.ok) {
+        await loadSettings();
         showToast("模型配置已保存到本地");
         closeSettingsModal();
       }
@@ -1425,11 +1564,43 @@
       }
       container.innerHTML = reps.map((r, idx) => `
         <label class="checkbox-label" style="padding:10px 12px; border:1px solid var(--border); border-radius:6px; background:var(--bg); color:var(--ink);">
-          <input type="checkbox" class="distill-report-cb" value="${r.filename}" ${idx === 0 ? "checked" : ""} />
+          <input type="checkbox" class="distill-report-cb" value="${r.filename}" ${idx === 0 ? "checked" : ""} onchange="updateDistillEstimate()" />
           <span style="font-weight:500;">${r.title}</span>
           <span class="mono" style="margin-left:auto; font-size:12px; color:var(--ink-muted);">${r.total_shots} 镜 · ${formatMs(r.duration_ms)}</span>
         </label>
       `).join("");
+      updateDistillEstimate();
+    }
+
+    async function updateDistillEstimate() {
+      const status = document.getElementById("distillStatus");
+      const checked = Array.from(document.querySelectorAll(".distill-report-cb:checked")).map(cb => cb.value);
+      if (!checked.length) {
+        status.style.color = "var(--ink-muted)";
+        status.textContent = "请勾选至少 1 份分镜报告";
+        return;
+      }
+      try {
+        const res = await fetch("/api/analyze/distill/estimate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            report_filenames: checked,
+            mode: selectedDistillMode,
+            creator_name: document.getElementById("creatorNameInput").value,
+            custom_instruction: document.getElementById("customInstructionInput").value,
+          }),
+        });
+        if (!res.ok) return;
+        const est = await res.json();
+        if (est.warning) {
+          status.style.color = "#e5a00d";
+          status.textContent = `⚠️ ${est.warning_message}`;
+        } else {
+          status.style.color = "var(--ink-muted)";
+          status.textContent = `已选 ${est.report_count} 份报告 · 约 ${est.total_chars.toLocaleString()} 字符（~${est.estimated_tokens.toLocaleString()} tokens）`;
+        }
+      } catch (_) {}
     }
 
     async function runDistill() {
@@ -1440,11 +1611,19 @@
       }
       const btn = document.getElementById("distillBtn");
       const status = document.getElementById("distillStatus");
+      const resultBox = document.getElementById("distillResultBox");
+      const resultTitle = document.getElementById("distillResultTitle");
+      const resultBody = document.getElementById("distillResultBody");
       btn.disabled = true;
-      status.textContent = `正在调用大模型深度分析 ${checked.length} 份报告，请稍候（约 15–40 秒）...`;
+      status.style.color = "var(--ink-muted)";
+      status.textContent = `正在连接大模型流式分析 ${checked.length} 份报告...`;
+
+      currentDistillMarkdown = "";
+      let activeModel = "";
+      let reasoningChars = 0;
 
       try {
-        const res = await fetch("/api/analyze/distill", {
+        const res = await fetch("/api/analyze/distill/stream", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -1454,15 +1633,86 @@
             custom_instruction: document.getElementById("customInstructionInput").value,
           }),
         });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || "分析失败");
-        currentDistillTitle = data.title;
-        currentDistillMarkdown = data.markdown;
-        document.getElementById("distillResultTitle").textContent = data.title;
-        document.getElementById("distillResultBody").innerHTML = renderMarkdownToHtml(data.markdown);
-        document.getElementById("distillResultBox").style.display = "block";
-        status.textContent = `分析完成（模型：${data.model}）`;
-        showToast("深度蒸馏完成");
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.detail || `分析失败 (${res.status})`);
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let buffer = "";
+        let renderScheduled = false;
+        let streamDonePayload = null;
+
+        const scheduleRender = () => {
+          if (renderScheduled) return;
+          renderScheduled = true;
+          requestAnimationFrame(() => {
+            renderScheduled = false;
+            resultBody.innerHTML = renderMarkdownToHtml(currentDistillMarkdown);
+          });
+        };
+
+        const handleSseBlock = (block) => {
+          const lines = block.split("\n");
+          let eventName = "message";
+          const dataLines = [];
+          for (const line of lines) {
+            if (line.startsWith("event:")) eventName = line.slice(6).trim();
+            else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
+          }
+          if (!dataLines.length) return;
+          const payload = JSON.parse(dataLines.join("\n"));
+
+          if (eventName === "meta") {
+            currentDistillTitle = payload.title || "分镜深度分析报告";
+            activeModel = payload.model || "";
+            resultTitle.textContent = currentDistillTitle;
+            resultBody.innerHTML = "";
+            resultBox.style.display = "block";
+            status.textContent = `已连接 ${activeModel}，正在生成...`;
+          } else if (eventName === "reasoning") {
+            reasoningChars += (payload.text || "").length;
+            status.textContent = `模型深度思考中（已思考 ${reasoningChars} 字）...`;
+          } else if (eventName === "delta") {
+            currentDistillMarkdown += payload.text || "";
+            scheduleRender();
+            status.textContent = `正在流式生成（已输出 ${currentDistillMarkdown.length} 字）...`;
+          } else if (eventName === "error") {
+            throw new Error(payload.detail || "流式生成出错");
+          } else if (eventName === "done") {
+            streamDonePayload = payload;
+          }
+        };
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const blocks = buffer.split("\n\n");
+          buffer = blocks.pop() || "";
+          for (const block of blocks) {
+            if (block.trim()) handleSseBlock(block);
+          }
+        }
+        if (buffer.trim()) handleSseBlock(buffer);
+        // Final full render
+        resultBody.innerHTML = renderMarkdownToHtml(currentDistillMarkdown);
+
+        if (streamDonePayload && streamDonePayload.finish_reason === "length") {
+          status.style.color = "#e5a00d";
+          status.textContent = `⚠️ 已达模型单次输出上限（length），共输出 ${currentDistillMarkdown.length} 字，内容可能被截断`;
+          showToast("输出达到长度上限，部分内容可能被截断");
+        } else if (!streamDonePayload || (!streamDonePayload.saw_done && streamDonePayload.finish_reason !== "stop")) {
+          const reason = streamDonePayload ? streamDonePayload.finish_reason : "disconnected";
+          status.style.color = "#e5a00d";
+          status.textContent = `⚠️ 流式连接提前结束（${reason}），当前已输出 ${currentDistillMarkdown.length} 字`;
+          showToast("流式连接提前结束，请检查网络或重试");
+        } else {
+          status.style.color = "var(--ink-muted)";
+          status.textContent = `分析完成（模型：${activeModel || streamDonePayload.model}，共 ${currentDistillMarkdown.length} 字）`;
+          showToast("深度蒸馏完成");
+        }
       } catch (err) {
         status.textContent = err.message;
         showToast(err.message);

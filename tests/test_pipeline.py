@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from PIL import Image
+
 from storyboard_analyzer.exporter import (
     export_report,
     extract_json_payload,
@@ -10,7 +12,12 @@ from storyboard_analyzer.exporter import (
     render_obsidian_markdown,
 )
 from storyboard_analyzer.packer import build_system_prompt
-from storyboard_analyzer.preprocessor import parse_subtitle_file
+from storyboard_analyzer.preprocessor import (
+    TILE_H,
+    TILE_W,
+    _fit_frame_to_tile,
+    parse_subtitle_file,
+)
 from storyboard_analyzer.schemas import format_ms
 
 
@@ -121,3 +128,253 @@ def test_parse_subtitle_file(tmp_path: Path) -> None:
     assert segs[0].start_ms == 1500
     assert segs[0].end_ms == 4000
     assert segs[0].text == "Hello World"
+
+
+def test_fit_frame_to_tile_preserves_aspect_ratio() -> None:
+    # 9:16 vertical frame should be pillarboxed (dark bars on left/right, content centered)
+    vertical = Image.new("RGB", (1080, 1920), (200, 100, 50))
+    tile_v = _fit_frame_to_tile(vertical, TILE_W, TILE_H)
+    assert tile_v.size == (TILE_W, TILE_H)
+    assert tile_v.getpixel((5, TILE_H // 2)) == (18, 18, 18)
+    assert tile_v.getpixel((TILE_W - 5, TILE_H // 2)) == (18, 18, 18)
+    assert tile_v.getpixel((TILE_W // 2, TILE_H // 2)) == (200, 100, 50)
+
+    # 16:9 landscape frame should fill the tile completely without bars
+    landscape = Image.new("RGB", (1920, 1080), (40, 180, 90))
+    tile_h = _fit_frame_to_tile(landscape, TILE_W, TILE_H)
+    assert tile_h.size == (TILE_W, TILE_H)
+    assert tile_h.getpixel((0, 0)) == (40, 180, 90)
+    assert tile_h.getpixel((TILE_W - 1, TILE_H - 1)) == (40, 180, 90)
+
+
+def test_mask_and_resolve_api_key(monkeypatch: object | None = None) -> None:
+    import os
+    from storyboard_analyzer.web.server import _mask_api_key, _resolve_llm_api_key
+
+    assert _mask_api_key("") == ""
+    assert _mask_api_key("short") == "*****"
+    assert _mask_api_key("sk-1234567890abcd") == "sk-****abcd"
+
+    # Saved settings take priority over environment variables
+    old_val = os.environ.get("FRAMEMIND_LLM_API_KEY")
+    try:
+        os.environ["FRAMEMIND_LLM_API_KEY"] = "sk-env-secret-9999"
+        key, src = _resolve_llm_api_key({"llm_api_key": "sk-saved-1111"})
+        assert key == "sk-saved-1111" and src == "settings"
+
+        key_env, src_env = _resolve_llm_api_key({})
+        assert key_env == "sk-env-secret-9999" and src_env == "env"
+    finally:
+        if old_val is None:
+            os.environ.pop("FRAMEMIND_LLM_API_KEY", None)
+        else:
+            os.environ["FRAMEMIND_LLM_API_KEY"] = old_val
+
+
+def test_resolve_scene_threshold() -> None:
+    from storyboard_analyzer.config import resolve_scene_threshold
+
+    assert resolve_scene_threshold("loose") > resolve_scene_threshold("standard")
+    assert resolve_scene_threshold("standard") > resolve_scene_threshold("fine")
+
+
+def test_cache_dir_stats_and_format_bytes(tmp_path: Path) -> None:
+    from storyboard_analyzer.web.server import _format_bytes, _get_dir_stats
+
+    assert _format_bytes(0) == "0 B"
+    assert _format_bytes(1024) == "1.00 KB"
+    assert _format_bytes(1024 * 1024 * 2) == "2.00 MB"
+
+    sub = tmp_path / "nested"
+    sub.mkdir()
+    (sub / "a.bin").write_bytes(b"12345")
+    (tmp_path / "b.bin").write_bytes(b"1234567890")
+    total, count = _get_dir_stats(tmp_path)
+    assert total == 15
+    assert count == 2
+
+
+def test_repair_truncated_json_mid_shots() -> None:
+    full_json = json.dumps(SAMPLE_REPORT, ensure_ascii=False)
+    # Cut right in the middle of the second shot object
+    cut_idx = full_json.find('"And if it closes tomorrow')
+    assert cut_idx > 0
+    truncated = full_json[:cut_idx]
+
+    report = parse_report_from_text(truncated)
+    assert len(report.shots) == 1
+    assert report.shots[0].shot_id == 1
+    assert report.reusable_rules == []
+    assert 0.0 < report.timeline_coverage() < 1.0
+
+
+def test_no_audio_fallback(tmp_path: Path) -> None:
+    from storyboard_analyzer.cache import TaskCache
+    from storyboard_analyzer.preprocessor import extract_transcript
+
+    cache = TaskCache(tmp_path, "no_audio_hash")
+    segs = extract_transcript(
+        audio_path=None,
+        subtitle_path=None,
+        cache=cache,
+        skip_whisper=False,
+    )
+    assert segs == []
+    assert cache.is_done("transcript")
+
+
+def test_parse_vtt_subtitle_with_tags(tmp_path: Path) -> None:
+    vtt = tmp_path / "sample.vtt"
+    vtt.write_text(
+        "WEBVTT\n\n"
+        "00:01.200 --> 00:03.500\n<c>Hello</c> <i>VTT</i>\n\n",
+        encoding="utf-8",
+    )
+    segs = parse_subtitle_file(vtt)
+    assert len(segs) == 1
+    assert segs[0].start_ms == 1200
+    assert segs[0].end_ms == 3500
+    assert segs[0].text == "Hello VTT"
+
+
+def test_web_api_settings_and_render(tmp_path: Path) -> None:
+    from fastapi import HTTPException
+    from storyboard_analyzer.web import server
+
+    orig_settings = server.SETTINGS_FILE
+    orig_output = server.OUTPUT_ROOT
+    orig_temp = server.TEMP_ROOT
+    try:
+        server.SETTINGS_FILE = (tmp_path / ".framemind_settings.json").resolve()
+        server.OUTPUT_ROOT = (tmp_path / "output").resolve()
+        server.TEMP_ROOT = (tmp_path / "temp").resolve()
+
+        # Settings mask & preserve existing key when updating model only
+        server.update_settings(
+            server.SettingsRequest(
+                llm_api_key="sk-test-secret-9876",
+                llm_model="deepseek-chat",
+            )
+        )
+        s1 = server.get_settings()
+        assert s1["llm_api_key"] == ""
+        assert s1["llm_api_key_masked"] == "sk-****9876"
+        assert s1["llm_api_key_configured"] is True
+
+        server.update_settings(server.SettingsRequest(llm_model="deepseek-reasoner"))
+        s2 = server.get_settings()
+        assert s2["llm_model"] == "deepseek-reasoner"
+        assert s2["llm_api_key_masked"] == "sk-****9876"
+
+        # Render endpoint
+        res = server.render_json_report(
+            server.RenderRequest(raw_text=json.dumps(SAMPLE_REPORT, ensure_ascii=False))
+        )
+        assert res["coverage_pct"] == 100.0
+        assert res["needs_continuation"] is False
+        assert Path(res["md_path"]).exists()
+        assert Path(res["json_path"]).exists()
+
+        # Partial render + merge endpoint
+        partial = json.loads(json.dumps(SAMPLE_REPORT))
+        partial["shots"] = [SAMPLE_REPORT["shots"][0]]
+        partial["reusable_rules"] = []
+        partial_res = server.render_json_report(
+            server.RenderRequest(raw_text=json.dumps(partial, ensure_ascii=False))
+        )
+        assert partial_res["needs_continuation"] is True
+        assert "#2" in partial_res["continuation_prompt"]
+
+        merged_res = server.merge_json_report(
+            server.MergeRenderRequest(
+                base_report=partial_res["report"],
+                continuation_text=json.dumps(
+                    {
+                        "shots": [SAMPLE_REPORT["shots"][1]],
+                        "reusable_rules": SAMPLE_REPORT["reusable_rules"],
+                    },
+                    ensure_ascii=False,
+                ),
+            )
+        )
+        assert merged_res["coverage_pct"] == 100.0
+        assert merged_res["needs_continuation"] is False
+        assert merged_res["report"]["metadata"]["total_shots"] == 2
+
+        # Unknown task returns 404
+        try:
+            server.get_task_status("nonexistent_task")
+            assert False, "Expected HTTPException 404"
+        except HTTPException as exc:
+            assert exc.status_code == 404
+
+        # Distill token estimate endpoint
+        est = server.estimate_distill_tokens(
+            server.DistillRequest(
+                report_filenames=[Path(res["json_path"]).name],
+                mode="single_review",
+            )
+        )
+        assert est["report_count"] == 1
+        assert est["total_chars"] > 0
+        assert est["estimated_tokens"] > 0
+        assert est["warning"] is False
+
+        # SSE event formatting
+        sse = server._sse_event("delta", {"text": "你好"})
+        assert sse.startswith("event: delta\ndata: ")
+        assert '"你好"' in sse
+        assert sse.endswith("\n\n")
+    finally:
+        server.SETTINGS_FILE = orig_settings
+        server.OUTPUT_ROOT = orig_output
+        server.TEMP_ROOT = orig_temp
+
+
+def test_continuation_prompt_and_merge() -> None:
+    from storyboard_analyzer.exporter import (
+        build_continuation_prompt,
+        merge_report_continuation,
+    )
+
+    # Start with a truncated report containing only shot #1 (0..6000ms out of 14000ms)
+    partial_data = json.loads(json.dumps(SAMPLE_REPORT))
+    partial_data["shots"] = [SAMPLE_REPORT["shots"][0]]
+    partial_data["reusable_rules"] = []
+    partial_report = parse_report_from_text(json.dumps(partial_data, ensure_ascii=False))
+    assert partial_report.timeline_coverage() < 0.9
+
+    prompt = build_continuation_prompt(partial_report)
+    assert "#1" in prompt
+    assert "#2" in prompt
+
+    # Merge continuation chunk containing shot #2 + reusable_rules
+    cont_chunk = json.dumps(
+        {
+            "shots": [SAMPLE_REPORT["shots"][1]],
+            "reusable_rules": SAMPLE_REPORT["reusable_rules"],
+        },
+        ensure_ascii=False,
+    )
+    merged = merge_report_continuation(partial_report, f"```json\n{cont_chunk}\n```")
+    assert len(merged.shots) == 2
+    assert [s.shot_id for s in merged.shots] == [1, 2]
+    assert merged.metadata.total_shots == 2
+    assert merged.metadata.avg_shot_duration_ms == 7000
+    assert len(merged.reusable_rules) == 1
+    assert merged.timeline_coverage() == 1.0
+
+
+def test_export_report_with_obsidian_thumbnails(tmp_path: Path) -> None:
+    shots_src = tmp_path / "pack_shots"
+    shots_src.mkdir()
+    Image.new("RGB", (320, 180), (120, 80, 200)).save(shots_src / "shot_001.jpg", format="JPEG")
+
+    report = parse_report_from_text(json.dumps(SAMPLE_REPORT, ensure_ascii=False))
+    out_dir = tmp_path / "obsidian_vault"
+    md_path, _ = export_report(report, out_dir, shots_source_dir=shots_src)
+
+    md_text = md_path.read_text(encoding="utf-8")
+    assert "| 镜头 | 画面与运镜 | 声音与转场 | 剪辑意图 |" in md_text
+    assert r"![[assets/Test Geography Video_shots/shot_001.jpg\|200]]" in md_text
+    assert (out_dir / "assets" / "Test Geography Video_shots" / "shot_001.jpg").is_file()

@@ -6,7 +6,13 @@ from typing import Optional
 import typer
 from rich.console import Console
 
-from .config import DEFAULT_OUTPUT_DIR, DEFAULT_TEMP_DIR, DeviceOption, StyleFocus
+from .config import (
+    DEFAULT_OUTPUT_DIR,
+    DEFAULT_TEMP_DIR,
+    DeviceOption,
+    SceneSensitivity,
+    StyleFocus,
+)
 from .exporter import export_report, parse_report_from_text
 from .ingestor import ingest_source
 from .packer import build_system_prompt, create_prompt_pack
@@ -41,6 +47,11 @@ def pack(
     skip_whisper: bool = typer.Option(
         False, "--skip-whisper", help="跳过本地 Whisper 转录（仅保留 audio.mp3 给 Gemini 直接听取）"
     ),
+    sensitivity: SceneSensitivity = typer.Option(
+        "standard",
+        "--sensitivity",
+        help="切镜检测灵敏度: loose（宽松防过切）| standard（标准）| fine（精细抓口播跳切）",
+    ),
     no_cache: bool = typer.Option(False, "--no-cache", help="忽略本地缓存强制重新预处理"),
     cookies_from_browser: Optional[str] = typer.Option(
         None, "--cookies-from-browser", help="传给 yt-dlp 的浏览器名称（如 chrome / safari）"
@@ -61,9 +72,9 @@ def pack(
     )
     console.print(f"    标题: {media.title} | 时长: {media.duration_ms / 1000:.1f}s | Hash: {media.content_hash}")
 
-    console.print("[bold cyan]2/4 切镜检测与 3x3 故事板拼图...[/bold cyan]")
-    scenes = detect_scenes(media.video_path, media.duration_ms, cache)
-    grid_paths = build_storyboard_grids(media.video_path, scenes, cache)
+    console.print(f"[bold cyan]2/4 切镜检测（灵敏度: {sensitivity}）与 3x3 故事板拼图...[/bold cyan]")
+    scenes = detect_scenes(media.video_path, media.duration_ms, cache, sensitivity=sensitivity)
+    grid_paths = build_storyboard_grids(media.video_path, scenes, cache, sensitivity=sensitivity)
     console.print(f"    检测到 {len(scenes)} 个镜头，生成 {len(grid_paths)} 张 3x3 拼图")
 
     console.print("[bold cyan]3/4 提取压缩音频与逐字稿...[/bold cyan]")
@@ -84,6 +95,7 @@ def pack(
         grid_paths=grid_paths,
         transcript=transcript,
         audio_path=audio_path,
+        shots_dir=cache.shots_dir,
     )
     pack_dir = create_prompt_pack(media, artifacts, style_focus, output_dir)
     console.print(f"\n[bold green]完成！[/bold green]拖放包已生成至: [underline]{pack_dir}[/underline]")

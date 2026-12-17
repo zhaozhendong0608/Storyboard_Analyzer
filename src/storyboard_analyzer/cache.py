@@ -37,6 +37,7 @@ class TaskCache:
         self.root.mkdir(parents=True, exist_ok=True)
         self.manifest_path = self.root / "manifest.json"
         self.grids_dir = self.root / "grids"
+        self.shots_dir = self.root / "shots"
         self.scenes_path = self.root / "scenes.json"
         self.transcript_path = self.root / "transcript.json"
         self.audio_path = self.root / "audio.mp3"
@@ -57,7 +58,8 @@ class TaskCache:
         )
 
     def is_done(self, stage: str) -> bool:
-        return bool(self._manifest.get(stage, False))
+        val = self._manifest.get(stage)
+        return val is not None and val is not False
 
     def mark_done(self, stage: str, meta: Any = True) -> None:
         self._manifest[stage] = meta
