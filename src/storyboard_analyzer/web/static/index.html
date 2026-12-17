@@ -961,6 +961,7 @@
       <button class="step-btn" data-step="2" onclick="switchStep(2)">2. 协作打包</button>
       <button class="step-btn" data-step="3" onclick="switchStep(3)">3. 分镜报告</button>
       <button class="step-btn" data-step="4" onclick="switchStep(4)">4. 深度蒸馏</button>
+      <button class="step-btn" data-step="5" onclick="switchStep(5)">5. 脚本创作</button>
     </nav>
 
     <div class="topbar-actions">
@@ -1060,7 +1061,13 @@
         </div>
 
         <div class="progress-box" id="progressBox">
-          <div id="progressMessage" style="font-size: 14px;">准备中...</div>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+            <div id="progressMessage" style="font-size: 14px;">准备中...</div>
+            <div style="display:flex; gap:8px;">
+              <button type="button" class="ghost-btn" id="cancelTaskBtn" style="display:none; padding:4px 10px; font-size:12px;" onclick="cancelCurrentTask()">取消任务</button>
+              <button type="button" class="ghost-btn" id="retryTaskBtn" style="display:none; padding:4px 10px; font-size:12px;" onclick="retryPackTask(activeTaskId)">一键重试</button>
+            </div>
+          </div>
           <div class="progress-bar-track">
             <div class="progress-bar-fill" id="progressFill"></div>
           </div>
@@ -1336,8 +1343,9 @@
           <div id="distillResultBox" style="display:none; margin-top:32px;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:12px;">
               <h2 class="serif" id="distillResultTitle" style="margin:0; font-size:24px;"></h2>
-              <div style="display:flex; gap:10px;">
+              <div style="display:flex; gap:10px; flex-wrap:wrap;">
                 <button class="ghost-btn" onclick="copyText(currentDistillMarkdown, '已复制分析报告')">复制全文</button>
+                <button class="ghost-btn" onclick="sendDistillToScriptStudio()">用于生成实拍脚本 →</button>
                 <button class="primary-btn" onclick="exportDistillToObsidian()">一键导入 Obsidian</button>
               </div>
             </div>
@@ -1352,6 +1360,131 @@
               1. 先用前 3 步把多位博主的代表作拆成标准分镜报告。<br/>
               2. 在左侧勾选同一博主的全部报告，生成他的《风格圣经》。<br/>
               3. 勾选多位博主的报告，用「跨博主融合 SOP」提炼属于你自己的拍摄与剪辑手册。
+            </div>
+          </div>
+          <button class="ghost-btn" onclick="openSettingsModal()">配置 DeepSeek / 大模型 API</button>
+        </aside>
+      </div>
+    </section>
+
+    <!-- STEP 5: SCRIPT STUDIO -->
+    <section class="view" id="view-5">
+      <h1 class="page-title serif">风格迁移 · 约束式实拍脚本创作</h1>
+      <p class="page-sub">引用参考博主的《风格圣经》与节奏指纹，结合你的真实行程地点白名单、目标时长、天气与器材限制，生成带时刻/光影/声音清单的导演级实拍手册。</p>
+
+      <div class="workspace-grid">
+        <div>
+          <div class="card" style="padding:28px;">
+            <div style="display:grid; grid-template-columns: 2fr 1fr 1fr; gap:14px; margin-bottom:18px;">
+              <div>
+                <label class="field-label" for="ssTopicInput">本次拍摄主题 *</label>
+                <input id="ssTopicInput" class="text-input" type="text" placeholder="如：周末 48 小时首尔暴走 Vlog" value="周末 48 小时首尔暴走 Vlog" />
+              </div>
+              <div>
+                <label class="field-label" for="ssDurationInput">目标成片时长（秒）</label>
+                <input id="ssDurationInput" class="text-input" type="number" min="15" max="1800" value="180" />
+              </div>
+              <div>
+                <label class="field-label" for="ssCreatorSelect">参考博主风格（自动联动报告与圣经）</label>
+                <select id="ssCreatorSelect" class="text-input" onchange="onScriptCreatorChange()">
+                  <option value="__custom__">自定义 / 手动输入</option>
+                </select>
+                <input id="ssCreatorInput" class="text-input" type="text" placeholder="输入自定义博主名，如：影视飓风" style="margin-top:6px;" />
+              </div>
+            </div>
+
+            <div style="margin-bottom:18px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <label class="field-label" style="margin:0;">行程地点白名单（严禁大模型虚构白名单之外的地点）</label>
+                <button class="ghost-btn" style="font-size:12px; padding:4px 10px;" onclick="addScriptLocationRow()">+ 添加地点</button>
+              </div>
+              <div id="ssLocationsContainer" style="display:flex; flex-direction:column; gap:8px;"></div>
+            </div>
+
+            <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:14px; margin-bottom:18px;">
+              <div>
+                <label class="field-label" for="ssCrewSelect">拍摄人数模式</label>
+                <select id="ssCrewSelect" class="text-input">
+                  <option value="solo_selfie">单人出行自拍（solo_selfie）</option>
+                  <option value="two_person">双人互拍（two_person）</option>
+                  <option value="team">小型团队（team）</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label" for="ssGearInput">可用器材（逗号分隔）</label>
+                <input id="ssGearInput" class="text-input" type="text" value="phone, pocket3, mic" placeholder="phone, pocket3, camera, drone" />
+              </div>
+              <div>
+                <label class="field-label" for="ssWeatherInput">已知天气预报（可选）</label>
+                <input id="ssWeatherInput" class="text-input" type="text" placeholder="如：晴转多云，傍晚微风（留空按最佳推荐）" />
+              </div>
+            </div>
+
+            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:14px; margin-bottom:18px;">
+              <div>
+                <label class="field-label" for="ssForbiddenInput">明确禁止项（逗号分隔，可选）</label>
+                <input id="ssForbiddenInput" class="text-input" type="text" placeholder="如：航拍, 陌生人正脸特写" />
+              </div>
+              <div style="display:flex; align-items:flex-end; padding-bottom:6px;">
+                <label style="display:flex; align-items:center; gap:8px; font-size:13px; color:var(--ink); cursor:pointer;">
+                  <input id="ssTalkingCheck" type="checkbox" checked />
+                  需要真人出镜口播（取消则为纯旁白 + 空镜）
+                </label>
+              </div>
+            </div>
+
+            <div style="margin-bottom:18px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                <label class="field-label" style="margin:0;">引用参考博主的已有分镜报告（可选，用于自动计算量化节奏指纹）</label>
+                <button class="ghost-btn" style="font-size:12px; padding:4px 10px;" onclick="loadScriptStudioReports()">刷新报告</button>
+              </div>
+              <div id="ssReportChecklist" style="display:flex; flex-direction:column; gap:6px; max-height:150px; overflow-y:auto;"></div>
+            </div>
+
+            <div style="margin-bottom:20px;">
+              <label class="field-label" for="ssBibleInput">《博主拍摄与剪辑圣经》/ 风格参考说明（可从第 4 步一键带入）</label>
+              <textarea id="ssBibleInput" class="text-input" rows="4" placeholder="粘贴第 4 步蒸馏出的《博主圣经》，或简述你想复刻的剪辑风格与节奏特点..."></textarea>
+            </div>
+
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+              <span id="ssStatus" style="font-size:13px; color:var(--ink-muted);">支持 API 一键流式生成，或零 API 复制 Prompt 到 AI Studio</span>
+              <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                <button class="ghost-btn" onclick="copyScriptStudioPrompt()">复制导演级 Prompt（零 API）</button>
+                <button class="primary-btn" id="ssGenerateBtn" onclick="runScriptStudioStream()">一键生成实拍手册</button>
+              </div>
+            </div>
+
+            <details style="margin-top:18px; border-top:1px solid var(--border); padding-top:14px;">
+              <summary style="cursor:pointer; font-size:13px; color:var(--ink-muted);">零 API 协作：粘贴外部大模型返回的 JSON 进行硬约束校验与渲染</summary>
+              <div style="margin-top:12px; display:flex; flex-direction:column; gap:10px;">
+                <textarea id="ssRawJsonInput" class="text-input" rows="5" placeholder="将 Google AI Studio / ChatGPT 返回的 JSON 粘贴到这里..."></textarea>
+                <div style="display:flex; justify-content:flex-end;">
+                  <button class="ghost-btn" onclick="renderScriptStudioRawJson()">校验并渲染实拍手册</button>
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <div id="ssResultBox" style="display:none; margin-top:28px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; flex-wrap:wrap; gap:12px;">
+              <h2 class="serif" id="ssResultTitle" style="margin:0; font-size:24px;"></h2>
+              <div style="display:flex; gap:10px;">
+                <button class="ghost-btn" onclick="copyText(currentScriptMarkdown, '已复制实拍手册')">复制全文</button>
+                <button class="primary-btn" onclick="exportScriptToObsidian()">一键导入 Obsidian</button>
+              </div>
+            </div>
+            <div id="ssValidationBanner" style="margin-bottom:14px;"></div>
+            <div id="ssResultBody" class="md-body"></div>
+          </div>
+        </div>
+
+        <aside class="rail">
+          <div>
+            <div class="rail-section-title">实拍防翻车机制</div>
+            <div style="font-size:13px; color:var(--ink-muted); line-height:1.8;">
+              1. <b>地点白名单铁律</b>：严格锁死 A/B/C 地点，后端自动拦截越界虚构。<br/>
+              2. <b>时刻与光影指导</b>：为每个地点生成黄金时刻、坏天气 Plan B 与色彩曝光锁定建议。<br/>
+              3. <b>影视飓风级心法</b>：区分「必拍骨架 / 弹性补拍」，附带 5 秒必录声音清单、帧率与成对转场提醒。
             </div>
           </div>
           <button class="ghost-btn" onclick="openSettingsModal()">配置 DeepSeek / 大模型 API</button>
@@ -1412,6 +1545,9 @@
         <h2 class="serif" style="margin:0; font-size:20px;">本地历史记录</h2>
         <button class="ghost-btn" onclick="closeDrawer()">关闭</button>
       </div>
+
+      <div class="field-label">最近预处理任务</div>
+      <div class="drawer-list" id="drawerTasks" style="margin-bottom:24px;"></div>
 
       <div class="field-label">已生成的素材包（点击进入 Step 2）</div>
       <div class="drawer-list" id="drawerPacks"></div>
@@ -1487,6 +1623,7 @@
       document.getElementById(`view-${step}`).classList.add("active");
       document.querySelector(`.step-btn[data-step="${step}"]`).classList.add("active");
       if (step === 4) loadDistillReportList();
+      if (step === 5) initScriptStudioView();
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
 
@@ -1574,27 +1711,90 @@
         }
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || "提交失败");
-
-        const poll = setInterval(async () => {
-          const r = await fetch(`/api/tasks/${data.task_id}`);
-          const t = await r.json();
-          msg.textContent = t.message || "处理中...";
-          fill.style.width = `${Math.min(100, (t.step || 1) * 25)}%`;
-          if (t.status === "done") {
-            clearInterval(poll);
-            btn.disabled = false;
-            showToast("预处理完成");
-            await loadPack(t.pack_name);
-            switchStep(2);
-          } else if (t.status === "error") {
-            clearInterval(poll);
-            btn.disabled = false;
-            msg.textContent = `处理失败：${t.message}`;
-          }
-        }, 1200);
+        pollTask(data.task_id);
       } catch (err) {
         btn.disabled = false;
         msg.textContent = `出错：${err.message}`;
+      }
+    }
+
+    let activeTaskId = "";
+    let activeTaskPoll = null;
+
+    function pollTask(taskId) {
+      if (activeTaskPoll) {
+        clearInterval(activeTaskPoll);
+        activeTaskPoll = null;
+      }
+      activeTaskId = taskId;
+      const btn = document.getElementById("startPackBtn");
+      const box = document.getElementById("progressBox");
+      const msg = document.getElementById("progressMessage");
+      const fill = document.getElementById("progressFill");
+      const cancelBtn = document.getElementById("cancelTaskBtn");
+      const retryBtn = document.getElementById("retryTaskBtn");
+      btn.disabled = true;
+      box.classList.add("visible");
+      if (cancelBtn) cancelBtn.style.display = "inline-flex";
+      if (retryBtn) retryBtn.style.display = "none";
+
+      activeTaskPoll = setInterval(async () => {
+        try {
+          const r = await fetch(`/api/tasks/${encodeURIComponent(taskId)}`);
+          if (!r.ok) return;
+          const t = await r.json();
+          msg.textContent = t.message || "处理中...";
+          fill.style.width = `${Math.min(100, Math.max(10, (t.step || 1) * 25))}%`;
+          if (t.status === "done") {
+            clearInterval(activeTaskPoll);
+            activeTaskPoll = null;
+            btn.disabled = false;
+            if (cancelBtn) cancelBtn.style.display = "none";
+            if (retryBtn) retryBtn.style.display = "none";
+            showToast("预处理完成");
+            await loadPack(t.pack_name);
+            switchStep(2);
+          } else if (t.status === "error" || t.status === "cancelled" || t.status === "interrupted") {
+            clearInterval(activeTaskPoll);
+            activeTaskPoll = null;
+            btn.disabled = false;
+            if (cancelBtn) cancelBtn.style.display = "none";
+            if (retryBtn) retryBtn.style.display = "inline-flex";
+            const prefix = t.status === "cancelled" ? "已取消" : (t.status === "interrupted" ? "已中断" : "处理失败");
+            msg.textContent = `${prefix}：${t.message || ""}`;
+          }
+        } catch (_) {}
+      }, 1200);
+    }
+
+    async function cancelCurrentTask() {
+      if (!activeTaskId) return;
+      const cancelBtn = document.getElementById("cancelTaskBtn");
+      if (cancelBtn) cancelBtn.disabled = true;
+      try {
+        const res = await fetch(`/api/tasks/${encodeURIComponent(activeTaskId)}/cancel`, { method: "POST" });
+        if (res.ok) {
+          showToast("已发送取消请求");
+        }
+      } finally {
+        if (cancelBtn) cancelBtn.disabled = false;
+      }
+    }
+
+    async function retryPackTask(taskId) {
+      if (!taskId) return;
+      try {
+        const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/retry`, { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "重试失败");
+        closeDrawer();
+        switchStep(1);
+        document.getElementById("progressMessage").textContent = "正在重试预处理任务...";
+        document.getElementById("progressFill").style.width = "10%";
+        pollTask(data.task_id);
+        showToast("已重新启动预处理任务");
+      } catch (err) {
+        showToast(err.message);
       }
     }
 
@@ -2280,9 +2480,50 @@
 
     async function openDrawer() {
       document.getElementById("drawerBackdrop").classList.add("open");
-      const [packsRes, repsRes] = await Promise.all([fetch("/api/packs"), fetch("/api/reports")]);
+      const [tasksRes, packsRes, repsRes] = await Promise.all([
+        fetch("/api/tasks"),
+        fetch("/api/packs"),
+        fetch("/api/reports"),
+      ]);
+      const tasks = tasksRes.ok ? await tasksRes.json() : [];
       const packs = await packsRes.json();
       const reps = await repsRes.json();
+
+      const statusLabels = {
+        queued: "排队中",
+        running: "进行中",
+        done: "已完成",
+        error: "失败",
+        cancelled: "已取消",
+        interrupted: "已中断",
+      };
+      const drawerTasksEl = document.getElementById("drawerTasks");
+      if (drawerTasksEl) {
+        drawerTasksEl.innerHTML = tasks.length
+          ? tasks.slice(0, 8).map(t => {
+              const src = (t.params && t.params.source) ? String(t.params.source).split("/").pop() : t.task_id;
+              const stLabel = statusLabels[t.status] || t.status;
+              const canRetry = ["error", "cancelled", "interrupted"].includes(t.status);
+              const actionHtml = canRetry
+                ? `<button type="button" class="ghost-btn" style="padding:2px 8px; font-size:11px;" onclick="event.stopPropagation(); retryPackTask('${escHtml(t.task_id)}')">重试</button>`
+                : (t.status === "done" && t.pack_name
+                    ? `<button type="button" class="ghost-btn" style="padding:2px 8px; font-size:11px;" onclick="event.stopPropagation(); loadPack(decodeURIComponent('${encodeURIComponent(t.pack_name)}')); closeDrawer(); switchStep(2);">打开</button>`
+                    : "");
+              return `
+                <div class="drawer-item" style="cursor:default;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                    <span style="font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escHtml(src)}</span>
+                    <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+                      <span class="meta-tag-badge">${stLabel}</span>
+                      ${actionHtml}
+                    </div>
+                  </div>
+                  <div style="font-size:11px; color:var(--ink-muted); margin-top:2px;">${escHtml(t.message || "")}</div>
+                </div>
+              `;
+            }).join("")
+          : `<div style="font-size:13px; color:var(--ink-muted);">暂无后台任务记录</div>`;
+      }
 
       document.getElementById("drawerPacks").innerHTML = packs.length
         ? packs.map(p => `
@@ -2889,6 +3130,351 @@
         html += `<p>${pLines.join("<br />")}</p>`;
       }
       return html;
+    }
+
+    // ========================================================================
+    // Step 5: Script Studio (Style-Transfer & Constrained Field Shooting Guide)
+    // ========================================================================
+    let ssInitialized = false;
+    let ssCreatorsCache = [];
+    let currentScriptMarkdown = "";
+    let currentScriptTitle = "";
+    let currentScriptCreator = "";
+
+    function initScriptStudioView() {
+      if (!ssInitialized) {
+        ssInitialized = true;
+        const container = document.getElementById("ssLocationsContainer");
+        container.innerHTML = "";
+        addScriptLocationRow({ name: "首尔明洞夜市", time_of_day: "night", duration_weight: 1.2, must_shoot_notes: "霓虹招牌、辣炒年糕热气特写" });
+        addScriptLocationRow({ name: "景福宫与北村韩屋村", time_of_day: "golden_hour", duration_weight: 1.0, must_shoot_notes: "传统屋檐光影、小巷纵深感" });
+        addScriptLocationRow({ name: "汉江公园", time_of_day: "afternoon", duration_weight: 0.8, must_shoot_notes: "江风吹拂、便利店泡面互动" });
+      }
+      loadScriptStudioReports().then(() => loadScriptStudioCreators());
+    }
+
+    async function loadScriptStudioCreators(preselectCreator = "") {
+      const sel = document.getElementById("ssCreatorSelect");
+      if (!sel) return;
+      try {
+        const res = await fetch("/api/script/creators");
+        ssCreatorsCache = await res.json();
+        const prev = preselectCreator || sel.value;
+        sel.innerHTML = ssCreatorsCache.map(c => {
+          const tag = c.has_bible ? " · 含圣经" : "";
+          return `<option value="${escapeHtml(c.creator)}">${escapeHtml(c.creator)}（${c.report_count} 份报告${tag}）</option>`;
+        }).join("") + `<option value="__custom__">自定义 / 手动输入</option>`;
+
+        if (prev && ssCreatorsCache.some(c => c.creator === prev)) {
+          sel.value = prev;
+        } else if (ssCreatorsCache.length > 0 && !preselectCreator) {
+          sel.value = ssCreatorsCache[0].creator;
+        } else {
+          sel.value = "__custom__";
+        }
+        onScriptCreatorChange(false);
+      } catch (e) {
+        // Fallback silently to custom input
+      }
+    }
+
+    function onScriptCreatorChange(notify = true) {
+      const sel = document.getElementById("ssCreatorSelect");
+      const customInput = document.getElementById("ssCreatorInput");
+      if (!sel || !customInput) return;
+      const val = sel.value;
+      if (val === "__custom__") {
+        customInput.style.display = "block";
+        return;
+      }
+      customInput.style.display = "none";
+      customInput.value = val;
+
+      const entry = ssCreatorsCache.find(c => c.creator === val);
+      if (!entry) return;
+
+      // Auto-check all reports belonging to this creator
+      const targetSet = new Set(entry.report_filenames || []);
+      document.querySelectorAll(".ss-report-chk").forEach(chk => {
+        chk.checked = targetSet.has(chk.value);
+      });
+
+      // Auto-fill saved Style Bible if present
+      if (entry.style_bible_markdown) {
+        document.getElementById("ssBibleInput").value = entry.style_bible_markdown;
+      }
+      if (notify) {
+        showToast(
+          entry.has_bible
+            ? `已切换至「${val}」，自动勾选 ${entry.report_count} 份报告并载入《风格圣经》`
+            : `已切换至「${val}」，自动勾选 ${entry.report_count} 份分镜报告`
+        );
+      }
+    }
+
+    function sendDistillToScriptStudio() {
+      initScriptStudioView();
+      if (currentDistillMarkdown) {
+        document.getElementById("ssBibleInput").value = currentDistillMarkdown;
+      }
+      const creatorInput = document.getElementById("creatorNameInput");
+      const creatorName = creatorInput ? creatorInput.value.trim() : "";
+      if (creatorName) {
+        document.getElementById("ssCreatorInput").value = creatorName;
+        loadScriptStudioCreators(creatorName);
+      }
+      switchStep(5);
+      showToast("已将《风格圣经》带入脚本创作工作台");
+    }
+
+    function addScriptLocationRow(preset = {}) {
+      const container = document.getElementById("ssLocationsContainer");
+      const idx = container.children.length + 1;
+      const row = document.createElement("div");
+      row.className = "ss-loc-row";
+      row.style.cssText = "display:grid; grid-template-columns: 1.4fr 0.9fr 0.6fr 1.6fr auto; gap:8px; align-items:center;";
+      const tod = preset.time_of_day || "any";
+      row.innerHTML = `
+        <input class="text-input ss-loc-name" type="text" placeholder="地点名称，如：明洞夜市" value="${escapeHtml(preset.name || "")}" />
+        <select class="text-input ss-loc-tod">
+          <option value="any" ${tod === "any" ? "selected" : ""}>任意时段</option>
+          <option value="morning" ${tod === "morning" ? "selected" : ""}>清晨</option>
+          <option value="afternoon" ${tod === "afternoon" ? "selected" : ""}>午后</option>
+          <option value="golden_hour" ${tod === "golden_hour" ? "selected" : ""}>黄金时刻</option>
+          <option value="night" ${tod === "night" ? "selected" : ""}>夜景/蓝调</option>
+        </select>
+        <input class="text-input ss-loc-weight" type="number" step="0.1" min="0.1" value="${preset.duration_weight || 1.0}" title="时长权重" />
+        <input class="text-input ss-loc-notes" type="text" placeholder="必拍元素/备注" value="${escapeHtml(preset.must_shoot_notes || "")}" />
+        <button class="ghost-btn" style="padding:6px 10px; font-size:12px;" onclick="this.parentElement.remove()">删</button>
+      `;
+      row.dataset.locIdx = String(idx);
+      container.appendChild(row);
+    }
+
+    async function loadScriptStudioReports() {
+      const box = document.getElementById("ssReportChecklist");
+      if (!box) return;
+      try {
+        const res = await fetch("/api/reports");
+        const reports = await res.json();
+        if (!reports.length) {
+          box.innerHTML = `<div style="font-size:12px; color:var(--ink-muted);">暂无已渲染的分镜报告（可直接填写下方《风格圣经》生成脚本）</div>`;
+          return;
+        }
+        box.innerHTML = reports.map(r => `
+          <label style="display:flex; align-items:center; gap:8px; font-size:13px; padding:6px 10px; border:1px solid var(--border); border-radius:8px; cursor:pointer;">
+            <input type="checkbox" class="ss-report-chk" value="${escapeHtml(r.filename)}" />
+            <span>${escapeHtml(r.title || r.filename)}</span>
+            <span style="margin-left:auto; font-size:11px; color:var(--ink-muted);">${escapeHtml(r.creator || "未分类")} · ${r.total_shots || 0} 镜</span>
+          </label>
+        `).join("");
+      } catch (e) {
+        box.innerHTML = `<div style="font-size:12px; color:var(--danger);">加载报告列表失败</div>`;
+      }
+    }
+
+    function collectScriptStudioPayload() {
+      const topic = document.getElementById("ssTopicInput").value.trim();
+      if (!topic) throw new Error("请填写本次拍摄主题");
+
+      const targetDuration = parseInt(document.getElementById("ssDurationInput").value, 10) || 180;
+      const selVal = document.getElementById("ssCreatorSelect").value;
+      const creatorName = (selVal === "__custom__" ? document.getElementById("ssCreatorInput").value : selVal).trim();
+      const bible = document.getElementById("ssBibleInput").value.trim();
+      const reportFilenames = Array.from(document.querySelectorAll(".ss-report-chk:checked")).map(el => el.value);
+
+      const locRows = Array.from(document.querySelectorAll("#ssLocationsContainer .ss-loc-row"));
+      const locations = [];
+      locRows.forEach((row, i) => {
+        const name = row.querySelector(".ss-loc-name").value.trim();
+        if (!name) return;
+        const letter = String.fromCharCode(65 + (i % 26));
+        locations.push({
+          location_id: `LOC_${letter}${i >= 26 ? i : ""}`,
+          name,
+          time_of_day: row.querySelector(".ss-loc-tod").value,
+          duration_weight: parseFloat(row.querySelector(".ss-loc-weight").value) || 1.0,
+          must_shoot_notes: row.querySelector(".ss-loc-notes").value.trim(),
+        });
+      });
+      if (!locations.length) throw new Error("请至少填写 1 个允许拍摄的地点（地点白名单不能为空）");
+
+      const gear = document.getElementById("ssGearInput").value
+        .split(/[,，]/)
+        .map(s => s.trim())
+        .filter(Boolean);
+      const forbidden = document.getElementById("ssForbiddenInput").value
+        .split(/[,，]/)
+        .map(s => s.trim())
+        .filter(Boolean);
+      const weather = document.getElementById("ssWeatherInput").value.trim() || "未知（请按最佳天气推荐并附带坏天气 Plan B）";
+
+      return {
+        topic,
+        target_duration_sec: targetDuration,
+        creator_name: creatorName,
+        report_filenames: reportFilenames,
+        style_bible_markdown: bible,
+        locations,
+        production: {
+          crew_mode: document.getElementById("ssCrewSelect").value,
+          gear: gear.length ? gear : ["phone"],
+          on_camera_talking: document.getElementById("ssTalkingCheck").checked,
+          weather_forecast: weather,
+          forbidden_elements: forbidden,
+        },
+      };
+    }
+
+    function displayScriptResult(data) {
+      currentScriptMarkdown = data.markdown || "";
+      currentScriptTitle = data.title || "实拍分镜手册";
+      currentScriptCreator = data.creator_name || "";
+      document.getElementById("ssResultBox").style.display = "block";
+      document.getElementById("ssResultTitle").textContent = currentScriptTitle;
+      const banner = document.getElementById("ssValidationBanner");
+      const warnings = data.warnings || [];
+      if (warnings.length) {
+        banner.innerHTML = `<div style="padding:12px 16px; border-radius:10px; border:1px solid var(--danger); background:rgba(220,38,38,0.08); font-size:13px;">
+          <b>硬约束校验发现 ${warnings.length} 项告警：</b><br/>${warnings.map(w => `• ${escapeHtml(w)}`).join("<br/>")}
+        </div>`;
+      } else {
+        banner.innerHTML = `<div style="padding:10px 16px; border-radius:10px; border:1px solid var(--accent); background:rgba(16,185,129,0.08); font-size:13px;">
+          ✅ 硬约束合规校验通过：地点白名单、目标时长预算与器材限制均符合要求。
+        </div>`;
+      }
+      document.getElementById("ssResultBody").innerHTML = renderMarkdown(currentScriptMarkdown);
+    }
+
+    async function copyScriptStudioPrompt() {
+      try {
+        const payload = collectScriptStudioPayload();
+        const res = await fetch("/api/script/prompt", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "生成 Prompt 失败");
+        await copyText(data.combined_prompt, `已复制导演级 Prompt（约 ${data.estimated_tokens} Tokens），可直接粘贴到 AI Studio`);
+      } catch (e) {
+        showToast(e.message || "复制失败");
+      }
+    }
+
+    async function renderScriptStudioRawJson() {
+      try {
+        const reqPayload = collectScriptStudioPayload();
+        const rawJson = document.getElementById("ssRawJsonInput").value.trim();
+        if (!rawJson) throw new Error("请先粘贴大模型返回的 JSON");
+        const res = await fetch("/api/script/render", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ request: reqPayload, raw_json: rawJson }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "渲染失败");
+        displayScriptResult(data);
+        showToast("脚本校验与渲染完成");
+      } catch (e) {
+        showToast(e.message || "渲染失败");
+      }
+    }
+
+    async function runScriptStudioStream() {
+      const btn = document.getElementById("ssGenerateBtn");
+      const statusEl = document.getElementById("ssStatus");
+      let payload;
+      try {
+        payload = collectScriptStudioPayload();
+      } catch (e) {
+        showToast(e.message);
+        return;
+      }
+
+      btn.disabled = true;
+      btn.textContent = "生成中...";
+      statusEl.textContent = "正在连接大模型流式生成导演级实拍脚本...";
+      document.getElementById("ssResultBox").style.display = "block";
+      document.getElementById("ssResultTitle").textContent = `正在生成：${payload.topic}`;
+      document.getElementById("ssValidationBanner").innerHTML = "";
+      const bodyEl = document.getElementById("ssResultBody");
+      bodyEl.innerHTML = `<pre style="white-space:pre-wrap; font-size:12px; color:var(--ink-muted);">等待模型响应...</pre>`;
+
+      let rawBuffer = "";
+      let reasoningChars = 0;
+
+      try {
+        const res = await fetch("/api/script/generate/stream", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.detail || `请求失败 (${res.status})`);
+        }
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let sseBuf = "";
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          sseBuf += decoder.decode(value, { stream: true });
+          const frames = sseBuf.split("\n\n");
+          sseBuf = frames.pop() || "";
+          for (const frame of frames) {
+            const eventMatch = frame.match(/^event:\s*(.+)$/m);
+            const dataMatch = frame.match(/^data:\s*(.+)$/m);
+            if (!eventMatch || !dataMatch) continue;
+            const ev = eventMatch[1].trim();
+            const d = JSON.parse(dataMatch[1]);
+            if (ev === "reasoning") {
+              reasoningChars += (d.text || "").length;
+              statusEl.textContent = `模型深度思考中（已输出 ${reasoningChars} 字思考过程）...`;
+            } else if (ev === "delta") {
+              rawBuffer += d.text || "";
+              statusEl.textContent = `正在生成结构化分镜 JSON（已接收 ${rawBuffer.length} 字符）...`;
+              bodyEl.innerHTML = `<pre style="white-space:pre-wrap; font-size:12px; color:var(--ink-muted); max-height:360px; overflow:auto;">${escapeHtml(rawBuffer)}</pre>`;
+            } else if (ev === "result") {
+              displayScriptResult(d);
+              statusEl.textContent = "生成完成并已通过结构化渲染！";
+            } else if (ev === "parse_error") {
+              statusEl.textContent = d.detail || "JSON 解析失败";
+              document.getElementById("ssRawJsonInput").value = d.raw_text || rawBuffer;
+              showToast("JSON 校验未通过，原文已填入下方零 API 框方便微调");
+            } else if (ev === "error") {
+              throw new Error(d.detail || "生成出错");
+            }
+          }
+        }
+      } catch (e) {
+        statusEl.textContent = e.message || "生成失败";
+        showToast(e.message || "生成失败");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "一键生成实拍手册";
+      }
+    }
+
+    async function exportScriptToObsidian() {
+      if (!currentScriptMarkdown) return showToast("暂无可导出的实拍手册");
+      try {
+        const res = await fetch("/api/export/markdown", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: currentScriptTitle || "实拍分镜手册",
+            markdown_content: currentScriptMarkdown,
+            creator_name: currentScriptCreator,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "导出失败");
+        showToast(`已导出至：${data.md_path}`);
+      } catch (e) {
+        showToast(e.message || "导出失败");
+      }
     }
 
     loadSettings();

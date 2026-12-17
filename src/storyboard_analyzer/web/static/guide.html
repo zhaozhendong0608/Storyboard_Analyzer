@@ -295,6 +295,22 @@
         <div class="feature-desc">接口返回掩码密钥并支持环境变量（FRAMEMIND_LLM_API_KEY / DEEPSEEK_API_KEY / OPENAI_API_KEY）；右上角「模型设置」底部可实时查看 temp_workspace/ 磁盘占用并一键清理临时缓存，不影响已生成的成品报告。</div>
       </div>
       <div class="feature-card">
+        <div class="feature-title">超多镜头保护 + 中长镜头首/中/尾三帧采样</div>
+        <div class="feature-desc">自动合并短于 400ms 的误切碎片镜头；单批超 120 镜时自动拆分 part_01/、part_02/... 子包并在 Web 端支持一键复制各段 Prompt。2.5~5 秒镜头采首/尾 2 帧、超 5 秒镜头采首/中/尾 3 帧，显著提升推拉摇移等运镜判断准确度。</div>
+      </div>
+      <div class="feature-card">
+        <div class="feature-title">交互式量化数据看板（缩放 + 悬浮看截图）</div>
+        <div class="feature-desc">报告页内置景别占比分布图（点击可直接筛选下方分镜表）与镜头时长节奏曲线，支持弹窗放大、鼠标滚轮以指针为中心缩放、拖拽平移、纵轴自适应（避开超长尖峰遮挡），悬浮任意节点可即时预览该镜头的 16:9 画面截图与详情。</div>
+      </div>
+      <div class="feature-card">
+        <div class="feature-title">博主 / 合集标签管理与自动目录归档</div>
+        <div class="feature-desc">本地按 output/&lt;博主名&gt;/&lt;视频名&gt;/ 独立归档（兼容旧版平铺文件），事后修改博主名自动搬移对应报告与素材包；导出 Obsidian 自动按博主子目录归类并写入 YAML 属性；深度蒸馏页支持按博主与标签胶囊筛选并一键全选。</div>
+      </div>
+      <div class="feature-card">
+        <div class="feature-title">后台任务持久化、取消与一键重试</div>
+        <div class="feature-desc">预处理任务实时持久化至 temp_workspace/tasks.json，支持运行中随时取消、失败或服务重启中断后一键重试，右上角「历史记录」抽屉可随时查看最近任务状态。</div>
+      </div>
+      <div class="feature-card">
         <div class="feature-title">raw_result.json 自动归档与双主题工作台</div>
         <div class="feature-desc">渲染与合并时自动同步备份 raw_result.json 并支持历史一键回显；深色 OLED / 浅色画廊双主题切换、拼图灯箱放大与景别筛选。</div>
       </div>

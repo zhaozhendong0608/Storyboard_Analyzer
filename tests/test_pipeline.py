@@ -583,3 +583,51 @@ def test_plan_b_creator_tags_archive_and_move(tmp_path: Path) -> None:
         assert (vault / "assets" / "Test Geography Video_shots" / "shot_001.jpg").is_file()
     finally:
         server.OUTPUT_ROOT = orig_output
+
+
+def test_task_persistence_cancel_and_restart_recovery(tmp_path: Path) -> None:
+    from storyboard_analyzer.web import server
+
+    orig_temp = server.TEMP_ROOT
+    orig_tasks = dict(server._TASKS)
+    try:
+        server.TEMP_ROOT = (tmp_path / "temp").resolve()
+        server.TEMP_ROOT.mkdir(parents=True, exist_ok=True)
+        with server._TASKS_LOCK:
+            server._TASKS.clear()
+            server._TASK_CANCEL_EVENTS.clear()
+
+        # 1. Create a task -> persisted to tasks.json
+        server._create_task(
+            "t_cancel_1",
+            message="任务已创建",
+            params={"source": "/tmp/demo.mp4", "style_focus": "explainer_doc"},
+        )
+        assert (server.TEMP_ROOT / "tasks.json").is_file()
+
+        # 2. Cancel task -> status becomes cancelled and cancel event is set
+        cancelled = server.cancel_task("t_cancel_1")
+        assert cancelled["status"] == "cancelled"
+        assert server._is_task_cancelled("t_cancel_1") is True
+
+        # 3. Simulate server restart with a previously running task -> marked interrupted
+        server._create_task(
+            "t_running_2",
+            message="正在切镜检测...",
+            params={"source": "/tmp/demo2.mp4", "style_focus": "travel_vlog"},
+        )
+        server._update_task("t_running_2", status="running", step=2)
+
+        # Reload from disk as if server restarted
+        server._load_persisted_tasks()
+        recovered = server.get_task_status("t_running_2")
+        assert recovered["status"] == "interrupted"
+        assert "重试" in recovered["message"]
+
+        tasks_list = server.list_tasks()
+        assert {t["task_id"] for t in tasks_list} == {"t_cancel_1", "t_running_2"}
+    finally:
+        server.TEMP_ROOT = orig_temp
+        with server._TASKS_LOCK:
+            server._TASKS.clear()
+            server._TASKS.update(orig_tasks)

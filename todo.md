@@ -49,13 +49,16 @@
 
 ## P2 — 批量化与工程完善（较高复杂度）
 
+- [ ] **风格迁移 + 约束式脚本生成（Script Studio）**
+  - **涉及文件**：`src/storyboard_analyzer/schemas.py`、`src/storyboard_analyzer/prompts/`、`src/storyboard_analyzer/web/server.py`、`src/storyboard_analyzer/web/static/index.html`
+  - **目标**：支持指定已蒸馏的《博主圣经》与量化节奏指纹作为风格底座，结合用户输入的**现实硬约束**（行程/地点白名单严禁虚构越界、目标成片时长反推总镜头数与段落时长预算、拍摄器材/人数/时段限制），生成严格合规的**逐镜分镜脚本**与**按地点分组的现场拍摄清单（Shot List）**，并通过 Pydantic 契约校验时长误差与地点白名单合规性。
 - [ ] **可选的多模态 API 一键自动拆解模式**
   - **涉及文件**：`src/storyboard_analyzer/web/server.py`、`web/static/index.html`、新增模型调用模块
   - **目标**：在保留零 API 手动模式的同时，支持配置 Gemini API（或 OpenAI 兼容多模态接口）直接完成单视频与批量拉片，降低多视频蒸馏的前置人工成本。
 - [x] **报告「博主 / 合集」标签管理**
   - **涉及文件**：`src/storyboard_analyzer/schemas.py`、`web/server.py`、`web/static/index.html`
   - **目标**：为分镜报告增加博主名与自定义标签筛选，方便按博主一键勾选进行方法论蒸馏。
-- [ ] **后台任务状态持久化与取消机制**
+- [x] **后台任务状态持久化与取消机制**
   - **涉及文件**：`src/storyboard_analyzer/web/server.py`
   - **目标**：替代纯内存 `_TASKS` 字典，支持任务取消、异常重试以及服务重启后的历史任务恢复。
 - [ ] **跨平台本地目录选择兼容**

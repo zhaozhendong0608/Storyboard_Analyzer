@@ -10,7 +10,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +32,18 @@ from ..exporter import (
     parse_report_from_text,
 )
 from ..ingestor import ingest_source, sanitize_filename
+from ..schemas import (
+    LocationConstraint,
+    ProductionConstraints,
+    ScriptGenerationRequest,
+    StoryboardReport,
+)
+from ..script_studio import (
+    aggregate_style_fingerprint,
+    build_script_studio_prompt,
+    parse_and_validate_script_plan,
+    render_script_plan_markdown,
+)
 from ..packer import (
     create_prompt_pack,
     normalize_tags,
@@ -119,15 +131,107 @@ def _get_dir_stats(root: Path) -> tuple[int, int]:
 
 app = FastAPI(title="FrameMind — Storyboard Analyzer", version="0.1.0")
 
-# In-memory background task registry
+# Persistent background task registry (backed by TEMP_ROOT / "tasks.json")
 _TASKS: dict[str, dict[str, Any]] = {}
+_TASK_CANCEL_EVENTS: dict[str, threading.Event] = {}
 _TASKS_LOCK = threading.Lock()
+_MAX_PERSISTED_TASKS = 50
+
+
+def _tasks_file() -> Path:
+    return TEMP_ROOT / "tasks.json"
+
+
+def _now_iso() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def _save_persisted_tasks_locked() -> None:
+    """Persist _TASKS to disk atomically. Caller must hold _TASKS_LOCK."""
+    try:
+        tf = _tasks_file()
+        tf.parent.mkdir(parents=True, exist_ok=True)
+        # Keep only the most recent _MAX_PERSISTED_TASKS
+        items = sorted(
+            _TASKS.items(),
+            key=lambda kv: str(kv[1].get("updated_at") or kv[1].get("created_at") or ""),
+            reverse=True,
+        )[:_MAX_PERSISTED_TASKS]
+        trimmed = dict(items)
+        tmp = tf.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(trimmed, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(tf)
+    except OSError:
+        pass
+
+
+def _load_persisted_tasks() -> None:
+    """Load persisted tasks on startup and mark unfinished tasks as interrupted."""
+    tf = _tasks_file()
+    if not tf.is_file():
+        return
+    try:
+        raw = json.loads(tf.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            return
+    except Exception:
+        return
+    changed = False
+    with _TASKS_LOCK:
+        _TASKS.clear()
+        for tid, data in raw.items():
+            if not isinstance(data, dict):
+                continue
+            if data.get("status") in ("queued", "running"):
+                data["status"] = "interrupted"
+                data["message"] = "服务重启导致任务中断，可点击重试"
+                data["updated_at"] = _now_iso()
+                changed = True
+            _TASKS[str(tid)] = data
+        if changed:
+            _save_persisted_tasks_locked()
+
+
+def _create_task(
+    task_id: str,
+    message: str,
+    params: dict[str, Any],
+) -> dict[str, Any]:
+    now = _now_iso()
+    record: dict[str, Any] = {
+        "task_id": task_id,
+        "status": "queued",
+        "step": 0,
+        "message": message,
+        "created_at": now,
+        "updated_at": now,
+        "params": params,
+    }
+    with _TASKS_LOCK:
+        _TASKS[task_id] = record
+        _TASK_CANCEL_EVENTS[task_id] = threading.Event()
+        _save_persisted_tasks_locked()
+    return dict(record)
+
+
+def _is_task_cancelled(task_id: str) -> bool:
+    ev = _TASK_CANCEL_EVENTS.get(task_id)
+    if ev is not None and ev.is_set():
+        return True
+    with _TASKS_LOCK:
+        t = _TASKS.get(task_id)
+        return bool(t and t.get("status") == "cancelled")
 
 
 def _update_task(task_id: str, **kwargs: Any) -> None:
     with _TASKS_LOCK:
         if task_id in _TASKS:
             _TASKS[task_id].update(kwargs)
+            _TASKS[task_id]["updated_at"] = _now_iso()
+            _save_persisted_tasks_locked()
+
+
+_load_persisted_tasks()
 
 
 def _run_pack_job(
@@ -141,6 +245,9 @@ def _run_pack_job(
     tags: list[str] | str | None = None,
 ) -> None:
     try:
+        if _is_task_cancelled(task_id):
+            _update_task(task_id, status="cancelled", message="任务已取消")
+            return
         _update_task(task_id, status="running", step=1, message="正在接入视频源...")
         media, cache = ingest_source(
             source=source,
@@ -148,6 +255,9 @@ def _run_pack_job(
             temp_root=TEMP_ROOT,
             cookies_from_browser=cookies_from_browser or None,
         )
+        if _is_task_cancelled(task_id):
+            _update_task(task_id, status="cancelled", message="任务已取消")
+            return
         _update_task(
             task_id,
             step=2,
@@ -156,16 +266,25 @@ def _run_pack_job(
         scenes = detect_scenes(
             media.video_path, media.duration_ms, cache, sensitivity=scene_sensitivity
         )
+        if _is_task_cancelled(task_id):
+            _update_task(task_id, status="cancelled", message="任务已取消")
+            return
         grid_paths = build_storyboard_grids(
             media.video_path, scenes, cache, sensitivity=scene_sensitivity
         )
 
+        if _is_task_cancelled(task_id):
+            _update_task(task_id, status="cancelled", message="任务已取消")
+            return
         _update_task(
             task_id,
             step=3,
             message=f"已检测到 {len(scenes)} 个镜头，正在提取压缩音频与逐字稿...",
         )
         audio_path = extract_compressed_audio(media.video_path, cache)
+        if _is_task_cancelled(task_id):
+            _update_task(task_id, status="cancelled", message="任务已取消")
+            return
         transcript = extract_transcript(
             audio_path=audio_path,
             subtitle_path=media.subtitle_path,
@@ -173,6 +292,9 @@ def _run_pack_job(
             skip_whisper=skip_whisper,
         )
 
+        if _is_task_cancelled(task_id):
+            _update_task(task_id, status="cancelled", message="任务已取消")
+            return
         _update_task(task_id, step=4, message="正在打包 Google AI Studio 协作素材...")
         artifacts = PreprocessedArtifacts(
             scenes=scenes,
@@ -200,7 +322,12 @@ def _run_pack_job(
             total_grids=len(grid_paths),
         )
     except Exception as exc:
-        _update_task(task_id, status="error", message=str(exc))
+        if _is_task_cancelled(task_id):
+            _update_task(task_id, status="cancelled", message="任务已取消")
+        else:
+            _update_task(task_id, status="error", message=str(exc))
+    finally:
+        _TASK_CANCEL_EVENTS.pop(task_id, None)
 
 
 class PackUrlRequest(BaseModel):
@@ -281,13 +408,20 @@ def start_pack_source(req: PackUrlRequest) -> dict[str, Any]:
     if not req.source.strip():
         raise HTTPException(status_code=400, detail="请输入本地视频路径或在线视频链接")
     task_id = uuid.uuid4().hex[:12]
-    with _TASKS_LOCK:
-        _TASKS[task_id] = {
-            "task_id": task_id,
-            "status": "queued",
-            "step": 0,
-            "message": "任务已创建",
-        }
+    clean_tags = normalize_tags(req.tags)
+    _create_task(
+        task_id,
+        message="任务已创建",
+        params={
+            "source": req.source.strip(),
+            "style_focus": req.style_focus,
+            "skip_whisper": req.skip_whisper,
+            "cookies_from_browser": req.cookies_from_browser,
+            "scene_sensitivity": req.scene_sensitivity,
+            "creator": req.creator.strip(),
+            "tags": clean_tags,
+        },
+    )
     t = threading.Thread(
         target=_run_pack_job,
         args=(
@@ -297,8 +431,8 @@ def start_pack_source(req: PackUrlRequest) -> dict[str, Any]:
             req.skip_whisper,
             req.cookies_from_browser,
             req.scene_sensitivity,
-            req.creator,
-            req.tags,
+            req.creator.strip(),
+            clean_tags,
         ),
         daemon=True,
     )
@@ -322,13 +456,20 @@ async def start_pack_upload(
         shutil.copyfileobj(file.file, out)
 
     task_id = uuid.uuid4().hex[:12]
-    with _TASKS_LOCK:
-        _TASKS[task_id] = {
-            "task_id": task_id,
-            "status": "queued",
-            "step": 0,
-            "message": "文件已上传，准备开始预处理...",
-        }
+    clean_tags = normalize_tags(tags)
+    _create_task(
+        task_id,
+        message="文件已上传，准备开始预处理...",
+        params={
+            "source": str(dest),
+            "style_focus": style_focus,
+            "skip_whisper": skip_whisper,
+            "cookies_from_browser": None,
+            "scene_sensitivity": scene_sensitivity,
+            "creator": creator.strip(),
+            "tags": clean_tags,
+        },
+    )
     t = threading.Thread(
         target=_run_pack_job,
         args=(
@@ -338,13 +479,21 @@ async def start_pack_upload(
             skip_whisper,
             None,
             scene_sensitivity,
-            creator,
-            normalize_tags(tags),
+            creator.strip(),
+            clean_tags,
         ),
         daemon=True,
     )
     t.start()
     return {"task_id": task_id}
+
+
+@app.get("/api/tasks")
+def list_tasks() -> list[dict[str, Any]]:
+    with _TASKS_LOCK:
+        items = list(_TASKS.values())
+    items.sort(key=lambda x: str(x.get("updated_at") or x.get("created_at") or ""), reverse=True)
+    return items[:30]
 
 
 @app.get("/api/tasks/{task_id}")
@@ -354,6 +503,55 @@ def get_task_status(task_id: str) -> dict[str, Any]:
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
     return task
+
+
+@app.post("/api/tasks/{task_id}/cancel")
+def cancel_task(task_id: str) -> dict[str, Any]:
+    with _TASKS_LOCK:
+        task = _TASKS.get(task_id)
+        if not task:
+            raise HTTPException(status_code=404, detail="任务不存在")
+        if task.get("status") in ("done", "error", "cancelled", "interrupted"):
+            return dict(task)
+        ev = _TASK_CANCEL_EVENTS.get(task_id)
+        if ev is not None:
+            ev.set()
+        task["status"] = "cancelled"
+        task["message"] = "任务已取消"
+        task["updated_at"] = _now_iso()
+        _save_persisted_tasks_locked()
+        return dict(task)
+
+
+@app.post("/api/tasks/{task_id}/retry")
+def retry_task(task_id: str) -> dict[str, Any]:
+    with _TASKS_LOCK:
+        old_task = _TASKS.get(task_id)
+        if not old_task:
+            raise HTTPException(status_code=404, detail="任务不存在")
+        params = dict(old_task.get("params") or {})
+    source = str(params.get("source") or "").strip()
+    if not source:
+        raise HTTPException(status_code=400, detail="该历史任务缺少原始参数，无法重试")
+
+    new_task_id = uuid.uuid4().hex[:12]
+    _create_task(new_task_id, message="正在重试预处理任务...", params=params)
+    t = threading.Thread(
+        target=_run_pack_job,
+        args=(
+            new_task_id,
+            source,
+            params.get("style_focus", "explainer_doc"),
+            bool(params.get("skip_whisper", False)),
+            params.get("cookies_from_browser"),
+            params.get("scene_sensitivity", "standard"),
+            str(params.get("creator") or ""),
+            params.get("tags") or [],
+        ),
+        daemon=True,
+    )
+    t.start()
+    return {"task_id": new_task_id}
 
 
 def _read_pack_meta(pack_dir: Path | None) -> dict[str, Any]:
@@ -1321,3 +1519,255 @@ def export_distilled_markdown(req: ExportMarkdownRequest) -> dict[str, str]:
     body = req.markdown_content if req.markdown_content.lstrip().startswith("---") else frontmatter + req.markdown_content
     md_path.write_text(body, encoding="utf-8")
     return {"status": "exported", "md_path": str(md_path)}
+
+
+# ============================================================================
+# Step 5: Script Studio (Style-Transfer & Constrained Field Shooting Scripts)
+# ============================================================================
+
+
+class ScriptStudioWebRequest(BaseModel):
+    topic: str = Field(min_length=1)
+    target_duration_sec: int = Field(default=180, ge=15, le=1800)
+    creator_name: str = ""
+    report_filenames: list[str] = Field(default_factory=list)
+    style_bible_markdown: str = ""
+    locations: list[LocationConstraint] = Field(min_length=1)
+    production: ProductionConstraints = Field(default_factory=ProductionConstraints)
+
+
+class ScriptStudioRenderRequest(BaseModel):
+    request: ScriptStudioWebRequest
+    raw_json: str = Field(min_length=2)
+
+
+def _build_script_generation_request(req: ScriptStudioWebRequest) -> ScriptGenerationRequest:
+    reports: list[StoryboardReport] = []
+    for fname in req.report_filenames:
+        try:
+            rpath = _resolve_report_path(fname)
+            if rpath.exists():
+                reports.append(
+                    StoryboardReport.model_validate_json(rpath.read_text(encoding="utf-8"))
+                )
+        except Exception:
+            continue
+
+    style = aggregate_style_fingerprint(
+        reports=reports,
+        creator_name=req.creator_name,
+        style_bible_markdown=req.style_bible_markdown,
+    )
+    return ScriptGenerationRequest(
+        topic=req.topic.strip(),
+        target_duration_sec=req.target_duration_sec,
+        locations=req.locations,
+        production=req.production,
+        style=style,
+    )
+
+
+@app.get("/api/script/creators")
+def list_script_creators() -> list[dict[str, Any]]:
+    """List analyzed creators with their report filenames and any saved style bible markdown."""
+    by_creator: dict[str, list[str]] = {}
+    for rpath in _iter_report_files():
+        try:
+            data = json.loads(rpath.read_text(encoding="utf-8"))
+            meta = data.get("metadata") or {}
+            creator = str(meta.get("creator") or "").strip()
+            if not creator:
+                continue
+            rel = rpath.relative_to(OUTPUT_ROOT).as_posix()
+            by_creator.setdefault(creator, []).append(rel)
+        except Exception:
+            continue
+
+    results: list[dict[str, Any]] = []
+    for creator in sorted(by_creator.keys()):
+        bible_md = ""
+        bible_file = ""
+        creator_dir = OUTPUT_ROOT / resolve_creator_folder(creator)
+        if creator_dir.exists() and creator_dir.is_dir():
+            # Prefer distilled bible/SOP markdown files (skip per-video storyboard reports)
+            md_candidates = sorted(
+                (
+                    p
+                    for p in creator_dir.glob("*.md")
+                    if not p.name.endswith("_storyboard.md")
+                    and not p.name.startswith("实拍分镜手册_")
+                ),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
+            if md_candidates:
+                bible_file = md_candidates[0].name
+                bible_md = md_candidates[0].read_text(encoding="utf-8", errors="ignore")
+        results.append(
+            {
+                "creator": creator,
+                "report_filenames": by_creator[creator],
+                "report_count": len(by_creator[creator]),
+                "has_bible": bool(bible_md.strip()),
+                "bible_file": bible_file,
+                "style_bible_markdown": bible_md,
+            }
+        )
+    return results
+
+
+@app.post("/api/script/prompt")
+def build_script_prompt_endpoint(req: ScriptStudioWebRequest) -> dict[str, Any]:
+    gen_req = _build_script_generation_request(req)
+    system_prompt, user_prompt = build_script_studio_prompt(gen_req)
+    combined = f"{system_prompt}\n\n---\n\n{user_prompt}"
+    return {
+        "title": f"实拍分镜手册_{gen_req.topic}",
+        "creator_name": gen_req.style.creator_name,
+        "system_prompt": system_prompt,
+        "user_prompt": user_prompt,
+        "combined_prompt": combined,
+        "estimated_tokens": _estimate_tokens(combined),
+    }
+
+
+@app.post("/api/script/render")
+def render_script_json_endpoint(req: ScriptStudioRenderRequest) -> dict[str, Any]:
+    gen_req = _build_script_generation_request(req.request)
+    try:
+        plan, warnings = parse_and_validate_script_plan(req.raw_json, gen_req)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"脚本 JSON 解析或校验失败: {exc}") from exc
+
+    markdown = render_script_plan_markdown(plan, gen_req, warnings)
+    return {
+        "title": f"实拍分镜手册_{gen_req.topic}",
+        "creator_name": gen_req.style.creator_name,
+        "plan": plan.model_dump(mode="json"),
+        "warnings": warnings,
+        "markdown": markdown,
+    }
+
+
+@app.post("/api/script/generate/stream")
+def generate_script_stream(req: ScriptStudioWebRequest) -> StreamingResponse:
+    gen_req = _build_script_generation_request(req)
+    system_prompt, user_prompt = build_script_studio_prompt(gen_req)
+    title = f"实拍分镜手册_{gen_req.topic}"
+
+    raw_settings = _load_settings()
+    api_key, _ = _resolve_llm_api_key(raw_settings)
+    base_url = str(raw_settings.get("llm_base_url") or "https://api.deepseek.com").rstrip("/")
+    model = str(raw_settings.get("llm_model") or "deepseek-chat")
+    if not api_key:
+        raise HTTPException(
+            status_code=400,
+            detail="请先在右上角「模型设置」中填写 API Key（或使用下方的「复制 Prompt 零 API 模式」）。",
+        )
+
+    endpoint = (
+        f"{base_url}/v1/chat/completions"
+        if not base_url.endswith("/v1")
+        else f"{base_url}/chat/completions"
+    )
+    payload = json.dumps(
+        {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            "temperature": 0.4,
+            "max_tokens": 8192,
+            "stream": True,
+        }
+    ).encode("utf-8")
+
+    http_req = urllib.request.Request(
+        endpoint,
+        data=payload,
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+            "Accept": "text/event-stream",
+        },
+        method="POST",
+    )
+
+    def _event_generator():
+        yield _sse_event(
+            "meta",
+            {"title": title, "model": model, "creator_name": gen_req.style.creator_name},
+        )
+        chunks: list[str] = []
+        finish_reason: str | None = None
+        try:
+            with urllib.request.urlopen(http_req, timeout=180) as resp:
+                for raw_line in resp:
+                    line = raw_line.decode("utf-8", errors="ignore").strip()
+                    if not line or line.startswith(":") or not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(data_str)
+                    except json.JSONDecodeError:
+                        continue
+                    choices = chunk.get("choices") or []
+                    if not choices:
+                        continue
+                    fr = choices[0].get("finish_reason")
+                    if fr:
+                        finish_reason = str(fr)
+                    delta = choices[0].get("delta") or {}
+                    reasoning = delta.get("reasoning_content")
+                    if reasoning:
+                        yield _sse_event("reasoning", {"text": reasoning})
+                    content = delta.get("content")
+                    if content:
+                        chunks.append(content)
+                        yield _sse_event("delta", {"text": content})
+
+            full_text = "".join(chunks)
+            try:
+                plan, warnings = parse_and_validate_script_plan(full_text, gen_req)
+                markdown = render_script_plan_markdown(plan, gen_req, warnings)
+                yield _sse_event(
+                    "result",
+                    {
+                        "title": title,
+                        "creator_name": gen_req.style.creator_name,
+                        "plan": plan.model_dump(mode="json"),
+                        "warnings": warnings,
+                        "markdown": markdown,
+                    },
+                )
+            except Exception as parse_exc:
+                yield _sse_event(
+                    "parse_error",
+                    {
+                        "detail": f"模型输出未能直接通过严格 JSON 校验（可复制下方原文手动微调后重新渲染）: {parse_exc}",
+                        "raw_text": full_text,
+                    },
+                )
+
+            yield _sse_event(
+                "done",
+                {"title": title, "model": model, "finish_reason": finish_reason or "unknown"},
+            )
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="ignore")
+            yield _sse_event("error", {"detail": f"模型接口报错 ({exc.code}): {err_body[:300]}"})
+        except Exception as exc:
+            yield _sse_event("error", {"detail": f"请求大模型失败: {exc}"})
+
+    return StreamingResponse(
+        _event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
