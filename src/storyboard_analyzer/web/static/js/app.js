@@ -1,0 +1,1059 @@
+    let selectedStyle = "explainer_doc";
+    let selectedDistillMode = "creator_playbook";
+    let selectedFile = null;
+    let currentPack = null;
+    let currentReport = null;
+    let currentDistillTitle = "";
+    let currentDistillMarkdown = "";
+
+    // Theme management
+    function applyTheme(theme) {
+      document.documentElement.setAttribute("data-theme", theme);
+      localStorage.setItem("framemind_theme", theme);
+      document.getElementById("themeToggle").textContent = theme === "dark" ? "浅色模式" : "深色模式";
+    }
+    function toggleTheme() {
+      const cur = document.documentElement.getAttribute("data-theme") || "dark";
+      applyTheme(cur === "dark" ? "light" : "dark");
+    }
+    applyTheme(localStorage.getItem("framemind_theme") || "dark");
+
+    function showToast(msg) {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.classList.add("show");
+      setTimeout(() => t.classList.remove("show"), 2200);
+    }
+
+    function switchStep(step) {
+      document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
+      document.querySelectorAll(".step-btn").forEach(b => b.classList.remove("active"));
+      document.getElementById(`view-${step}`).classList.add("active");
+      document.querySelector(`.step-btn[data-step="${step}"]`).classList.add("active");
+      if (step === 4) { loadDistillReportList(); loadDistillHistory(); }
+      if (step === 5) initScriptStudioView();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+
+    function formatMs(ms) {
+      const s = Math.max(0, ms) / 1000;
+      const m = Math.floor(s / 60);
+      const rem = (s - m * 60).toFixed(1).padStart(4, "0");
+      return `${String(m).padStart(2, "0")}:${rem}`;
+    }
+
+    // Style selection
+    document.querySelectorAll(".style-option").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".style-option").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        selectedStyle = btn.dataset.style;
+      });
+    });
+
+    // Drag & Drop
+    const dropzone = document.getElementById("dropzone");
+    const fileInput = document.getElementById("fileInput");
+    dropzone.addEventListener("dragover", e => { e.preventDefault(); dropzone.classList.add("dragover"); });
+    dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
+    dropzone.addEventListener("drop", e => {
+      e.preventDefault();
+      dropzone.classList.remove("dragover");
+      if (e.dataTransfer.files.length) {
+        selectedFile = e.dataTransfer.files[0];
+        document.getElementById("dropzoneTitle").textContent = `已选择：${selectedFile.name}`;
+      }
+    });
+    fileInput.addEventListener("change", () => {
+      if (fileInput.files.length) {
+        selectedFile = fileInput.files[0];
+        document.getElementById("dropzoneTitle").textContent = `已选择：${selectedFile.name}`;
+      }
+    });
+
+    async function startPack() {
+      const sourceText = document.getElementById("sourceInput").value.trim();
+      const skipWhisper = document.getElementById("skipWhisper").checked;
+      const sceneSensitivity = document.getElementById("sceneSensitivity").value;
+      if (!selectedFile && !sourceText) {
+        showToast("请先拖入视频文件或输入链接/路径");
+        return;
+      }
+
+      const btn = document.getElementById("startPackBtn");
+      const box = document.getElementById("progressBox");
+      const msg = document.getElementById("progressMessage");
+      const fill = document.getElementById("progressFill");
+      btn.disabled = true;
+      box.classList.add("visible");
+      msg.textContent = "正在提交预处理任务...";
+      fill.style.width = "10%";
+
+      try {
+        const packCreator = (document.getElementById("packCreatorInput")?.value || "").trim();
+        const packTagsRaw = (document.getElementById("packTagsInput")?.value || "").trim();
+        const packTagsList = packTagsRaw ? packTagsRaw.replace(/，/g, ",").split(",").map(s => s.trim().replace(/^#/, "")).filter(Boolean) : [];
+        let res;
+        if (selectedFile && !sourceText) {
+          const fd = new FormData();
+          fd.append("file", selectedFile);
+          fd.append("style_focus", selectedStyle);
+          fd.append("skip_whisper", String(skipWhisper));
+          fd.append("scene_sensitivity", sceneSensitivity);
+          fd.append("creator", packCreator);
+          fd.append("tags", packTagsRaw);
+          res = await fetch("/api/pack/upload", { method: "POST", body: fd });
+        } else {
+          res = await fetch("/api/pack/source", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              source: sourceText,
+              style_focus: selectedStyle,
+              skip_whisper: skipWhisper,
+              scene_sensitivity: sceneSensitivity,
+              creator: packCreator,
+              tags: packTagsList,
+            }),
+          });
+        }
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "提交失败");
+        pollTask(data.task_id);
+      } catch (err) {
+        btn.disabled = false;
+        msg.textContent = `出错：${err.message}`;
+      }
+    }
+
+    let activeTaskId = "";
+    let activeTaskPoll = null;
+
+    function pollTask(taskId) {
+      if (activeTaskPoll) {
+        clearInterval(activeTaskPoll);
+        activeTaskPoll = null;
+      }
+      activeTaskId = taskId;
+      const btn = document.getElementById("startPackBtn");
+      const box = document.getElementById("progressBox");
+      const msg = document.getElementById("progressMessage");
+      const fill = document.getElementById("progressFill");
+      const cancelBtn = document.getElementById("cancelTaskBtn");
+      const retryBtn = document.getElementById("retryTaskBtn");
+      btn.disabled = true;
+      box.classList.add("visible");
+      if (cancelBtn) cancelBtn.style.display = "inline-flex";
+      if (retryBtn) retryBtn.style.display = "none";
+
+      activeTaskPoll = setInterval(async () => {
+        try {
+          const r = await fetch(`/api/tasks/${encodeURIComponent(taskId)}`);
+          if (!r.ok) return;
+          const t = await r.json();
+          msg.textContent = t.message || "处理中...";
+          fill.style.width = `${Math.min(100, Math.max(10, (t.step || 1) * 25))}%`;
+          if (t.status === "done") {
+            clearInterval(activeTaskPoll);
+            activeTaskPoll = null;
+            btn.disabled = false;
+            if (cancelBtn) cancelBtn.style.display = "none";
+            if (retryBtn) retryBtn.style.display = "none";
+            showToast("预处理完成");
+            await loadPack(t.pack_name);
+            switchStep(2);
+          } else if (t.status === "error" || t.status === "cancelled" || t.status === "interrupted") {
+            clearInterval(activeTaskPoll);
+            activeTaskPoll = null;
+            btn.disabled = false;
+            if (cancelBtn) cancelBtn.style.display = "none";
+            if (retryBtn) retryBtn.style.display = "inline-flex";
+            const prefix = t.status === "cancelled" ? "已取消" : (t.status === "interrupted" ? "已中断" : "处理失败");
+            msg.textContent = `${prefix}：${t.message || ""}`;
+          }
+        } catch (_) {}
+      }, 1200);
+    }
+
+    async function cancelCurrentTask() {
+      if (!activeTaskId) return;
+      const cancelBtn = document.getElementById("cancelTaskBtn");
+      if (cancelBtn) cancelBtn.disabled = true;
+      try {
+        const res = await fetch(`/api/tasks/${encodeURIComponent(activeTaskId)}/cancel`, { method: "POST" });
+        if (res.ok) {
+          showToast("已发送取消请求");
+        }
+      } finally {
+        if (cancelBtn) cancelBtn.disabled = false;
+      }
+    }
+
+    async function retryPackTask(taskId) {
+      if (!taskId) return;
+      try {
+        const res = await fetch(`/api/tasks/${encodeURIComponent(taskId)}/retry`, { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "重试失败");
+        closeDrawer();
+        switchStep(1);
+        document.getElementById("progressMessage").textContent = "正在重试预处理任务...";
+        document.getElementById("progressFill").style.width = "10%";
+        pollTask(data.task_id);
+        showToast("已重新启动预处理任务");
+      } catch (err) {
+        showToast(err.message);
+      }
+    }
+
+    async function loadPack(packName) {
+      const res = await fetch(`/api/packs/detail?pack=${encodeURIComponent(packName)}`);
+      if (!res.ok) return;
+      currentPack = await res.json();
+      document.getElementById("packTitle").textContent = currentPack.title;
+      const creatorLabel = currentPack.creator ? `@${currentPack.creator} · ` : "";
+      document.getElementById("packSubtitle").textContent = `${creatorLabel}${currentPack.grids.length} 张 3x3 故事板拼图 · ${currentPack.local_path}`;
+
+      const gallery = document.getElementById("galleryGrid");
+      gallery.innerHTML = "";
+      currentPack.grids.forEach((url, idx) => {
+        const div = document.createElement("div");
+        div.className = "grid-frame";
+        div.innerHTML = `<img src="${url}" alt="Grid ${idx + 1}" loading="lazy" /><div class="grid-caption mono">Grid ${String(idx + 1).padStart(2, "0")}</div>`;
+        div.onclick = () => {
+          document.getElementById("lightboxImg").src = url;
+          document.getElementById("lightbox").classList.add("open");
+        };
+        gallery.appendChild(div);
+      });
+
+      const audio = document.getElementById("packAudio");
+      const noAudio = document.getElementById("noAudioHint");
+      if (currentPack.audio_url) {
+        audio.src = currentPack.audio_url;
+        audio.style.display = "block";
+        noAudio.style.display = "none";
+      } else {
+        audio.style.display = "none";
+        noAudio.style.display = "block";
+      }
+
+      document.getElementById("jsonInput").value = currentPack.raw_result || "";
+
+      const partsBox = document.getElementById("packPartsBox");
+      const partsActions = document.getElementById("packPartsActions");
+      const partsTitle = document.getElementById("packPartsTitle");
+      if (Array.isArray(currentPack.parts) && currentPack.parts.length > 1) {
+        partsBox.style.display = "block";
+        partsTitle.textContent = `自动分段拆解（共 ${currentPack.parts.length} 段）`;
+        partsActions.innerHTML = "";
+        currentPack.parts.forEach((part) => {
+          const btn = document.createElement("button");
+          btn.className = "ghost-btn";
+          const startStr = String(part.shot_start).padStart(3, "0");
+          const endStr = String(part.shot_end).padStart(3, "0");
+          btn.textContent = `复制 Part ${part.part_index} (#${startStr}-#${endStr} · ${part.grid_count}图)`;
+          btn.onclick = () => copyText(part.user_prompt, `已复制 Part ${part.part_index} User Prompt`);
+          partsActions.appendChild(btn);
+        });
+      } else {
+        partsBox.style.display = "none";
+        partsActions.innerHTML = "";
+      }
+    }
+
+    async function copyText(text, successMsg) {
+      if (!text) { showToast("暂无可复制内容"); return; }
+      await navigator.clipboard.writeText(text);
+      showToast(successMsg);
+    }
+
+    async function openPackFolder() {
+      if (!currentPack) return;
+      await fetch("/api/packs/open-folder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pack_name: currentPack.name }),
+      });
+      showToast("已在访达中打开素材文件夹");
+    }
+
+    let currentReportFilename = "";
+    let currentReportPackName = "";
+
+    async function renderReport() {
+      const rawText = document.getElementById("jsonInput").value;
+      const outputDir = document.getElementById("outputDirInput").value.trim() || null;
+      const status = document.getElementById("renderStatus");
+      status.textContent = "正在校验并导出...";
+      try {
+        const res = await fetch("/api/render", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            raw_text: rawText,
+            output_dir: outputDir,
+            pack_name: currentPack ? currentPack.name : null,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "校验失败");
+        currentReportFilename = data.filename || "";
+        currentReportPackName = data.pack_name || "";
+        const rawNote = data.raw_result_path ? ` · 已同步备份 ${data.raw_result_path}` : "";
+        status.textContent = `已导出 Markdown：${data.md_path}${rawNote}`;
+        displayReport(data.report, data.coverage_pct, data.needs_continuation, data.continuation_prompt);
+        refreshCreatorSuggestions();
+        showToast("分镜报告已生成");
+      } catch (err) {
+        status.textContent = err.message;
+      }
+    }
+
+    let currentContinuationPrompt = "";
+
+    async function mergeContinuation() {
+      if (!currentReport) return;
+      const contText = document.getElementById("continuationInput").value;
+      if (!contText.trim()) {
+        showToast("请先粘贴 AI Studio 续写返回的 JSON");
+        return;
+      }
+      const btn = document.getElementById("mergeBtn");
+      const mergeStatus = document.getElementById("mergeStatus");
+      const outputDir = document.getElementById("outputDirInput").value.trim() || null;
+      btn.disabled = true;
+      mergeStatus.textContent = "正在合并并重新导出...";
+      try {
+        const res = await fetch("/api/render/merge", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            base_report: currentReport,
+            continuation_text: contText,
+            output_dir: outputDir,
+            pack_name: currentPack ? currentPack.name : null,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "合并失败");
+        currentReportFilename = data.filename || currentReportFilename;
+        currentReportPackName = data.pack_name || currentReportPackName;
+        document.getElementById("continuationInput").value = "";
+        document.getElementById("renderStatus").textContent = `已合并并重新导出：${data.md_path}`;
+        mergeStatus.textContent = `合并成功，当前共 ${data.report.metadata.total_shots} 个镜头（覆盖率 ${data.coverage_pct}%）`;
+        displayReport(data.report, data.coverage_pct, data.needs_continuation, data.continuation_prompt);
+        showToast(`续写合并成功（覆盖率 ${data.coverage_pct}%）`);
+      } catch (err) {
+        mergeStatus.textContent = err.message;
+        showToast(`合并失败：${err.message}`);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function saveReportMeta() {
+      if (!currentReport || !currentReportFilename) {
+        showToast("请先生成或加载一份本地分镜报告");
+        return;
+      }
+      const btn = document.getElementById("saveMetaBtn");
+      const creator = document.getElementById("repCreatorInput").value.trim();
+      const rawTags = document.getElementById("repTagsInput").value.trim();
+      const tags = rawTags ? rawTags.replace(/，/g, ",").split(",").map(s => s.trim().replace(/^#/, "")).filter(Boolean) : [];
+      btn.disabled = true;
+      try {
+        const res = await fetch("/api/reports/meta", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            filename: currentReportFilename,
+            creator,
+            tags,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "保存失败");
+        currentReportFilename = data.filename || currentReportFilename;
+        currentReportPackName = data.pack_name || currentReportPackName;
+        currentReport = data.report;
+        document.getElementById("jsonInput").value = JSON.stringify(data.report, null, 2);
+        document.getElementById("renderStatus").textContent = `已归档至：${data.md_path}`;
+        displayReport(data.report, data.coverage_pct, data.needs_continuation, data.continuation_prompt);
+        refreshCreatorSuggestions();
+        showToast(data.moved ? `已归档至「${creator || "未分类"}」目录` : "博主与标签已保存");
+      } catch (err) {
+        showToast(`保存失败：${err.message}`);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function displayReport(rep, coveragePct, needsContinuation = false, continuationPrompt = "") {
+      currentReport = rep;
+      currentContinuationPrompt = continuationPrompt || "";
+      document.getElementById("reportContainer").style.display = "block";
+      const contBox = document.getElementById("continuationBox");
+      if (needsContinuation && currentContinuationPrompt) {
+        document.getElementById("continuationTitle").textContent =
+          `⚠️ 检测到输出被截断（当前覆盖率 ${coveragePct}%，已拆解 ${rep.metadata.total_shots} 镜）`;
+        contBox.style.display = "block";
+      } else {
+        contBox.style.display = "none";
+      }
+      document.getElementById("repTitle").textContent = rep.metadata.title;
+      document.getElementById("repCoverage").textContent = `时序覆盖率 ${coveragePct}%`;
+      document.getElementById("repTone").textContent = rep.metadata.audiovisual_tone;
+      const repCreatorInput = document.getElementById("repCreatorInput");
+      const repTagsInput = document.getElementById("repTagsInput");
+      if (repCreatorInput) repCreatorInput.value = rep.metadata.creator || "";
+      if (repTagsInput) repTagsInput.value = Array.isArray(rep.metadata.tags) ? rep.metadata.tags.join(", ") : "";
+
+      document.getElementById("mDuration").textContent = formatMs(rep.metadata.duration_ms);
+      document.getElementById("mShots").textContent = `${rep.metadata.total_shots}`;
+      document.getElementById("mAvg").textContent = `${(rep.metadata.avg_shot_duration_ms / 1000).toFixed(1)}s`;
+      document.getElementById("mHook").textContent = `${(rep.pacing_metrics.hook_avg_shot_ms / 1000).toFixed(1)}s`;
+
+      renderVisualizations(rep);
+
+      const actsEl = document.getElementById("repActs");
+      actsEl.innerHTML = rep.narrative_structure.map(a => `
+        <div class="act-item">
+          <div class="act-title">${a.act_name}</div>
+          <div class="act-time mono">${formatMs(a.start_ms)} – ${formatMs(a.end_ms)}</div>
+          <div style="font-size:13px; color:var(--ink-muted);">${a.summary}</div>
+        </div>
+      `).join("");
+
+      filterShots();
+
+      const rulesEl = document.getElementById("repRules");
+      rulesEl.innerHTML = rep.reusable_rules.map((r, i) => `
+        <div class="rule-item">
+          <div style="font-weight:500; margin-bottom:4px;">${i + 1}. ${r.rule_name}</div>
+          <div style="font-size:13px; color:var(--ink-muted); margin-bottom:4px;">触发条件：${r.trigger_condition}</div>
+          <div style="font-size:13px;">${r.action_description}</div>
+        </div>
+      `).join("");
+    }
+
+    const SHOT_SIZE_LABELS = {
+      ECU: "大特写 (ECU)",
+      CU: "特写 (CU)",
+      MCU: "中近景 (MCU)",
+      MS: "中景 (MS)",
+      MLS: "中全景 (MLS)",
+      LS: "全景 (LS)",
+      ELS: "远景 (ELS)",
+      GFX: "图形动效 (GFX)",
+      UNKNOWN: "未知 (UNKNOWN)",
+    };
+
+    const pacingState = {
+      shots: [],
+      durations: [],
+      avgDur: 0,
+      minDur: 0,
+      maxDur: 1,
+      startIdx: 0,
+      endIdx: 0,
+      yAutoFit: true,
+      hoverIdx: -1,
+    };
+
+    function renderVisualizations(rep) {
+      const vizGrid = document.getElementById("vizGrid");
+      const distEl = document.getElementById("vizShotDist");
+      const shots = Array.isArray(rep?.shots) ? rep.shots : [];
+      if (!shots.length) {
+        vizGrid.style.display = "none";
+        pacingState.shots = [];
+        return;
+      }
+      vizGrid.style.display = "grid";
+
+      // 1. Shot size distribution
+      const counts = {};
+      shots.forEach(s => {
+        const key = s.shot_size || "UNKNOWN";
+        counts[key] = (counts[key] || 0) + 1;
+      });
+      const sortedSizes = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+      distEl.innerHTML = sortedSizes.map(([size, count]) => {
+        const pct = ((count / shots.length) * 100).toFixed(1);
+        const label = SHOT_SIZE_LABELS[size] || size;
+        return `
+          <div class="shot-dist-row" title="点击筛选 ${label}" onclick="applyShotSizeFilter('${size}')">
+            <span class="shot-dist-label">${label}</span>
+            <div class="shot-dist-track"><div class="shot-dist-fill" style="width:${pct}%"></div></div>
+            <span class="shot-dist-val mono">${pct}% (${count})</span>
+          </div>
+        `;
+      }).join("");
+
+      // 2. Initialize pacing chart state
+      const durations = shots.map(s => Math.max(0.1, (s.end_ms - s.start_ms) / 1000));
+      pacingState.shots = shots;
+      pacingState.durations = durations;
+      pacingState.maxDur = Math.max(...durations, 1);
+      pacingState.minDur = Math.min(...durations);
+      pacingState.avgDur = (rep.metadata?.avg_shot_duration_ms || 0) / 1000 || (durations.reduce((a, b) => a + b, 0) / durations.length);
+      pacingState.startIdx = 0;
+      pacingState.endIdx = Math.max(0, shots.length - 1);
+      pacingState.hoverIdx = -1;
+
+      renderAllPacingCharts();
+    }
+
+    function _renderPacingInto(container, isModal) {
+      if (!container) return;
+      const { shots, durations, avgDur, maxDur, startIdx, endIdx, yAutoFit, hoverIdx } = pacingState;
+      if (!shots.length) {
+        container.innerHTML = "";
+        return;
+      }
+      const n = shots.length;
+      const span = Math.max(0.0001, endIdx - startIdx);
+      const isZoomed = n > 1 && span < (n - 1) - 0.01;
+      container.classList.toggle("is-zoomed", isZoomed);
+
+      const rect = container.getBoundingClientRect();
+      const W = Math.max(360, Math.round(rect.width || (isModal ? 1040 : 560)));
+      const H = isModal ? 440 : 210;
+      const padL = 46, padR = 18, padT = 20, padB = 28;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+
+      const visStart = Math.max(0, Math.floor(startIdx));
+      const visEnd = Math.min(n - 1, Math.ceil(endIdx));
+      let localMax = maxDur;
+      if (yAutoFit && isZoomed) {
+        localMax = 1;
+        for (let i = visStart; i <= visEnd; i++) {
+          if (durations[i] > localMax) localMax = durations[i];
+        }
+      }
+      const yMax = Math.max(1, Math.ceil(localMax * 1.15 * 10) / 10);
+
+      const xFor = (idx) => n === 1 ? padL + plotW / 2 : padL + ((idx - startIdx) / span) * plotW;
+      const yFor = (val) => padT + plotH - (Math.min(val, yMax) / yMax) * plotH;
+
+      const ptsArr = [];
+      for (let i = visStart; i <= visEnd; i++) {
+        ptsArr.push(`${xFor(i).toFixed(1)},${yFor(durations[i]).toFixed(1)}`);
+      }
+      const pts = ptsArr.join(" ");
+      const firstX = xFor(visStart).toFixed(1);
+      const lastX = xFor(visEnd).toFixed(1);
+      const baseY = (padT + plotH).toFixed(1);
+      const areaPts = `${firstX},${baseY} ${pts} ${lastX},${baseY}`;
+
+      const avgClamped = Math.min(avgDur, yMax);
+      const avgYNum = yFor(avgClamped);
+      const avgY = avgYNum.toFixed(1);
+      const showAvgLine = avgDur <= yMax;
+      const showAvgLeftLabel = showAvgLine && (padT + plotH - avgYNum > 14) && (avgYNum - padT > 14);
+
+      const visibleCount = visEnd - visStart + 1;
+      const dotRadius = visibleCount > 90 ? 2 : (isModal ? 4.2 : 3.2);
+      const dots = [];
+      for (let i = visStart; i <= visEnd; i++) {
+        const cx = xFor(i).toFixed(1);
+        const cy = yFor(durations[i]).toFixed(1);
+        const isHovered = i === hoverIdx;
+        if (isHovered) {
+          dots.push(`<circle cx="${cx}" cy="${cy}" r="${dotRadius + 3}" fill="none" stroke="var(--accent)" stroke-width="1.8" opacity="0.55" />`);
+        }
+        dots.push(`<circle cx="${cx}" cy="${cy}" r="${isHovered ? dotRadius + 1.2 : dotRadius}" fill="var(--accent)" />`);
+      }
+
+      // Horizontal reference grid lines (mid + top + bottom)
+      const midVal = yMax / 2;
+      const midY = yFor(midVal).toFixed(1);
+      const showMidLabel = Math.abs(Number(midY) - avgYNum) > 14 || !showAvgLeftLabel;
+
+      // X-axis tick labels
+      const xTicks = [];
+      const tickCount = isModal ? Math.min(10, visibleCount) : Math.min(5, visibleCount);
+      if (tickCount >= 2) {
+        const seenTicks = new Set();
+        for (let t = 0; t < tickCount; t++) {
+          const idx = Math.round(visStart + (t / (tickCount - 1)) * (visEnd - visStart));
+          if (seenTicks.has(idx)) continue;
+          seenTicks.add(idx);
+          const tx = xFor(idx).toFixed(1);
+          const anchor = t === 0 ? "start" : (t === tickCount - 1 ? "end" : "middle");
+          xTicks.push(`<text x="${tx}" y="${H - 7}" text-anchor="${anchor}" fill="var(--ink-muted)" font-size="10" class="mono">#${shots[idx].shot_id}</text>`);
+        }
+      } else {
+        xTicks.push(`<text x="${xFor(visStart).toFixed(1)}" y="${H - 7}" text-anchor="middle" fill="var(--ink-muted)" font-size="10" class="mono">#${shots[visStart].shot_id}</text>`);
+      }
+
+      const hoverLine = (hoverIdx >= visStart && hoverIdx <= visEnd)
+        ? `<line x1="${xFor(hoverIdx).toFixed(1)}" y1="${padT}" x2="${xFor(hoverIdx).toFixed(1)}" y2="${padT + plotH}" stroke="var(--accent)" stroke-width="1" stroke-dasharray="3 3" opacity="0.7" />`
+        : "";
+
+      const gradId = isModal ? "pacingGradModal" : "pacingGradInline";
+      const clipId = isModal ? "pacingClipModal" : "pacingClipInline";
+
+      let tooltipEl = container.querySelector(".pacing-tooltip");
+      const svgMarkup = `
+        <svg class="pacing-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="镜头时长节奏折线图">
+          <defs>
+            <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.28" />
+              <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.02" />
+            </linearGradient>
+            <clipPath id="${clipId}">
+              <rect x="${padL - 4}" y="${padT - 6}" width="${plotW + 8}" height="${plotH + 12}" />
+            </clipPath>
+          </defs>
+          <line x1="${padL}" y1="${padT}" x2="${W - padR}" y2="${padT}" stroke="var(--border)" stroke-width="1" />
+          <line x1="${padL}" y1="${midY}" x2="${W - padR}" y2="${midY}" stroke="var(--border)" stroke-width="1" opacity="0.55" />
+          <line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="var(--border)" stroke-width="1" />
+          ${showAvgLine ? `<line x1="${padL}" y1="${avgY}" x2="${W - padR}" y2="${avgY}" stroke="var(--ink-muted)" stroke-width="1" stroke-dasharray="4 4" opacity="0.75" />` : ""}
+          <g clip-path="url(#${clipId})">
+            <polygon points="${areaPts}" fill="url(#${gradId})" />
+            <polyline points="${pts}" fill="none" stroke="var(--accent)" stroke-width="${isModal ? 2.4 : 2}" stroke-linejoin="round" stroke-linecap="round" />
+            ${hoverLine}
+            ${dots.join("")}
+          </g>
+          <text x="${padL - 6}" y="${padT + 4}" text-anchor="end" fill="var(--ink-muted)" font-size="10" class="mono">${yMax.toFixed(1)}s</text>
+          ${showMidLabel ? `<text x="${padL - 6}" y="${Number(midY) + 3}" text-anchor="end" fill="var(--ink-muted)" font-size="10" class="mono">${midVal.toFixed(1)}s</text>` : ""}
+          ${showAvgLeftLabel ? `<text x="${padL - 6}" y="${avgYNum + 3}" text-anchor="end" fill="var(--accent)" font-size="10" class="mono">${avgDur.toFixed(1)}s</text>` : ""}
+          <text x="${padL - 6}" y="${padT + plotH + 3}" text-anchor="end" fill="var(--ink-muted)" font-size="10" class="mono">0s</text>
+          ${showAvgLine ? `<text x="${W - padR}" y="${Math.max(padT + 10, avgYNum - 5)}" text-anchor="end" fill="var(--ink-muted)" font-size="10" class="mono">均值 ${avgDur.toFixed(1)}s</text>` : ""}
+          ${xTicks.join("")}
+        </svg>
+      `;
+
+      if (!tooltipEl) {
+        container.innerHTML = svgMarkup + `<div class="pacing-tooltip"></div>`;
+      } else {
+        const oldSvg = container.querySelector("svg");
+        if (oldSvg) oldSvg.outerHTML = svgMarkup;
+        else container.insertAdjacentHTML("afterbegin", svgMarkup);
+      }
+
+      container._plotMeta = { W, H, padL, padR, padT, padB, plotW, plotH };
+    }
+
+    function renderAllPacingCharts() {
+      const { shots, minDur, avgDur, maxDur, startIdx, endIdx } = pacingState;
+      if (!shots.length) return;
+      const n = shots.length;
+      const span = Math.max(0.0001, endIdx - startIdx);
+      const zoomPct = n <= 1 ? 100 : Math.round(((n - 1) / span) * 100);
+      const visStart = Math.max(0, Math.floor(startIdx));
+      const visEnd = Math.min(n - 1, Math.ceil(endIdx));
+
+      const subEl = document.getElementById("vizPacingSub");
+      if (subEl) {
+        subEl.textContent = `最短 ${minDur.toFixed(1)}s · 均值 ${avgDur.toFixed(1)}s · 最长 ${maxDur.toFixed(1)}s`;
+      }
+      const inlineReset = document.getElementById("inlineResetZoomBtn");
+      if (inlineReset) {
+        inlineReset.style.display = zoomPct > 101 ? "inline-flex" : "none";
+      }
+
+      const modalSub = document.getElementById("pacingModalSub");
+      if (modalSub) {
+        modalSub.textContent = `当前窗口 #${shots[visStart].shot_id} – #${shots[visEnd].shot_id}（共 ${visEnd - visStart + 1}/${n} 镜） · 最短 ${minDur.toFixed(1)}s · 均值 ${avgDur.toFixed(1)}s · 最长 ${maxDur.toFixed(1)}s`;
+      }
+      const zoomBadge = document.getElementById("pacingZoomBadge");
+      if (zoomBadge) zoomBadge.textContent = `${zoomPct}%`;
+
+      _renderPacingInto(document.getElementById("vizPacingChart"), false);
+      const modal = document.getElementById("pacingModal");
+      if (modal && modal.classList.contains("open")) {
+        _renderPacingInto(document.getElementById("pacingModalChart"), true);
+      }
+    }
+
+    function zoomPacingBy(factor, anchorRatio = 0.5) {
+      const n = pacingState.shots.length;
+      if (n <= 1) return;
+      const maxSpan = n - 1;
+      const minSpan = Math.min(4, maxSpan);
+      const curSpan = pacingState.endIdx - pacingState.startIdx;
+      const newSpan = Math.max(minSpan, Math.min(maxSpan, curSpan * factor));
+      const anchorVal = pacingState.startIdx + curSpan * anchorRatio;
+      let newStart = anchorVal - newSpan * anchorRatio;
+      let newEnd = newStart + newSpan;
+      if (newStart < 0) {
+        newEnd -= newStart;
+        newStart = 0;
+      }
+      if (newEnd > maxSpan) {
+        newStart -= (newEnd - maxSpan);
+        newEnd = maxSpan;
+      }
+      pacingState.startIdx = Math.max(0, newStart);
+      pacingState.endIdx = Math.min(maxSpan, newEnd);
+      renderAllPacingCharts();
+    }
+
+    function resetPacingZoom() {
+      pacingState.startIdx = 0;
+      pacingState.endIdx = Math.max(0, pacingState.shots.length - 1);
+      renderAllPacingCharts();
+    }
+
+    function togglePacingYMode() {
+      pacingState.yAutoFit = !pacingState.yAutoFit;
+      const btn = document.getElementById("pacingYModeBtn");
+      if (btn) btn.textContent = pacingState.yAutoFit ? "纵轴：自适应" : "纵轴：全局锁定";
+      renderAllPacingCharts();
+    }
+
+    function openPacingModal() {
+      if (!pacingState.shots.length) return;
+      const modal = document.getElementById("pacingModal");
+      modal.classList.add("open");
+      requestAnimationFrame(() => renderAllPacingCharts());
+    }
+
+    function closePacingModal() {
+      const modal = document.getElementById("pacingModal");
+      if (modal) modal.classList.remove("open");
+    }
+
+    function bindPacingInteractions(containerId, isModal) {
+      const el = document.getElementById(containerId);
+      if (!el) return;
+      let dragging = false;
+      let dragLastX = 0;
+
+      el.addEventListener("wheel", (e) => {
+        if (pacingState.shots.length <= 1) return;
+        e.preventDefault();
+        const rect = el.getBoundingClientRect();
+        const meta = el._plotMeta || { padL: 46, plotW: rect.width - 64 };
+        const relX = e.clientX - rect.left;
+        const anchorRatio = Math.max(0, Math.min(1, (relX - meta.padL) / Math.max(1, meta.plotW)));
+        const factor = e.deltaY < 0 ? 0.84 : 1.19;
+        zoomPacingBy(factor, anchorRatio);
+      }, { passive: false });
+
+      if (!isModal) {
+        el.addEventListener("dblclick", () => openPacingModal());
+      }
+
+      el.addEventListener("mousedown", (e) => {
+        const n = pacingState.shots.length;
+        if (n <= 1 || (pacingState.endIdx - pacingState.startIdx) >= (n - 1) - 0.01) return;
+        dragging = true;
+        dragLastX = e.clientX;
+        el.classList.add("is-dragging");
+      });
+
+      window.addEventListener("mousemove", (e) => {
+        if (!dragging) return;
+        const rect = el.getBoundingClientRect();
+        const meta = el._plotMeta || { plotW: rect.width - 64 };
+        const dx = e.clientX - dragLastX;
+        dragLastX = e.clientX;
+        const curSpan = pacingState.endIdx - pacingState.startIdx;
+        const shift = -(dx / Math.max(1, meta.plotW)) * curSpan;
+        const maxIdx = pacingState.shots.length - 1;
+        let ns = pacingState.startIdx + shift;
+        let ne = pacingState.endIdx + shift;
+        if (ns < 0) { ne -= ns; ns = 0; }
+        if (ne > maxIdx) { ns -= (ne - maxIdx); ne = maxIdx; }
+        pacingState.startIdx = Math.max(0, ns);
+        pacingState.endIdx = Math.min(maxIdx, ne);
+        renderAllPacingCharts();
+      });
+
+      window.addEventListener("mouseup", () => {
+        if (!dragging) return;
+        dragging = false;
+        el.classList.remove("is-dragging");
+      });
+
+      el.addEventListener("mousemove", (e) => {
+        if (dragging || !pacingState.shots.length) return;
+        const rect = el.getBoundingClientRect();
+        const meta = el._plotMeta || { padL: 46, plotW: rect.width - 64 };
+        const relX = e.clientX - rect.left;
+        const ratio = Math.max(0, Math.min(1, (relX - meta.padL) / Math.max(1, meta.plotW)));
+        const rawIdx = pacingState.shots.length === 1
+          ? 0
+          : Math.round(pacingState.startIdx + ratio * (pacingState.endIdx - pacingState.startIdx));
+        const idx = Math.max(0, Math.min(pacingState.shots.length - 1, rawIdx));
+
+        if (pacingState.hoverIdx !== idx) {
+          pacingState.hoverIdx = idx;
+          _renderPacingInto(el, isModal);
+        }
+
+        const tooltip = el.querySelector(".pacing-tooltip");
+        if (!tooltip) return;
+        const s = pacingState.shots[idx];
+        const d = pacingState.durations[idx];
+        const sizeLabel = SHOT_SIZE_LABELS[s.shot_size] || s.shot_size;
+        const desc = (s.visual_description || "").slice(0, 52);
+        const shotFile = `shots/shot_${String(s.shot_id).padStart(3, "0")}.jpg`;
+        const thumbHtml = currentReportPackName
+          ? `<img class="pacing-tooltip-img" src="/api/packs/file?pack=${encodeURIComponent(currentReportPackName)}&rel=${encodeURIComponent(shotFile)}" alt="Shot #${s.shot_id}" onerror="this.style.display='none'" />`
+          : "";
+        tooltip.innerHTML = `
+          ${thumbHtml}
+          <div style="font-weight:600; color:var(--accent);">#${s.shot_id} · ${d.toFixed(1)}s · ${escHtml(sizeLabel)}</div>
+          <div class="mono" style="font-size:11px; color:var(--ink-muted);">${formatMs(s.start_ms)} – ${formatMs(s.end_ms)} · ${escHtml(s.camera_movement || "")}</div>
+          ${desc ? `<div style="margin-top:3px; color:var(--ink);">${escHtml(desc)}${s.visual_description.length > 52 ? "…" : ""}</div>` : ""}
+        `;
+        tooltip.style.display = "block";
+        const tipW = tooltip.offsetWidth || 260;
+        const tipH = tooltip.offsetHeight || 200;
+        let left = e.clientX + 16;
+        if (left + tipW > window.innerWidth - 12) left = e.clientX - tipW - 16;
+        let top = e.clientY - tipH - 12;
+        if (top < 12) top = e.clientY + 16;
+        if (top + tipH > window.innerHeight - 12) top = Math.max(12, window.innerHeight - tipH - 12);
+        tooltip.style.left = `${Math.max(12, left)}px`;
+        tooltip.style.top = `${Math.max(12, top)}px`;
+      });
+
+      el.addEventListener("mouseleave", () => {
+        if (pacingState.hoverIdx !== -1) {
+          pacingState.hoverIdx = -1;
+          _renderPacingInto(el, isModal);
+        }
+        const tooltip = el.querySelector(".pacing-tooltip");
+        if (tooltip) tooltip.style.display = "none";
+      });
+    }
+
+    bindPacingInteractions("vizPacingChart", false);
+    bindPacingInteractions("pacingModalChart", true);
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closePacingModal();
+    });
+    window.addEventListener("resize", () => {
+      if (pacingState.shots.length) renderAllPacingCharts();
+    });
+
+    function applyShotSizeFilter(size) {
+      const sel = document.getElementById("shotFilter");
+      if (!sel) return;
+      sel.value = sel.value === size ? "ALL" : size;
+      filterShots();
+    }
+
+    function filterShots() {
+      if (!currentReport) return;
+      const val = document.getElementById("shotFilter").value;
+      const shots = val === "ALL" ? currentReport.shots : currentReport.shots.filter(s => s.shot_size === val);
+      document.getElementById("repShotsBody").innerHTML = shots.map(s => `
+        <tr>
+          <td class="mono" style="color:var(--ink-muted);">${s.shot_id}</td>
+          <td class="mono" style="white-space:nowrap;">${formatMs(s.start_ms)} – ${formatMs(s.end_ms)}</td>
+          <td style="white-space:nowrap;"><span class="shot-badge">${SHOT_SIZE_LABELS[s.shot_size] || s.shot_size}</span></td>
+          <td>
+            <div style="color:var(--accent); font-size:12px; margin-bottom:2px;">${s.camera_movement}</div>
+            <div>${s.visual_description}</div>
+            ${s.on_screen_text ? `<div style="font-size:12px; color:var(--ink-muted); margin-top:4px;">屏幕文字：${s.on_screen_text}</div>` : ""}
+          </td>
+          <td>${s.dialogue_and_audio}</td>
+          <td style="white-space:nowrap; color:var(--ink-muted);">${s.transition_in}</td>
+          <td style="color:var(--ink-muted);">${s.editing_intent}</td>
+        </tr>
+      `).join("");
+    }
+
+    function escHtml(s) {
+      return String(s || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    async function refreshCreatorSuggestions() {
+      try {
+        const [packsRes, repsRes] = await Promise.all([fetch("/api/packs"), fetch("/api/reports")]);
+        const packs = packsRes.ok ? await packsRes.json() : [];
+        const reps = repsRes.ok ? await repsRes.json() : [];
+        const creators = new Set();
+        packs.forEach(p => { if (p.creator) creators.add(p.creator); });
+        reps.forEach(r => { if (r.creator) creators.add(r.creator); });
+        const dl = document.getElementById("creatorSuggestions");
+        if (dl) {
+          dl.innerHTML = Array.from(creators).sort().map(c => `<option value="${escHtml(c)}"></option>`).join("");
+        }
+      } catch (_) {}
+    }
+
+    async function openDrawer() {
+      document.getElementById("drawerBackdrop").classList.add("open");
+      const [tasksRes, packsRes, repsRes] = await Promise.all([
+        fetch("/api/tasks"),
+        fetch("/api/packs"),
+        fetch("/api/reports"),
+      ]);
+      const tasks = tasksRes.ok ? await tasksRes.json() : [];
+      const packs = await packsRes.json();
+      const reps = await repsRes.json();
+
+      const statusLabels = {
+        queued: "排队中",
+        running: "进行中",
+        done: "已完成",
+        error: "失败",
+        cancelled: "已取消",
+        interrupted: "已中断",
+      };
+      const drawerTasksEl = document.getElementById("drawerTasks");
+      if (drawerTasksEl) {
+        drawerTasksEl.innerHTML = tasks.length
+          ? tasks.slice(0, 8).map(t => {
+              const src = (t.params && t.params.source) ? String(t.params.source).split("/").pop() : t.task_id;
+              const stLabel = statusLabels[t.status] || t.status;
+              const canRetry = ["error", "cancelled", "interrupted"].includes(t.status);
+              const actionHtml = canRetry
+                ? `<button type="button" class="ghost-btn" style="padding:2px 8px; font-size:11px;" onclick="event.stopPropagation(); retryPackTask('${escHtml(t.task_id)}')">重试</button>`
+                : (t.status === "done" && t.pack_name
+                    ? `<button type="button" class="ghost-btn" style="padding:2px 8px; font-size:11px;" onclick="event.stopPropagation(); loadPack(decodeURIComponent('${encodeURIComponent(t.pack_name)}')); closeDrawer(); switchStep(2);">打开</button>`
+                    : "");
+              return `
+                <div class="drawer-item" style="cursor:default;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                    <span style="font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escHtml(src)}</span>
+                    <div style="display:flex; align-items:center; gap:6px; flex-shrink:0;">
+                      <span class="meta-tag-badge">${stLabel}</span>
+                      ${actionHtml}
+                    </div>
+                  </div>
+                  <div style="font-size:11px; color:var(--ink-muted); margin-top:2px;">${escHtml(t.message || "")}</div>
+                </div>
+              `;
+            }).join("")
+          : `<div style="font-size:13px; color:var(--ink-muted);">暂无后台任务记录</div>`;
+      }
+
+      document.getElementById("drawerPacks").innerHTML = packs.length
+        ? packs.map(p => `
+            <button class="drawer-item" onclick="loadPack(decodeURIComponent('${encodeURIComponent(p.name)}')); closeDrawer(); switchStep(2);">
+              <div style="font-weight:500; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <span>${escHtml(p.title)}</span>
+                ${p.creator ? `<span class="meta-creator-badge">@${escHtml(p.creator)}</span>` : ""}
+              </div>
+              <div style="font-size:12px; color:var(--ink-muted);">${p.grid_count} 张拼图 ${p.has_audio ? "· 含音频" : ""}</div>
+            </button>
+          `).join("")
+        : `<div style="font-size:13px; color:var(--ink-muted);">暂无素材包</div>`;
+
+      document.getElementById("drawerReports").innerHTML = reps.length
+        ? reps.map(r => `
+            <button class="drawer-item" onclick="loadSavedReport(decodeURIComponent('${encodeURIComponent(r.filename)}')); closeDrawer(); switchStep(3);">
+              <div style="font-weight:500; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <span>${escHtml(r.title)}</span>
+                ${r.creator ? `<span class="meta-creator-badge">@${escHtml(r.creator)}</span>` : ""}
+              </div>
+              <div style="font-size:12px; color:var(--ink-muted);">${r.total_shots} 个镜头 · ${formatMs(r.duration_ms)}${r.tags?.length ? " · " + r.tags.map(t => "#" + escHtml(t)).join(" ") : ""}</div>
+            </button>
+          `).join("")
+        : `<div style="font-size:13px; color:var(--ink-muted);">暂无已渲染报告</div>`;
+    }
+
+    function closeDrawer() {
+      document.getElementById("drawerBackdrop").classList.remove("open");
+    }
+
+    async function loadSavedReport(filename) {
+      const res = await fetch(`/api/reports/item?filename=${encodeURIComponent(filename)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      currentReportFilename = data.filename || filename;
+      currentReportPackName = data.pack_name || "";
+      document.getElementById("jsonInput").value = JSON.stringify(data.report, null, 2);
+      displayReport(data.report, data.coverage_pct, data.needs_continuation, data.continuation_prompt);
+      document.getElementById("renderStatus").textContent = `已加载本地报告：${data.md_path || data.json_path}`;
+    }
+
+    async function loadSettings() {
+      try {
+        const res = await fetch("/api/settings");
+        if (!res.ok) return;
+        const s = await res.json();
+        if (s.obsidian_dir) document.getElementById("outputDirInput").value = s.obsidian_dir;
+        if (s.llm_base_url) document.getElementById("cfgBaseUrl").value = s.llm_base_url;
+        const apiKeyInput = document.getElementById("cfgApiKey");
+        apiKeyInput.value = "";
+        if (s.llm_api_key_configured) {
+          const srcLabel = s.llm_api_key_source === "env" ? " · 环境变量" : "";
+          apiKeyInput.placeholder = `已配置 (${s.llm_api_key_masked}${srcLabel})，留空则保持不变`;
+        } else {
+          apiKeyInput.placeholder = "sk-...";
+        }
+        if (s.llm_model) document.getElementById("cfgModel").value = s.llm_model;
+      } catch (_) {}
+    }
+
+    function openSettingsModal() {
+      loadSettings();
+      loadCacheStats();
+      document.getElementById("settingsBackdrop").classList.add("open");
+    }
+
+    async function loadCacheStats() {
+      const el = document.getElementById("cacheSizeText");
+      if (!el) return;
+      try {
+        const res = await fetch("/api/cache/stats");
+        if (!res.ok) return;
+        const data = await res.json();
+        el.textContent = `${data.human_size}（${data.file_count} 个文件）`;
+      } catch (_) {
+        el.textContent = "读取失败";
+      }
+    }
+
+    async function clearLocalCache() {
+      const btn = document.getElementById("clearCacheBtn");
+      btn.disabled = true;
+      btn.textContent = "清理中...";
+      try {
+        const res = await fetch("/api/cache/clear", { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "清理失败");
+        showToast(`已释放 ${data.freed_human} 缓存空间`);
+        await loadCacheStats();
+      } catch (err) {
+        showToast(`清理失败：${err.message}`);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "一键清理缓存";
+      }
+    }
+
+    function closeSettingsModal() {
+      document.getElementById("settingsBackdrop").classList.remove("open");
+    }
+
+    function applyPreset(url, model) {
+      document.getElementById("cfgBaseUrl").value = url;
+      document.getElementById("cfgModel").value = model;
+    }
+
+    async function saveModelSettings() {
+      const payload = {
+        llm_base_url: document.getElementById("cfgBaseUrl").value,
+        llm_model: document.getElementById("cfgModel").value,
+      };
+      const newKey = document.getElementById("cfgApiKey").value.trim();
+      if (newKey) payload.llm_api_key = newKey;
+      const res = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (res.ok) {
+        await loadSettings();
+        showToast("模型配置已保存到本地");
+        closeSettingsModal();
+      }
+    }
+

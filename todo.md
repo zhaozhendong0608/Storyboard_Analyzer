@@ -49,7 +49,7 @@
 
 ## P2 — 批量化与工程完善（较高复杂度）
 
-- [ ] **风格迁移 + 约束式脚本生成（Script Studio）**
+- [x] **风格迁移 + 约束式脚本生成（Script Studio）**
   - **涉及文件**：`src/storyboard_analyzer/schemas.py`、`src/storyboard_analyzer/prompts/`、`src/storyboard_analyzer/web/server.py`、`src/storyboard_analyzer/web/static/index.html`
   - **目标**：支持指定已蒸馏的《博主圣经》与量化节奏指纹作为风格底座，结合用户输入的**现实硬约束**（行程/地点白名单严禁虚构越界、目标成片时长反推总镜头数与段落时长预算、拍摄器材/人数/时段限制），生成严格合规的**逐镜分镜脚本**与**按地点分组的现场拍摄清单（Shot List）**，并通过 Pydantic 契约校验时长误差与地点白名单合规性。
 - [ ] **可选的多模态 API 一键自动拆解模式**
