@@ -383,6 +383,8 @@ class SettingsRequest(BaseModel):
     llm_base_url: str | None = None
     llm_api_key: str | None = None
     llm_model: str | None = None
+    pexels_api_key: str | None = None
+    pixabay_api_key: str | None = None
 
 
 class ExportObsidianRequest(BaseModel):
@@ -1121,10 +1123,34 @@ def get_report(filename: str) -> dict[str, Any]:
     }
 
 
+def _resolve_pexels_api_key(settings: dict[str, Any] | None = None) -> tuple[str, str]:
+    s = settings if settings is not None else _load_settings()
+    stored = str(s.get("pexels_api_key") or "").strip()
+    if stored:
+        return stored, "settings"
+    env_val = os.environ.get("PEXELS_API_KEY", "").strip()
+    if env_val:
+        return env_val, "env:PEXELS_API_KEY"
+    return "", "none"
+
+
+def _resolve_pixabay_api_key(settings: dict[str, Any] | None = None) -> tuple[str, str]:
+    s = settings if settings is not None else _load_settings()
+    stored = str(s.get("pixabay_api_key") or "").strip()
+    if stored:
+        return stored, "settings"
+    env_val = os.environ.get("PIXABAY_API_KEY", "").strip()
+    if env_val:
+        return env_val, "env:PIXABAY_API_KEY"
+    return "", "none"
+
+
 @app.get("/api/settings")
 def get_settings() -> dict[str, Any]:
     s = _load_settings()
     raw_key, key_source = _resolve_llm_api_key(s)
+    pexels_key, pexels_source = _resolve_pexels_api_key(s)
+    pixabay_key, pixabay_source = _resolve_pixabay_api_key(s)
     return {
         "obsidian_dir": s.get("obsidian_dir", ""),
         "llm_base_url": s.get("llm_base_url", "https://api.deepseek.com"),
@@ -1133,6 +1159,14 @@ def get_settings() -> dict[str, Any]:
         "llm_api_key_configured": bool(raw_key),
         "llm_api_key_source": key_source,
         "llm_model": s.get("llm_model", "deepseek-chat"),
+        "pexels_api_key": "",
+        "pexels_api_key_masked": _mask_api_key(pexels_key),
+        "pexels_api_key_configured": bool(pexels_key),
+        "pexels_api_key_source": pexels_source,
+        "pixabay_api_key": "",
+        "pixabay_api_key_masked": _mask_api_key(pixabay_key),
+        "pixabay_api_key_configured": bool(pixabay_key),
+        "pixabay_api_key_source": pixabay_source,
     }
 
 
@@ -1149,6 +1183,14 @@ def update_settings(req: SettingsRequest) -> dict[str, Any]:
             settings["llm_api_key"] = new_key
     if req.llm_model is not None:
         settings["llm_model"] = req.llm_model.strip()
+    if req.pexels_api_key is not None:
+        new_pk = req.pexels_api_key.strip()
+        if new_pk and "****" not in new_pk:
+            settings["pexels_api_key"] = new_pk
+    if req.pixabay_api_key is not None:
+        new_px = req.pixabay_api_key.strip()
+        if new_px and "****" not in new_px:
+            settings["pixabay_api_key"] = new_px
     _save_settings(settings)
     return get_settings()
 

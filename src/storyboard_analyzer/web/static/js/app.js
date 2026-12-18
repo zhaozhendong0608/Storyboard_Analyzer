@@ -989,6 +989,15 @@
           apiKeyInput.placeholder = "sk-...";
         }
         if (s.llm_model) document.getElementById("cfgModel").value = s.llm_model;
+        const pixabayInput = document.getElementById("cfgPixabayKey");
+        if (pixabayInput) {
+          pixabayInput.value = "";
+          if (s.pixabay_api_key_configured) {
+            pixabayInput.placeholder = `已配置 (${s.pixabay_api_key_masked})，留空则保持不变`;
+          } else {
+            pixabayInput.placeholder = "免费申请于 pixabay.com/api/docs（留空则用免 Key 图源）";
+          }
+        }
       } catch (_) {}
     }
 
@@ -1045,6 +1054,8 @@
       };
       const newKey = document.getElementById("cfgApiKey").value.trim();
       if (newKey) payload.llm_api_key = newKey;
+      const newPixabayKey = (document.getElementById("cfgPixabayKey")?.value || "").trim();
+      if (newPixabayKey) payload.pixabay_api_key = newPixabayKey;
       const res = await fetch("/api/settings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

@@ -39,6 +39,8 @@ from ..server import (
     _load_settings,
     _parse_frontmatter,
     _resolve_llm_api_key,
+    _resolve_pexels_api_key,
+    _resolve_pixabay_api_key,
     _resolve_report_path,
     _sse_event,
 )
@@ -537,3 +539,186 @@ def generate_script_stream(req: ScriptStudioWebRequest) -> StreamingResponse:
             "X-Accel-Buffering": "no",
         },
     )
+
+
+_SHOT_SIZE_QUERY_HINT = {
+    "ECU": "extreme close up detail",
+    "CU": "close up",
+    "MCU": "portrait medium close up",
+    "MS": "medium shot",
+    "LS": "wide street view",
+    "ELS": "panoramic landscape",
+}
+
+
+def _search_pixabay_images(query: str, api_key: str, per_page: int = 8) -> list[dict[str, str]]:
+    url = (
+        "https://pixabay.com/api/?"
+        + urllib.parse.urlencode(
+            {
+                "key": api_key,
+                "q": query[:100],
+                "lang": "zh",
+                "image_type": "photo",
+                "orientation": "horizontal",
+                "per_page": str(max(3, min(per_page, 20))),
+                "safesearch": "true",
+            }
+        )
+    )
+    req = urllib.request.Request(url, headers={"User-Agent": "FrameMind/1.0"})
+    with urllib.request.urlopen(req, timeout=12) as resp:
+        data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+    out: list[dict[str, str]] = []
+    for hit in data.get("hits") or []:
+        thumb = hit.get("webformatURL") or hit.get("previewURL") or ""
+        full = hit.get("largeImageURL") or thumb
+        if thumb:
+            out.append(
+                {
+                    "thumb_url": thumb,
+                    "full_url": full,
+                    "credit": f"Pixabay · {hit.get('user') or ''}".strip(" ·"),
+                }
+            )
+    return out
+
+
+def _search_pexels_images(query: str, api_key: str, per_page: int = 8) -> list[dict[str, str]]:
+    url = (
+        "https://api.pexels.com/v1/search?"
+        + urllib.parse.urlencode({"query": query, "per_page": per_page, "orientation": "landscape"})
+    )
+    req = urllib.request.Request(
+        url,
+        headers={"Authorization": api_key, "User-Agent": "FrameMind/1.0"},
+        method="GET",
+    )
+    with urllib.request.urlopen(req, timeout=12) as resp:
+        data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+    out: list[dict[str, str]] = []
+    for photo in data.get("photos") or []:
+        src = photo.get("src") or {}
+        thumb = src.get("medium") or src.get("small") or ""
+        full = src.get("large2x") or src.get("large") or src.get("original") or thumb
+        if thumb:
+            out.append(
+                {
+                    "thumb_url": thumb,
+                    "full_url": full,
+                    "credit": str(photo.get("photographer") or "Pexels"),
+                }
+            )
+    return out
+
+
+def _search_wikimedia_images(query: str, limit: int = 8) -> list[dict[str, str]]:
+    url = (
+        "https://commons.wikimedia.org/w/api.php?"
+        + urllib.parse.urlencode(
+            {
+                "action": "query",
+                "format": "json",
+                "generator": "search",
+                "gsrsearch": f"{query} filetype:bitmap",
+                "gsrnamespace": "6",
+                "gsrlimit": str(limit),
+                "prop": "imageinfo",
+                "iiprop": "url|thumbmime",
+                "iiurlwidth": "400",
+            }
+        )
+    )
+    req = urllib.request.Request(url, headers={"User-Agent": "FrameMind/1.0 (Storyboard Tool)"})
+    with urllib.request.urlopen(req, timeout=12) as resp:
+        data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+    pages = (data.get("query") or {}).get("pages") or {}
+    out: list[dict[str, str]] = []
+    for page in pages.values():
+        infos = page.get("imageinfo") or []
+        if not infos:
+            continue
+        info = infos[0]
+        thumb = info.get("thumburl") or info.get("url") or ""
+        full = info.get("url") or thumb
+        if thumb and any(thumb.lower().endswith(ext) for ext in (".jpg", ".jpeg", ".png", ".webp")):
+            out.append(
+                {
+                    "thumb_url": thumb,
+                    "full_url": full,
+                    "credit": "Wikimedia Commons",
+                }
+            )
+    return out
+
+
+@router.post("/api/script/fetch-refs")
+def fetch_script_reference_frames(req: ScriptStudioRenderRequest) -> dict[str, Any]:
+    """Fetch online reference keyframe thumbnails per shot (Pexels API or Wikimedia fallback).
+
+    Zero LLM tokens: deduplicates queries by (location, shot_size) so 60 shots only make ~6-12 requests.
+    """
+    gen_req = _build_script_generation_request(req.request)
+    try:
+        plan, _ = parse_and_validate_script_plan(req.raw_json, gen_req)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"脚本 JSON 解析失败: {exc}") from exc
+
+    pixabay_key, _ = _resolve_pixabay_api_key()
+    pexels_key, _ = _resolve_pexels_api_key()
+    if pixabay_key:
+        source = "pixabay"
+    elif pexels_key:
+        source = "pexels"
+    else:
+        source = "wikimedia"
+    loc_name_map = {loc.location_id: loc.name for loc in gen_req.locations}
+
+    # Deduplicate by (location_id, shot_size) to keep HTTP requests fast and avoid rate limits
+    cache: dict[tuple[str, str], list[dict[str, str]]] = {}
+    loc_fallback_cache: dict[str, list[dict[str, str]]] = {}
+
+    def _query_images(q: str) -> list[dict[str, str]]:
+        try:
+            if pixabay_key:
+                return _search_pixabay_images(q, pixabay_key)
+            if pexels_key:
+                return _search_pexels_images(q, pexels_key)
+            return _search_wikimedia_images(q)
+        except Exception:
+            return []
+
+    refs: dict[str, dict[str, Any]] = {}
+    group_cursor: dict[tuple[str, str], int] = {}
+
+    for s in plan.shots:
+        loc_name = loc_name_map.get(s.location_id, gen_req.topic)
+        size_hint = _SHOT_SIZE_QUERY_HINT.get(s.shot_size, "")
+        key = (s.location_id, s.shot_size)
+
+        if key not in cache:
+            q = f"{loc_name} {size_hint}".strip()
+            imgs = _query_images(q)
+            if not imgs:
+                if loc_name not in loc_fallback_cache:
+                    loc_fallback_cache[loc_name] = _query_images(loc_name)
+                imgs = loc_fallback_cache[loc_name]
+            cache[key] = imgs
+
+        candidates = cache[key]
+        if not candidates:
+            continue
+        idx = group_cursor.get(key, 0) % len(candidates)
+        group_cursor[key] = idx + 1
+        refs[str(s.shot_id)] = {
+            "shot_id": s.shot_id,
+            "index": idx,
+            "candidates": candidates,
+        }
+
+    return {
+        "source": source,
+        "total_shots": len(plan.shots),
+        "matched_shots": len(refs),
+        "refs": refs,
+    }

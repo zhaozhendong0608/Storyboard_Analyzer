@@ -1490,6 +1490,7 @@
               <h2 class="serif" id="ssResultTitle" style="margin:0; font-size:24px;"></h2>
               <div style="display:flex; gap:10px; flex-wrap:wrap;">
                 <button class="ghost-btn" onclick="copyText(currentScriptMarkdown, '已复制实拍手册')">复制全文</button>
+                <button class="ghost-btn" id="ssFetchRefsBtn" onclick="fetchScriptReferenceFrames()">一键配参考图</button>
                 <button class="ghost-btn" onclick="exportScriptToExcel()">导出 Excel (.xlsx)</button>
                 <button class="primary-btn" onclick="exportScriptToObsidian()">一键导入 Obsidian</button>
               </div>
@@ -1540,6 +1541,10 @@
         <div>
           <label class="field-label" for="cfgModel">模型名称</label>
           <input id="cfgModel" class="text-input mono" type="text" placeholder="deepseek-chat" />
+        </div>
+        <div>
+          <label class="field-label" for="cfgPixabayKey">Pixabay API Key（可选，用于脚本配参考图；支持中文检索）</label>
+          <input id="cfgPixabayKey" class="text-input mono" type="password" placeholder="免费申请于 pixabay.com/api/docs" />
         </div>
         <div style="padding-top:12px; border-top:1px solid var(--border);">
           <button class="primary-btn" style="width:100%;" onclick="saveModelSettings()">保存配置</button>

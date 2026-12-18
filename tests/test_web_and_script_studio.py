@@ -169,6 +169,7 @@ class TestWebApiRoutes(unittest.TestCase):
             "/api/script/history/content",
             "/api/script/render",
             "/api/script/export/xlsx",
+            "/api/script/fetch-refs",
             "/api/script/generate/stream",
         ):
             self.assertIn(expected, router_paths)

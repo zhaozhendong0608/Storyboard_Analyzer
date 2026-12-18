@@ -409,6 +409,111 @@
       }
     }
 
+    let currentScriptRefs = {};
+
+    async function fetchScriptReferenceFrames() {
+      const rawJson = (document.getElementById("ssRawJsonInput")?.value || "").trim();
+      if (!rawJson) return showToast("暂无结构化脚本 JSON，请先生成或加载本地存档脚本");
+      const btn = document.getElementById("ssFetchRefsBtn");
+      const statusEl = document.getElementById("ssStatus");
+      let reqPayload;
+      try {
+        reqPayload = collectScriptStudioPayload();
+      } catch (e) {
+        return showToast(e.message || "请先填写拍摄主题和地点");
+      }
+
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "配图中...";
+      }
+      if (statusEl) statusEl.textContent = "正在按地点与景别批量检索在线参考关键帧（0 Token 消耗）...";
+
+      try {
+        const res = await fetch("/api/script/fetch-refs", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ request: reqPayload, raw_json: rawJson }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "检索参考图失败");
+
+        currentScriptRefs = data.refs || {};
+        injectScriptRefThumbnails();
+        const srcLabel = data.source === "pixabay"
+          ? "Pixabay"
+          : (data.source === "pexels" ? "Pexels" : "Wikimedia（免 Key）");
+        if (statusEl) {
+          statusEl.textContent = `参考帧配图完成（来源：${srcLabel}，已匹配 ${data.matched_shots}/${data.total_shots} 镜）`;
+        }
+        showToast(`已为 ${data.matched_shots} 个镜头配上参考关键帧`);
+      } catch (e) {
+        if (statusEl) statusEl.textContent = e.message || "配图失败";
+        showToast(e.message || "配图失败");
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "一键配参考图";
+        }
+      }
+    }
+
+    function _renderRefCellHtml(shotId) {
+      const entry = currentScriptRefs[String(shotId)];
+      if (!entry || !entry.candidates || !entry.candidates.length) {
+        return `<span style="font-size:11px; color:var(--ink-muted);">—</span>`;
+      }
+      const cur = entry.candidates[entry.index % entry.candidates.length];
+      const nextBtn = entry.candidates.length > 1
+        ? `<button type="button" class="ghost-btn" style="font-size:10px; padding:2px 6px; margin-top:4px;" onclick="cycleScriptRefImage(${shotId})">换一张 (${(entry.index % entry.candidates.length) + 1}/${entry.candidates.length})</button>`
+        : "";
+      return `
+        <div style="display:flex; flex-direction:column; align-items:flex-start; gap:2px; min-width:116px;">
+          <a href="${escHtml(cur.full_url)}" target="_blank" rel="noopener noreferrer" title="点击查看大图（${escHtml(cur.credit || '')}）">
+            <img src="${escHtml(cur.thumb_url)}" alt="shot #${shotId}" loading="lazy" style="width:112px; height:64px; object-fit:cover; border-radius:6px; border:1px solid var(--border); display:block;" />
+          </a>
+          ${nextBtn}
+        </div>
+      `;
+    }
+
+    function injectScriptRefThumbnails() {
+      const bodyEl = document.getElementById("ssResultBody");
+      if (!bodyEl) return;
+      const tables = bodyEl.querySelectorAll("table");
+      if (!tables.length) return;
+      const timelineTable = tables[tables.length - 1];
+      const headerRow = timelineTable.querySelector("thead tr") || timelineTable.querySelector("tr");
+      if (headerRow && !headerRow.querySelector(".ss-ref-col-th")) {
+        const th = document.createElement("th");
+        th.className = "ss-ref-col-th";
+        th.textContent = "参考帧";
+        headerRow.insertBefore(th, headerRow.children[1] || null);
+      }
+      const bodyRows = timelineTable.querySelectorAll("tbody tr");
+      bodyRows.forEach(tr => {
+        const firstCell = tr.querySelector("td");
+        if (!firstCell) return;
+        const m = (firstCell.textContent || "").match(/#?(\d+)/);
+        if (!m) return;
+        const shotId = parseInt(m[1], 10);
+        let td = tr.querySelector(".ss-ref-col-td");
+        if (!td) {
+          td = document.createElement("td");
+          td.className = "ss-ref-col-td";
+          tr.insertBefore(td, tr.children[1] || null);
+        }
+        td.innerHTML = _renderRefCellHtml(shotId);
+      });
+    }
+
+    function cycleScriptRefImage(shotId) {
+      const entry = currentScriptRefs[String(shotId)];
+      if (!entry || !entry.candidates || entry.candidates.length < 2) return;
+      entry.index = (entry.index + 1) % entry.candidates.length;
+      injectScriptRefThumbnails();
+    }
+
     async function exportScriptToExcel() {
       const rawJson = (document.getElementById("ssRawJsonInput")?.value || "").trim();
       if (!rawJson) return showToast("暂无可导出的分镜脚本 JSON，请先生成或粘贴 JSON");
