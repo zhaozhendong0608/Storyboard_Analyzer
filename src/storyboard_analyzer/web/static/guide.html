@@ -232,8 +232,8 @@
       FrameMind 是一套面向创作者与剪辑师的「视听语言逆向工程与方法论蒸馏」工具：先通过本地预处理 + Google AI Studio 网页版（零 API 成本）将单支视频拆解为高精度分镜报告，再用 DeepSeek 等大模型跨视频归纳博主的拍摄与剪辑 DNA，最终沉淀为你自己的 Obsidian 知识库与个人 SOP。
     </p>
 
-    <h2 class="serif">一、五步核心工作流</h2>
-    <div class="flow-grid">
+    <h2 class="serif">一、六步核心工作流</h2>
+    <div class="flow-grid" style="grid-template-columns: repeat(3, 1fr);">
       <div class="flow-step">
         <div class="flow-num mono">STEP 01</div>
         <div class="flow-title">导入素材</div>
@@ -258,6 +258,11 @@
         <div class="flow-num mono">STEP 05</div>
         <div class="flow-title">脚本创作</div>
         <div class="flow-desc">自动联动博主报告与《风格圣经》，按地点白名单与目标时长自动接力生成实拍分镜手册，一键导出 Excel / Obsidian。</div>
+      </div>
+      <div class="flow-step">
+        <div class="flow-num mono">STEP 06</div>
+        <div class="flow-title">剧情工坊</div>
+        <div class="flow-desc">以剧集项目为维度管理常驻场景、人物与多版本分镜，内置 AI 续集编剧室自动承接前作钩子与道具连续性。</div>
       </div>
     </div>
 
@@ -326,6 +331,22 @@
       <div class="feature-card">
         <div class="feature-title">后台任务持久化、取消与一键重试</div>
         <div class="feature-desc">预处理任务实时持久化至 temp_workspace/tasks.json，支持运行中随时取消、失败或服务重启中断后一键重试，右上角「历史记录」抽屉可随时查看最近任务状态。</div>
+      </div>
+      <div class="feature-card">
+        <div class="feature-title">Step 6 剧情工坊：项目制分镜与多版本定稿管理</div>
+        <div class="feature-desc">以「剧集项目」为维度统一沉淀常驻场景、人物关系与默认机位器材；粘贴剧本自动识别标题与时长，输出带机位归组、微表情调度、静默留白与连续性档案的导演分镜表。同一集多次生成自动保留 v1/v2… 独立版本，支持 ★ 标为定稿、关键词检索与双 Sheet Excel 导出。</div>
+      </div>
+      <div class="feature-card">
+        <div class="feature-title">AI 续集编剧室：脑洞构思 + 流式撰写完整续集剧本</div>
+        <div class="feature-desc">点击「基于此集写续集」弹出编剧室，自动亮出上一集的结尾钩子与关键道具去向；支持一键生成 3 个不同张力方向的续集脑洞，或输入自己的剧情想法，由 AI 流式执笔完整实拍剧本并一键采纳带入下一集分镜区。</div>
+      </div>
+      <div class="feature-card">
+        <div class="feature-title">公网问答门禁、体验码额度账本与 /admin 计费后台</div>
+        <div class="feature-desc">支持通过环境变量开启公网问答门禁或体验码登录，未验证时后端自动拦截全部 /api/* 请求；内置 SQLite 体验码额度账本与独立 /admin 管理后台，支持实时查询 DeepSeek 主账号余额、一键批量发码、按真实返回 Token 精准扣减、在线充值与查看消耗流水。</div>
+      </div>
+      <div class="feature-card">
+        <div class="feature-title">Docker / Render 一键公网部署（支持访客自带 Key）</div>
+        <div class="feature-desc">仓库内置零密钥 Dockerfile 与 render.yaml，关联 GitHub 即可一键部署公网 HTTPS 服务；默认支持访客自带 API Key（BYOK）与零 API 复制 Prompt 双模式，也可在平台后台加密配置服务端 Key 配合体验码引流使用。</div>
       </div>
       <div class="feature-card">
         <div class="feature-title">raw_result.json 自动归档与双主题工作台</div>
