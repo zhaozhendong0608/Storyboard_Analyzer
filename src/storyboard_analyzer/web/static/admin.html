@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FrameMind · 体验码与 Token 计费管理后台</title>
+  <style>
+    :root { --bg:#0d0e11; --card:#15171c; --border:#272a33; --ink:#f3f4f6; --muted:#9ca3af; --accent:#d4a373; --danger:#ef4444; --ok:#22c55e; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; background:var(--bg); color:var(--ink); padding:28px; }
+    .wrap { max-width:1120px; margin:0 auto; }
+    .top { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:24px; }
+    .card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:20px; margin-bottom:18px; }
+    .grid4 { display:grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap:14px; margin-bottom:18px; }
+    .stat-label { font-size:12px; color:var(--muted); margin-bottom:6px; }
+    .stat-val { font-size:24px; font-weight:700; }
+    input, button { font-family:inherit; font-size:13px; border-radius:8px; }
+    input { background:#0b0c0f; border:1px solid var(--border); color:var(--ink); padding:8px 10px; }
+    button { cursor:pointer; padding:8px 14px; border:1px solid var(--border); background:transparent; color:var(--ink); }
+    .primary { background:var(--accent); color:#111; border-color:var(--accent); font-weight:600; }
+    .danger { color:var(--danger); border-color:var(--danger); }
+    table { width:100%; border-collapse:collapse; font-size:13px; }
+    th, td { text-align:left; padding:10px 8px; border-bottom:1px solid var(--border); }
+    th { color:var(--muted); font-weight:500; font-size:12px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .badge { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; border:1px solid var(--border); }
+    .badge-ok { color:var(--ok); border-color:var(--ok); }
+    .badge-off { color:var(--danger); border-color:var(--danger); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="top">
+      <div>
+        <h1 style="margin:0; font-size:22px;">FrameMind · 体验码与 Token 计费管理后台</h1>
+        <div style="font-size:12px; color:var(--muted); margin-top:4px;">发放引流体验码、分配固定 Token 额度、实时监控消耗与 DeepSeek 主账号余额</div>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <input id="adminSecretInput" type="password" placeholder="管理员密钥 (FRAMEMIND_ADMIN_SECRET)" style="width:240px;" onkeydown="if(event.key==='Enter') loadOverview()" />
+        <button class="primary" onclick="loadOverview()">登录 / 刷新</button>
+        <a href="/" style="color:var(--muted); font-size:13px; text-decoration:none; margin-left:6px;">返回工作台 →</a>
+      </div>
+    </div>
+
+    <div id="adminMain" style="display:none;">
+      <!-- Top Stats -->
+      <div class="grid4">
+        <div class="card" style="margin:0;">
+          <div class="stat-label">DeepSeek 主账号余额</div>
+          <div class="stat-val" id="statDsBalance">—</div>
+          <div style="font-size:11px; color:var(--muted); margin-top:4px;" id="statDsNote"></div>
+        </div>
+        <div class="card" style="margin:0;">
+          <div class="stat-label">活跃体验码 / 总数</div>
+          <div class="stat-val" id="statCodes">0 / 0</div>
+        </div>
+        <div class="card" style="margin:0;">
+          <div class="stat-label">累计发放额度 (Tokens)</div>
+          <div class="stat-val" id="statQuota">0</div>
+        </div>
+        <div class="card" style="margin:0;">
+          <div class="stat-label">累计已消耗 (Tokens)</div>
+          <div class="stat-val" id="statUsed">0</div>
+        </div>
+      </div>
+
+      <!-- Create Codes -->
+      <div class="card">
+        <div style="font-weight:600; margin-bottom:12px;">一键生成引流体验码</div>
+        <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
+          <input id="genPrefix" type="text" value="DONGZI" placeholder="前缀" style="width:110px;" />
+          <input id="genCount" type="number" min="1" max="50" value="1" style="width:80px;" title="生成数量" />
+          <input id="genQuota" type="number" min="1000" step="10000" value="50000" style="width:140px;" title="初始额度(Tokens)" />
+          <input id="genLabel" type="text" placeholder="备注（如：小红书引流-张三）" style="flex:1; min-width:200px;" />
+          <button class="primary" onclick="createInviteCodes()">+ 生成体验码</button>
+        </div>
+      </div>
+
+      <!-- Codes Table -->
+      <div class="card">
+        <div style="font-weight:600; margin-bottom:12px;">体验码与额度管理</div>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>体验码</th>
+                <th>备注</th>
+                <th>状态</th>
+                <th>已用 / 总额度 (Tokens)</th>
+                <th>剩余额度</th>
+                <th>最近使用</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="codesTbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Recent Logs -->
+      <div class="card">
+        <div style="font-weight:600; margin-bottom:12px;">最近 Token 消耗流水</div>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th>体验码</th>
+                <th>功能</th>
+                <th>模型</th>
+                <th>输入 / 输出 / 总计 Tokens</th>
+              </tr>
+            </thead>
+            <tbody id="logsTbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const saved = localStorage.getItem("framemind_admin_secret") || "";
+    if (saved) document.getElementById("adminSecretInput").value = saved;
+
+    function _secret() {
+      const s = document.getElementById("adminSecretInput").value.trim();
+      if (s) localStorage.setItem("framemind_admin_secret", s);
+      return s;
+    }
+
+    function _esc(s) {
+      return String(s || "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+    }
+
+    async function loadOverview() {
+      const secret = _secret();
+      if (!secret) { alert("请输入管理员密钥"); return; }
+      const res = await fetch("/api/admin/overview", { headers: { "X-Admin-Secret": secret } });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { alert(data.detail || "鉴权失败"); return; }
+      document.getElementById("adminMain").style.display = "block";
+
+      // DeepSeek balance
+      const bal = data.deepseek_balance || {};
+      if (bal.available && bal.balance_infos && bal.balance_infos.length) {
+        const b = bal.balance_infos[0];
+        document.getElementById("statDsBalance").textContent = `${b.total_balance} ${b.currency}`;
+        document.getElementById("statDsNote").textContent = `状态：${bal.is_available ? "可用" : "余额不足"}`;
+      } else {
+        document.getElementById("statDsBalance").textContent = "未连接";
+        document.getElementById("statDsNote").textContent = bal.message || "";
+      }
+
+      const st = data.stats || {};
+      document.getElementById("statCodes").textContent = `${st.active_codes || 0} / ${st.total_codes || 0}`;
+      document.getElementById("statQuota").textContent = (st.total_quota_tokens || 0).toLocaleString();
+      document.getElementById("statUsed").textContent = (st.total_used_tokens || 0).toLocaleString();
+
+      const tbody = document.getElementById("codesTbody");
+      tbody.innerHTML = (data.codes || []).map(c => `<tr>
+        <td class="mono" style="font-weight:600;">${_esc(c.code)}</td>
+        <td>${_esc(c.label || "—")}</td>
+        <td><span class="badge ${c.enabled ? "badge-ok" : "badge-off"}">${c.enabled ? "启用" : "停用"}</span></td>
+        <td class="mono">${c.used_tokens.toLocaleString()} / ${c.quota_tokens.toLocaleString()}</td>
+        <td class="mono" style="color:${c.remaining_tokens > 0 ? "var(--ok)" : "var(--danger)"};">${c.remaining_tokens.toLocaleString()}</td>
+        <td style="color:var(--muted); font-size:12px;">${_esc(c.last_used_at || "未使用")}</td>
+        <td style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button onclick="navigator.clipboard.writeText('${_esc(c.code)}'); alert('已复制 ${_esc(c.code)}')">复制</button>
+          <button onclick="topUpCode('${_esc(c.code)}', 50000)">+5万</button>
+          <button onclick="toggleCode('${_esc(c.code)}', ${!c.enabled})">${c.enabled ? "停用" : "启用"}</button>
+          <button class="danger" onclick="deleteCode('${_esc(c.code)}')">删除</button>
+        </td>
+      </tr>`).join("") || '<tr><td colspan="7" style="color:var(--muted); text-align:center;">暂无体验码</td></tr>';
+
+      const ltbody = document.getElementById("logsTbody");
+      ltbody.innerHTML = (data.logs || []).map(l => `<tr>
+        <td style="color:var(--muted); font-size:12px;">${_esc(l.created_at)}</td>
+        <td class="mono">${_esc(l.code)}</td>
+        <td>${_esc(l.action)}</td>
+        <td class="mono" style="font-size:12px;">${_esc(l.model)}</td>
+        <td class="mono">${l.prompt_tokens} / ${l.completion_tokens} / <b>${l.total_tokens}</b></td>
+      </tr>`).join("") || '<tr><td colspan="5" style="color:var(--muted); text-align:center;">暂无消耗记录</td></tr>';
+    }
+
+    async function createInviteCodes() {
+      const res = await fetch("/api/admin/codes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Admin-Secret": _secret() },
+        body: JSON.stringify({
+          prefix: document.getElementById("genPrefix").value.trim() || "DONGZI",
+          count: parseInt(document.getElementById("genCount").value, 10) || 1,
+          quota_tokens: parseInt(document.getElementById("genQuota").value, 10) || 50000,
+          label: document.getElementById("genLabel").value.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) { alert(data.detail || "创建失败"); return; }
+      const codes = (data.created || []).map(x => x.code).join(", ");
+      alert("已生成体验码：" + codes);
+      loadOverview();
+    }
+
+    async function topUpCode(code, addTokens) {
+      const res = await fetch(`/api/admin/codes/${encodeURIComponent(code)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "X-Admin-Secret": _secret() },
+        body: JSON.stringify({ add_tokens: addTokens }),
+      });
+      if (!res.ok) { alert("充值失败"); return; }
+      loadOverview();
+    }
+
+    async function toggleCode(code, enabled) {
+      const res = await fetch(`/api/admin/codes/${encodeURIComponent(code)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", "X-Admin-Secret": _secret() },
+        body: JSON.stringify({ enabled }),
+      });
+      if (!res.ok) { alert("操作失败"); return; }
+      loadOverview();
+    }
+
+    async function deleteCode(code) {
+      if (!confirm(`确定删除体验码 ${code}？`)) return;
+      const res = await fetch(`/api/admin/codes/${encodeURIComponent(code)}`, {
+        method: "DELETE",
+        headers: { "X-Admin-Secret": _secret() },
+      });
+      if (!res.ok) { alert("删除失败"); return; }
+      loadOverview();
+    }
+
+    if (saved) loadOverview();
+  </script>
+</body>
+</html>

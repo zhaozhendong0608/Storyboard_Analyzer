@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -381,8 +381,52 @@ def render_drama_json_endpoint(req: DramaEpisodeRenderRequest) -> dict[str, Any]
     return saved
 
 
+def _check_invite_quota(request: Request) -> str:
+    """If the user is logged in via an invite code, verify remaining quota > 0."""
+    from .quota import INVITE_COOKIE_NAME, get_quota_store
+
+    code = (request.cookies.get(INVITE_COOKIE_NAME) or "").strip()
+    if not code:
+        return ""
+    ok, msg, _ = get_quota_store().check_quota(code)
+    if not ok:
+        raise HTTPException(status_code=402, detail=msg)
+    return code
+
+
+def _record_invite_usage(
+    invite_code: str,
+    action: str,
+    model: str,
+    usage: dict[str, Any] | None,
+    fallback_prompt: str = "",
+    fallback_completion: str = "",
+) -> None:
+    if not invite_code:
+        return
+    from .quota import get_quota_store
+
+    u = usage or {}
+    pt = int(u.get("prompt_tokens") or 0)
+    ct = int(u.get("completion_tokens") or 0)
+    tt = int(u.get("total_tokens") or 0)
+    if tt <= 0:
+        pt = _estimate_tokens(fallback_prompt)
+        ct = _estimate_tokens(fallback_completion)
+        tt = pt + ct
+    get_quota_store().record_usage(
+        code=invite_code,
+        action=action,
+        model=model,
+        prompt_tokens=pt,
+        completion_tokens=ct,
+        total_tokens=tt,
+    )
+
+
 @router.post("/api/drama/generate/stream")
-def generate_drama_stream_endpoint(req: DramaEpisodeGenerateRequest) -> StreamingResponse:
+def generate_drama_stream_endpoint(req: DramaEpisodeGenerateRequest, request: Request) -> StreamingResponse:
+    invite_code = _check_invite_quota(request)
     project = _load_project(req.project_id)
     prev_eps = _load_previous_episodes(req.project_id, req.previous_episode_files)
     ep_lbl = _episode_label(req.episode_number)
@@ -430,6 +474,7 @@ def generate_drama_stream_endpoint(req: DramaEpisodeGenerateRequest) -> Streamin
                 {"role": "user", "content": user_p},
             ],
             "stream": True,
+            "stream_options": {"include_usage": True},
             "temperature": 0.4,
         }
         http_req = urllib.request.Request(
@@ -442,6 +487,7 @@ def generate_drama_stream_endpoint(req: DramaEpisodeGenerateRequest) -> Streamin
             method="POST",
         )
         full_chunks: list[str] = []
+        usage_info: dict[str, Any] | None = None
         try:
             with urllib.request.urlopen(http_req, timeout=240) as resp:
                 for raw_line in resp:
@@ -453,6 +499,8 @@ def generate_drama_stream_endpoint(req: DramaEpisodeGenerateRequest) -> Streamin
                         break
                     try:
                         chunk = json.loads(data_str)
+                        if chunk.get("usage"):
+                            usage_info = chunk["usage"]
                         delta = (chunk.get("choices") or [{}])[0].get("delta") or {}
                         text = delta.get("content") or ""
                         if text:
@@ -469,6 +517,7 @@ def generate_drama_stream_endpoint(req: DramaEpisodeGenerateRequest) -> Streamin
             return
 
         raw_out = "".join(full_chunks)
+        _record_invite_usage(invite_code, "drama_storyboard", model, usage_info, sys_p + user_p, raw_out)
         try:
             plan, warnings = parse_and_validate_drama_plan(raw_out)
             md = render_drama_plan_markdown(plan, project.name, ep_lbl, warnings)
@@ -546,7 +595,8 @@ def _resolve_chat_endpoint() -> tuple[str, str, str]:
 
 
 @router.post("/api/drama/sequel/ideas")
-def generate_drama_sequel_ideas(req: DramaSequelIdeasRequest) -> dict[str, Any]:
+def generate_drama_sequel_ideas(req: DramaSequelIdeasRequest, request: Request) -> dict[str, Any]:
+    invite_code = _check_invite_quota(request)
     project = _load_project(req.project_id)
     prev_path = _project_dir(req.project_id) / "episodes" / Path(req.prev_episode_file).name
     if not prev_path.is_file():
@@ -576,6 +626,7 @@ def generate_drama_sequel_ideas(req: DramaSequelIdeasRequest) -> dict[str, Any]:
         with urllib.request.urlopen(http_req, timeout=120) as resp:
             resp_data = json.loads(resp.read().decode("utf-8", errors="ignore"))
         content = ((resp_data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+        _record_invite_usage(invite_code, "drama_sequel_ideas", model, resp_data.get("usage"), sys_p + user_p, content)
         cleaned = _extract_json_block(content)
         parsed = json.loads(cleaned)
         ideas = parsed.get("ideas") if isinstance(parsed, dict) else parsed
@@ -590,7 +641,8 @@ def generate_drama_sequel_ideas(req: DramaSequelIdeasRequest) -> dict[str, Any]:
 
 
 @router.post("/api/drama/sequel/write/stream")
-def stream_drama_sequel_script(req: DramaSequelWriteRequest) -> StreamingResponse:
+def stream_drama_sequel_script(req: DramaSequelWriteRequest, request: Request) -> StreamingResponse:
+    invite_code = _check_invite_quota(request)
     project = _load_project(req.project_id)
     prev_path = _project_dir(req.project_id) / "episodes" / Path(req.prev_episode_file).name
     if not prev_path.is_file():
@@ -616,6 +668,7 @@ def stream_drama_sequel_script(req: DramaSequelWriteRequest) -> StreamingRespons
             ],
             "temperature": 0.75,
             "stream": True,
+            "stream_options": {"include_usage": True},
         }
         http_req = urllib.request.Request(
             endpoint,
@@ -624,6 +677,7 @@ def stream_drama_sequel_script(req: DramaSequelWriteRequest) -> StreamingRespons
             method="POST",
         )
         chunks: list[str] = []
+        usage_info: dict[str, Any] | None = None
         try:
             with urllib.request.urlopen(http_req, timeout=240) as resp:
                 for raw_line in resp:
@@ -635,6 +689,8 @@ def stream_drama_sequel_script(req: DramaSequelWriteRequest) -> StreamingRespons
                         break
                     try:
                         chunk = json.loads(data_str)
+                        if chunk.get("usage"):
+                            usage_info = chunk["usage"]
                         delta = (chunk.get("choices") or [{}])[0].get("delta") or {}
                         text = delta.get("content") or ""
                         if text:
@@ -642,7 +698,9 @@ def stream_drama_sequel_script(req: DramaSequelWriteRequest) -> StreamingRespons
                             yield _sse_event("chunk", {"text": text})
                     except Exception:
                         continue
-            yield _sse_event("done", {"script": "".join(chunks)})
+            full_script = "".join(chunks)
+            _record_invite_usage(invite_code, "drama_sequel_write", model, usage_info, sys_p + user_p, full_script)
+            yield _sse_event("done", {"script": full_script})
         except urllib.error.HTTPError as exc:
             err_body = exc.read().decode("utf-8", errors="ignore")[:300]
             yield _sse_event("error", {"detail": f"模型接口报错 ({exc.code}): {err_body}"})

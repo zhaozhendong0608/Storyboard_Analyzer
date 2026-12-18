@@ -1122,4 +1122,24 @@
       }
     }
 
-    document.addEventListener("DOMContentLoaded", checkPublicAccessGate);
+    async function loadUserQuotaBadge() {
+      try {
+        const res = await fetch("/api/quota/me");
+        if (!res.ok) return;
+        const data = await res.json();
+        const el = document.getElementById("userQuotaBadge");
+        if (!el) return;
+        if (data.has_code) {
+          el.textContent = `额度 ${(data.remaining_tokens || 0).toLocaleString()} Tok`;
+          el.title = `体验码 ${data.code}｜已用 ${data.used_tokens} / 总额度 ${data.quota_tokens} Tokens`;
+          el.style.display = "inline-flex";
+        } else {
+          el.style.display = "none";
+        }
+      } catch (_) {}
+    }
+
+    document.addEventListener("DOMContentLoaded", () => {
+      checkPublicAccessGate();
+      loadUserQuotaBadge();
+    });

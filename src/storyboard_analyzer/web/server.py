@@ -165,10 +165,24 @@ def _expected_access_token(answer: str) -> str:
 @app.middleware("http")
 async def _access_gate_middleware(request, call_next):
     _, answer = _get_access_gate_config()
-    if answer and request.url.path.startswith("/api/") and not request.url.path.startswith("/api/access/"):
+    path = request.url.path
+    if (
+        answer
+        and path.startswith("/api/")
+        and not path.startswith("/api/access/")
+        and not path.startswith("/api/admin/")
+        and not path.startswith("/api/quota/")
+    ):
         token = request.cookies.get(_ACCESS_COOKIE_NAME, "")
-        if token != _expected_access_token(answer):
-            return JSONResponse(status_code=401, content={"detail": "请先回答验证问题解锁访问"})
+        invite_code = (request.cookies.get("framemind_invite_code") or "").strip()
+        unlocked = token == _expected_access_token(answer)
+        if not unlocked and invite_code:
+            from .routes.quota import get_quota_store
+
+            info = get_quota_store().get_code(invite_code)
+            unlocked = bool(info and info.get("enabled"))
+        if not unlocked:
+            return JSONResponse(status_code=401, content={"detail": "请先回答验证问题或输入体验码解锁访问"})
     return await call_next(request)
 
 
@@ -182,9 +196,17 @@ def get_access_status(request: Request) -> dict[str, Any]:
     if not answer:
         return {"enabled": False, "unlocked": True, "question": question}
     token = request.cookies.get(_ACCESS_COOKIE_NAME, "")
+    unlocked = token == _expected_access_token(answer)
+    if not unlocked:
+        invite_code = (request.cookies.get("framemind_invite_code") or "").strip()
+        if invite_code:
+            from .routes.quota import get_quota_store
+
+            info = get_quota_store().get_code(invite_code)
+            unlocked = bool(info and info.get("enabled"))
     return {
         "enabled": True,
-        "unlocked": token == _expected_access_token(answer),
+        "unlocked": unlocked,
         "question": question,
     }
 
@@ -192,11 +214,38 @@ def get_access_status(request: Request) -> dict[str, Any]:
 @app.post("/api/access/verify")
 def verify_access_answer(req: AccessVerifyRequest) -> JSONResponse:
     _, answer = _get_access_gate_config()
+    submitted = req.answer.strip()
+
+    # 1. Check if submitted value is a valid invite code (works even if Q&A gate is off)
+    from .routes.quota import INVITE_COOKIE_NAME, get_quota_store
+
+    code_info = get_quota_store().get_code(submitted)
+    if code_info:
+        if not code_info.get("enabled"):
+            raise HTTPException(status_code=403, detail="该体验码已被停用，请联系 hub 主")
+        resp = JSONResponse({"ok": True, "unlocked": True, "mode": "invite_code", "code": code_info["code"]})
+        resp.set_cookie(
+            key=INVITE_COOKIE_NAME,
+            value=code_info["code"],
+            httponly=True,
+            samesite="lax",
+            max_age=60 * 60 * 24 * 30,
+        )
+        if answer:
+            resp.set_cookie(
+                key=_ACCESS_COOKIE_NAME,
+                value=_expected_access_token(answer),
+                httponly=True,
+                samesite="lax",
+                max_age=60 * 60 * 24 * 30,
+            )
+        return resp
+
     if not answer:
         return JSONResponse({"ok": True, "unlocked": True})
-    if req.answer.strip() != answer:
-        raise HTTPException(status_code=403, detail="回答不对哦，再猜猜看～")
-    resp = JSONResponse({"ok": True, "unlocked": True})
+    if submitted != answer:
+        raise HTTPException(status_code=403, detail="回答或体验码不对哦，再试试～")
+    resp = JSONResponse({"ok": True, "unlocked": True, "mode": "answer"})
     resp.set_cookie(
         key=_ACCESS_COOKIE_NAME,
         value=_expected_access_token(answer),
@@ -1859,6 +1908,8 @@ from .routes.script_studio import (  # noqa: E402
     router as script_studio_router,
 )
 from .routes.drama_studio import router as drama_studio_router  # noqa: E402
+from .routes.quota import router as quota_router  # noqa: E402
 
 app.include_router(script_studio_router)
 app.include_router(drama_studio_router)
+app.include_router(quota_router)

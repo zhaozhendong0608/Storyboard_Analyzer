@@ -966,6 +966,7 @@
     </nav>
 
     <div class="topbar-actions">
+      <span id="userQuotaBadge" class="mono" style="display:none; font-size:12px; padding:4px 10px; border-radius:999px; border:1px solid var(--border); color:var(--accent);" title="当前体验码剩余额度"></span>
       <a class="ghost-btn" href="/guide" style="text-decoration:none;">帮助手册</a>
       <button class="ghost-btn" onclick="openSettingsModal()">模型设置</button>
       <button class="ghost-btn" id="themeToggle" onclick="toggleTheme()">浅色模式</button>
@@ -2066,7 +2067,7 @@
     <div class="card" style="width:min(420px, 92vw); padding:28px; text-align:center;">
       <div style="font-size:12px; letter-spacing:1.5px; color:var(--ink-muted); margin-bottom:8px;">FRAMEMIND · 访问验证</div>
       <h2 class="serif" id="accessGateQuestion" style="margin:0 0 18px 0; font-size:22px;">猜猜 hub 主的名字是？？</h2>
-      <input id="accessGateInput" class="text-input" type="text" placeholder="请输入答案后回车…" style="text-align:center; margin-bottom:12px;" onkeydown="if(event.key==='Enter') submitAccessGateAnswer()" />
+      <input id="accessGateInput" class="text-input" type="text" placeholder="请输入答案或体验码后回车…" style="text-align:center; margin-bottom:12px;" onkeydown="if(event.key==='Enter') submitAccessGateAnswer()" />
       <div id="accessGateError" style="font-size:12px; color:var(--danger); min-height:18px; margin-bottom:10px;"></div>
       <button class="primary-btn" id="accessGateBtn" style="width:100%;" onclick="submitAccessGateAnswer()">验证并进入工作台</button>
     </div>
