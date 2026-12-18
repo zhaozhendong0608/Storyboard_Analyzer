@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import io
 import json
 import re
+import zipfile
 from collections import Counter
 from pathlib import Path
 from typing import Any
+from xml.sax.saxutils import escape as xml_escape
 
 from .schemas import (
     GeneratedScriptPlan,
     ScriptGenerationRequest,
+    PlannedShot,
     ShotSize,
     StoryboardReport,
     StyleFingerprint,
@@ -156,15 +160,137 @@ def _extract_json_block(raw_text: str) -> str:
     return text
 
 
+def _repair_truncated_script_json(cleaned: str) -> tuple[dict[str, Any], bool]:
+    """Parse script JSON; if truncated mid-stream, salvage all complete shots."""
+    try:
+        return json.loads(cleaned), False
+    except json.JSONDecodeError:
+        pass
+
+    # Find the `"shots"` array start and scan for complete top-level `{...}` shot objects
+    shots_match = re.search(r'"shots"\s*:\s*\[', cleaned)
+    if not shots_match:
+        raise ValueError("JSON 截断且未找到 shots 数组，无法自动修复")
+
+    arr_start = shots_match.end()
+    in_str = False
+    esc = False
+    depth = 0
+    last_complete_obj_end = -1
+
+    for idx in range(arr_start, len(cleaned)):
+        ch = cleaned[idx]
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            if depth > 0:
+                depth -= 1
+                if depth == 0:
+                    last_complete_obj_end = idx
+        elif ch == "]" and depth == 0:
+            break
+
+    if last_complete_obj_end == -1:
+        raise ValueError("JSON 截断过早，未能抢救到完整镜头")
+
+    repaired_text = cleaned[: last_complete_obj_end + 1] + "]}"
+    data: dict[str, Any] = json.loads(repaired_text)
+    data.setdefault("post_production_notes", [])
+    data.setdefault("location_guides", [])
+    return data, True
+
+
 def parse_and_validate_script_plan(
     raw_text: str, req: ScriptGenerationRequest
 ) -> tuple[GeneratedScriptPlan, list[str]]:
     """Parse LLM JSON output into GeneratedScriptPlan and run hard-constraint checks."""
     cleaned = _extract_json_block(raw_text)
-    data: dict[str, Any] = json.loads(cleaned)
+    data, was_repaired = _repair_truncated_script_json(cleaned)
     plan = GeneratedScriptPlan.model_validate(data)
     warnings = plan.validate_against_request(req)
+    if was_repaired:
+        warnings.insert(
+            0,
+            f"模型输出触及单次长度上限发生截断，已自动抢救前 {len(plan.shots)} 个完整镜头（建议缩短目标时长或精简单镜描述后重新生成完整版）。",
+        )
     return plan, warnings
+
+
+def build_script_continuation_prompt(
+    req: ScriptGenerationRequest, current_plan: GeneratedScriptPlan
+) -> tuple[str, str]:
+    """Build a compact continuation prompt to extend shots until target_duration_sec is met."""
+    current_sec = sum(s.estimated_duration_sec for s in current_plan.shots)
+    remaining_sec = max(10.0, req.target_duration_sec - current_sec)
+    next_id = len(current_plan.shots) + 1
+
+    # Track per-location accumulated duration so continuation balances all locations
+    loc_sec: dict[str, float] = {loc.location_id: 0.0 for loc in req.locations}
+    for s in current_plan.shots:
+        if s.location_id in loc_sec:
+            loc_sec[s.location_id] += s.estimated_duration_sec
+    total_w = sum(loc.duration_weight for loc in req.locations) or 1.0
+    loc_progress_lines = []
+    for loc in req.locations:
+        target_loc_sec = req.target_duration_sec * (loc.duration_weight / total_w)
+        loc_progress_lines.append(
+            f"- {loc.location_id}（{loc.name}）：已拍 {loc_sec[loc.location_id]:.0f}s / 目标约 {target_loc_sec:.0f}s（{loc.must_shoot_notes or '无特殊备注'}）"
+        )
+
+    tail_shots = current_plan.shots[-2:] if current_plan.shots else []
+    tail_summary = json.dumps(
+        [s.model_dump(mode="json") for s in tail_shots],
+        ensure_ascii=False,
+        indent=2,
+    )
+
+    system_prompt = (
+        "你是专业短视频分镜导演。你正在接力续写一份未完成的实拍分镜脚本。\n"
+        "严格输出合法 JSON 对象，格式仅为 {\"shots\": [ ... ]}，不要输出任何额外说明或 Markdown。\n"
+        "为避免超长截断，每个字段请保持精炼 actionable（每字段 10~25 字），优先保证镜头数量与总时长达标。"
+    )
+    user_prompt = (
+        f"主题：{req.topic}\n"
+        f"参考博主风格：{req.style.creator_name}\n"
+        f"当前进度：已完成 {len(current_plan.shots)} 镜，累计 {current_sec:.1f}s / 目标 {req.target_duration_sec}s，"
+        f"还需续写约 {remaining_sec:.0f}s 的镜头。\n\n"
+        f"地点白名单与时长进度（严禁使用白名单之外的 location_id，仅允许列表中的 ID 或 TRANSIT）：\n"
+        + "\n".join(loc_progress_lines)
+        + f"\n\n最近 2 个镜头（请从 shot_id = {next_id} 开始自然衔接）：\n{tail_summary}\n\n"
+        f"请输出 {{\"shots\": [...]}}，从 shot_id={next_id} 开始继续补齐剩余约 {remaining_sec:.0f}s 的镜头（每个镜头字段结构与上文完全一致）。"
+    )
+    return system_prompt, user_prompt
+
+
+def merge_script_continuation(
+    plan: GeneratedScriptPlan, raw_text: str
+) -> tuple[GeneratedScriptPlan, int]:
+    """Parse continuation JSON and append valid new shots to plan."""
+    cleaned = _extract_json_block(raw_text)
+    data, _ = _repair_truncated_script_json(cleaned)
+    raw_shots = data.get("shots") or []
+    added = 0
+    for item in raw_shots:
+        try:
+            shot = PlannedShot.model_validate(item)
+            plan.shots.append(shot)
+            added += 1
+        except Exception:
+            continue
+    for idx, shot in enumerate(plan.shots, start=1):
+        shot.shot_id = idx
+    plan.total_estimated_sec = round(sum(s.estimated_duration_sec for s in plan.shots), 1)
+    return plan, added
 
 
 def render_script_plan_markdown(
@@ -281,3 +407,200 @@ def render_script_plan_markdown(
         )
 
     return "\n".join(lines)
+
+
+def _col_letter(col_idx: int) -> str:
+    """Convert 1-based column index to Excel column letter (1 -> A, 27 -> AA)."""
+    letters = ""
+    while col_idx > 0:
+        col_idx, rem = divmod(col_idx - 1, 26)
+        letters = chr(65 + rem) + letters
+    return letters
+
+
+def _build_sheet_xml(rows: list[list[Any]], col_widths: list[float]) -> str:
+    cols_xml = "".join(
+        f'<col min="{i}" max="{i}" width="{w}" customWidth="1"/>'
+        for i, w in enumerate(col_widths, start=1)
+    )
+    row_xmls: list[str] = []
+    for r_idx, row in enumerate(rows, start=1):
+        style_id = "1" if r_idx == 1 else "2"
+        cells: list[str] = []
+        for c_idx, val in enumerate(row, start=1):
+            ref = f"{_col_letter(c_idx)}{r_idx}"
+            if isinstance(val, (int, float)) and r_idx > 1:
+                cells.append(f'<c r="{ref}" s="{style_id}"><v>{val}</v></c>')
+            else:
+                text = xml_escape(str(val if val is not None else ""))
+                cells.append(
+                    f'<c r="{ref}" t="inlineStr" s="{style_id}"><is><t xml:space="preserve">{text}</t></is></c>'
+                )
+        row_xmls.append(f'<row r="{r_idx}">{"".join(cells)}</row>')
+
+    return (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        f"<cols>{cols_xml}</cols>"
+        f'<sheetData>{"".join(row_xmls)}</sheetData>'
+        "</worksheet>"
+    )
+
+
+def render_script_plan_xlsx(
+    plan: GeneratedScriptPlan,
+    req: ScriptGenerationRequest,
+    warnings: list[str] | None = None,
+) -> bytes:
+    """Render GeneratedScriptPlan into a native multi-sheet Excel (.xlsx) workbook."""
+    loc_name_map = {loc.location_id: loc.name for loc in req.locations}
+    loc_name_map["TRANSIT"] = "交通 / 场景转场"
+
+    # Sheet 1: Shooting Script Table
+    shot_headers = [
+        "镜号",
+        "优先级",
+        "地点",
+        "预计时长(s)",
+        "景别",
+        "帧率",
+        "焦段",
+        "机位角度",
+        "运镜与架设",
+        "画面动作",
+        "构图指导",
+        "人物情绪/互动",
+        "台词/旁白",
+        "声音与音效",
+        "时刻与天气",
+        "光线与曝光",
+        "出画转场",
+        "前后余量(s)",
+        "复刻方法论",
+    ]
+    shot_widths = [8, 10, 18, 12, 10, 10, 14, 14, 22, 30, 24, 22, 28, 22, 18, 24, 14, 12, 26]
+    shot_rows: list[list[Any]] = [shot_headers]
+    for s in plan.shots:
+        shot_rows.append(
+            [
+                s.shot_id,
+                "必拍骨架" if s.priority == "must_have" else "弹性补拍",
+                loc_name_map.get(s.location_id, s.location_id),
+                round(float(s.estimated_duration_sec), 1),
+                s.shot_size,
+                s.frame_rate_hint,
+                s.focal_length_hint,
+                s.camera_angle,
+                s.camera_movement,
+                s.visual_action,
+                s.composition_guide,
+                s.human_reaction_or_interaction,
+                s.spoken_or_vo,
+                s.audio_and_sfx,
+                s.time_and_weather_note,
+                s.lighting_and_exposure,
+                s.transition_out,
+                round(float(s.handle_seconds_hint), 1),
+                s.style_reference_note,
+            ]
+        )
+
+    # Sheet 2: Location Shooting Guides
+    loc_headers = [
+        "地点ID",
+        "地点名称",
+        "推荐时段与光影策略",
+        "色彩与曝光锁定",
+        "坏天气 Plan B",
+        "5秒必录声音清单",
+    ]
+    loc_widths = [12, 22, 34, 30, 30, 32]
+    loc_rows: list[list[Any]] = [loc_headers]
+    for g in plan.location_guides:
+        loc_rows.append(
+            [
+                g.location_id,
+                loc_name_map.get(g.location_id, g.location_id),
+                g.lighting_strategy,
+                g.color_and_exposure_lock,
+                g.bad_weather_plan_b,
+                "；".join(g.sound_checklist),
+            ]
+        )
+
+    sheet1_xml = _build_sheet_xml(shot_rows, shot_widths)
+    sheet2_xml = _build_sheet_xml(loc_rows, loc_widths)
+
+    content_types_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Default Extension="xml" ContentType="application/xml"/>'
+        '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        '<Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>'
+        '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+        "</Types>"
+    )
+    rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>'
+        "</Relationships>"
+    )
+    workbook_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+        "<sheets>"
+        '<sheet name="分镜脚本表" sheetId="1" r:id="rId1"/>'
+        '<sheet name="地点拍摄指南" sheetId="2" r:id="rId2"/>'
+        "</sheets>"
+        "</workbook>"
+    )
+    wb_rels_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>'
+        '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>'
+        '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+        "</Relationships>"
+    )
+    styles_xml = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+        '<fonts count="2">'
+        '<font><sz val="11"/><name val="PingFang SC"/></font>'
+        '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="PingFang SC"/></font>'
+        "</fonts>"
+        '<fills count="3">'
+        '<fill><patternFill patternType="none"/></fill>'
+        '<fill><patternFill patternType="gray125"/></fill>'
+        '<fill><patternFill patternType="solid"><fgColor rgb="FF1F2937"/><bgColor indexed="64"/></patternFill></fill>'
+        "</fills>"
+        '<borders count="2">'
+        "<border><left/><right/><top/><bottom/><diagonal/></border>"
+        '<border><left style="thin"><color rgb="FFE5E7EB"/></left><right style="thin"><color rgb="FFE5E7EB"/></right>'
+        '<top style="thin"><color rgb="FFE5E7EB"/></top><bottom style="thin"><color rgb="FFE5E7EB"/></bottom><diagonal/></border>'
+        "</borders>"
+        '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+        '<cellXfs count="3">'
+        '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+        '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1">'
+        '<alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
+        '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1">'
+        '<alignment vertical="top" wrapText="1"/></xf>'
+        "</cellXfs>"
+        "</styleSheet>"
+    )
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", content_types_xml)
+        zf.writestr("_rels/.rels", rels_xml)
+        zf.writestr("xl/workbook.xml", workbook_xml)
+        zf.writestr("xl/_rels/workbook.xml.rels", wb_rels_xml)
+        zf.writestr("xl/styles.xml", styles_xml)
+        zf.writestr("xl/worksheets/sheet1.xml", sheet1_xml)
+        zf.writestr("xl/worksheets/sheet2.xml", sheet2_xml)
+    return buf.getvalue()

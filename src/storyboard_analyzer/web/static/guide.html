@@ -126,8 +126,8 @@
 
     .flow-grid {
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 16px;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 14px;
       margin: 24px 0 36px;
     }
 
@@ -232,7 +232,7 @@
       FrameMind 是一套面向创作者与剪辑师的「视听语言逆向工程与方法论蒸馏」工具：先通过本地预处理 + Google AI Studio 网页版（零 API 成本）将单支视频拆解为高精度分镜报告，再用 DeepSeek 等大模型跨视频归纳博主的拍摄与剪辑 DNA，最终沉淀为你自己的 Obsidian 知识库与个人 SOP。
     </p>
 
-    <h2 class="serif">一、四步核心工作流</h2>
+    <h2 class="serif">一、五步核心工作流</h2>
     <div class="flow-grid">
       <div class="flow-step">
         <div class="flow-num mono">STEP 01</div>
@@ -252,7 +252,12 @@
       <div class="flow-step">
         <div class="flow-num mono">STEP 04</div>
         <div class="flow-title">深度蒸馏</div>
-        <div class="flow-desc">勾选 1 份或多份分镜报告，调用 DeepSeek V3 / R1 提炼《博主风格圣经》或《跨博主融合 SOP》。</div>
+        <div class="flow-desc">勾选 1 份或多份分镜报告，调用 DeepSeek V3 / R1 提炼《博主风格圣经》或《跨博主融合 SOP》，支持历史记录一键回显。</div>
+      </div>
+      <div class="flow-step">
+        <div class="flow-num mono">STEP 05</div>
+        <div class="flow-title">脚本创作</div>
+        <div class="flow-desc">自动联动博主报告与《风格圣经》，按地点白名单与目标时长自动接力生成实拍分镜手册，一键导出 Excel / Obsidian。</div>
       </div>
     </div>
 
@@ -287,8 +292,20 @@
         <div class="feature-desc">支持 macOS 原生弹窗选择 Obsidian 目录并持久化；导出时自动将单镜缩略图归档至 assets/&lt;视频名&gt;_shots/，以清爽 4 列卡片表格嵌入 200px 画面缩略图与中英文双语景别，实现真正的图文对照拉片。</div>
       </div>
       <div class="feature-card">
-        <div class="feature-title">DeepSeek V3 / R1 流式蒸馏 + Token 预估</div>
-        <div class="feature-desc">勾选报告时实时估算总字符与 Token 数并在超限时预警；采用 SSE 流式输出（兼容 R1 思考进度显示与 finish_reason 截断检测），支持单片复盘、《博主风格圣经》与《跨博主融合 SOP》。</div>
+        <div class="feature-title">DeepSeek V3 / R1 流式蒸馏 + Obsidian 历史回显</div>
+        <div class="feature-desc">勾选报告时实时估算总字符与 Token 数并在超限时预警；采用 SSE 流式输出，完成后自动本地存档并同步读取已配置的 Obsidian 目录历史蒸馏记录，右侧栏点击即可回显正文并一键带入脚本创作。</div>
+      </div>
+      <div class="feature-card">
+        <div class="feature-title">Step 5 脚本创作：风格迁移实拍分镜手册</div>
+        <div class="feature-desc">下拉选择已分析博主即可自动勾选其全部分镜报告并载入《风格圣经》（优先读取 Obsidian 存档）；支持地点白名单锁定、器材/人数/天气约束，以及「复制导演级 Prompt（零 API）」与「一键流式生成」双模式。</div>
+      </div>
+      <div class="feature-card">
+        <div class="feature-title">长脚本自动多轮接力续写 + 截断抢救</div>
+        <div class="feature-desc">当单轮生成累计时长低于目标时长 90% 时，后端自动发起多轮接力续写（最多 6 轮），按各地点剩余时长配额自然衔接并自动合并重编镜号；若模型输出中途截断，自动抢救全部完整镜头。</div>
+      </div>
+      <div class="feature-card">
+        <div class="feature-title">一键导出原生 Excel（.xlsx）分镜脚本</div>
+        <div class="feature-desc">零外部依赖直接生成双 Sheet Excel 工作簿：Sheet 1「分镜脚本表」包含 19 列完整实拍字段（景别/帧率/焦段/机位/运镜/台词/光影/转场等），Sheet 2「地点拍摄指南」汇总光影策略、坏天气 Plan B 与 5 秒必录声音清单。</div>
       </div>
       <div class="feature-card">
         <div class="feature-title">API Key 脱敏、环境变量与一键清理缓存</div>

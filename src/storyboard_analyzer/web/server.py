@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from ..config import (
@@ -40,9 +40,12 @@ from ..schemas import (
 )
 from ..script_studio import (
     aggregate_style_fingerprint,
+    build_script_continuation_prompt,
     build_script_studio_prompt,
+    merge_script_continuation,
     parse_and_validate_script_plan,
     render_script_plan_markdown,
+    render_script_plan_xlsx,
 )
 from ..packer import (
     create_prompt_pack,
@@ -1442,6 +1445,7 @@ def distill_reports_stream(req: DistillRequest) -> StreamingResponse:
         yield _sse_event("meta", {"title": prepared["title"], "model": model})
         finish_reason: str | None = None
         saw_done = False
+        content_chunks: list[str] = []
         try:
             with urllib.request.urlopen(http_req, timeout=180) as resp:
                 for raw_line in resp:
@@ -1468,7 +1472,18 @@ def distill_reports_stream(req: DistillRequest) -> StreamingResponse:
                         yield _sse_event("reasoning", {"text": reasoning})
                     content = delta.get("content")
                     if content:
+                        content_chunks.append(content)
                         yield _sse_event("delta", {"text": content})
+            saved_rel = ""
+            full_md = "".join(content_chunks).strip()
+            if full_md:
+                try:
+                    saved_path = _save_distilled_markdown(
+                        prepared["title"], req.creator_name, full_md, req.mode
+                    )
+                    saved_rel = saved_path.relative_to(OUTPUT_ROOT).as_posix()
+                except Exception:
+                    pass
             yield _sse_event(
                 "done",
                 {
@@ -1476,6 +1491,7 @@ def distill_reports_stream(req: DistillRequest) -> StreamingResponse:
                     "model": model,
                     "finish_reason": finish_reason or "unknown",
                     "saw_done": saw_done,
+                    "saved_path": saved_rel,
                 },
             )
         except urllib.error.HTTPError as exc:
@@ -1493,6 +1509,204 @@ def distill_reports_stream(req: DistillRequest) -> StreamingResponse:
             "X-Accel-Buffering": "no",
         },
     )
+
+
+def _save_distilled_markdown(
+    title: str, creator_name: str, markdown_content: str, mode: str = ""
+) -> Path:
+    """Auto-save distilled markdown under OUTPUT_ROOT so it can be recalled later."""
+    clean_creator = creator_name.strip()
+    target_dir = (
+        OUTPUT_ROOT / resolve_creator_folder(clean_creator)
+        if clean_creator
+        else OUTPUT_ROOT / "_distilled"
+    )
+    target_dir.mkdir(parents=True, exist_ok=True)
+    stem = sanitize_filename(title)
+    md_path = target_dir / f"{stem}.md"
+    creator_yaml = f'creator: "{clean_creator}"\n' if clean_creator else ""
+    mode_yaml = f'mode: "{mode}"\n' if mode else ""
+    frontmatter = (
+        f"---\n"
+        f'title: "{title}"\n'
+        f"{creator_yaml}"
+        f"{mode_yaml}"
+        f"created_at: {date.today().isoformat()}\n"
+        f"tags:\n"
+        f"  - storyboard-distillation\n"
+        f"  - editing-sop\n"
+        f"---\n\n"
+    )
+    body = (
+        markdown_content
+        if markdown_content.lstrip().startswith("---")
+        else frontmatter + markdown_content
+    )
+    md_path.write_text(body, encoding="utf-8")
+    return md_path
+
+
+def _parse_frontmatter(raw_text: str) -> tuple[dict[str, str], str]:
+    """Extract simple YAML frontmatter key/values and return (meta, body)."""
+    text = raw_text.lstrip("\ufeff")
+    if not text.startswith("---"):
+        return {}, raw_text
+    lines = text.splitlines()
+    end_idx = -1
+    for i in range(1, min(len(lines), 40)):
+        if lines[i].strip() == "---":
+            end_idx = i
+            break
+    if end_idx == -1:
+        return {}, raw_text
+    meta: dict[str, str] = {}
+    for line in lines[1:end_idx]:
+        if ":" in line and not line.lstrip().startswith("-"):
+            k, v = line.split(":", 1)
+            meta[k.strip()] = v.strip().strip('"').strip("'")
+    body = "\n".join(lines[end_idx + 1 :]).lstrip("\n")
+    return meta, body
+
+
+def _get_obsidian_root() -> Path | None:
+    raw = str(_load_settings().get("obsidian_dir") or "").strip()
+    if not raw:
+        return None
+    try:
+        p = Path(raw).expanduser().resolve()
+        return p if p.exists() and p.is_dir() else None
+    except OSError:
+        return None
+
+
+def _is_distilled_markdown(p: Path, check_frontmatter: bool = False) -> bool:
+    if (
+        not p.is_file()
+        or p.suffix.lower() != ".md"
+        or p.name == "storyboard.md"
+        or p.name.endswith("_storyboard.md")
+        or p.name.startswith("实拍分镜手册_")
+    ):
+        return False
+    if not check_frontmatter:
+        return True
+    try:
+        head = p.read_text(encoding="utf-8", errors="ignore")[:800]
+        return "storyboard-distillation" in head or "editing-sop" in head
+    except Exception:
+        return False
+
+
+def _iter_distilled_entries() -> list[tuple[str, Path, Path]]:
+    """Discover saved distillation markdown files from Obsidian dir and OUTPUT_ROOT.
+
+    Returns list of (source_label, root_dir, file_path) sorted by mtime descending.
+    """
+    entries: list[tuple[str, Path, Path]] = []
+    seen: set[Path] = set()
+
+    def _scan_root(source: str, root: Path, require_tag: bool) -> None:
+        if not root.exists() or not root.is_dir():
+            return
+        root_res = root.resolve()
+        for p in root_res.glob("*.md"):
+            if _is_distilled_markdown(p, check_frontmatter=require_tag):
+                rp = p.resolve()
+                if rp not in seen:
+                    seen.add(rp)
+                    entries.append((source, root_res, rp))
+        for sub in root_res.iterdir():
+            if not sub.is_dir() or sub.name.startswith(".") or sub.name.endswith("_pack") or sub.name == "assets":
+                continue
+            for p in sub.glob("*.md"):
+                if _is_distilled_markdown(p, check_frontmatter=require_tag):
+                    rp = p.resolve()
+                    if rp not in seen:
+                        seen.add(rp)
+                        entries.append((source, root_res, rp))
+
+    obs_root = _get_obsidian_root()
+    if obs_root is not None:
+        _scan_root("obsidian", obs_root, require_tag=True)
+    _scan_root("output", OUTPUT_ROOT, require_tag=False)
+
+    entries.sort(key=lambda item: item[2].stat().st_mtime, reverse=True)
+    return entries
+
+
+@app.get("/api/analyze/distill/history")
+def list_distill_history() -> list[dict[str, Any]]:
+    """List previously saved distillation markdown files (Obsidian + local output)."""
+    items: list[dict[str, Any]] = []
+    seen_keys: set[tuple[str, str]] = set()
+    for source, root_dir, p in _iter_distilled_entries():
+        try:
+            raw = p.read_text(encoding="utf-8", errors="ignore")
+            meta, body = _parse_frontmatter(raw)
+            rel = p.relative_to(root_dir).as_posix()
+            parent_name = p.parent.name if p.parent != root_dir else ""
+            creator = meta.get("creator") or (
+                "" if parent_name in ("", "_distilled", "未分类") else parent_name
+            )
+            title = meta.get("title") or p.stem
+            dedup_key = (creator.lower(), title.lower())
+            if dedup_key in seen_keys:
+                continue
+            seen_keys.add(dedup_key)
+            mtime = datetime.fromtimestamp(p.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+            items.append(
+                {
+                    "path": f"{source}:{rel}",
+                    "source": source,
+                    "title": title,
+                    "creator": creator,
+                    "mode": meta.get("mode", ""),
+                    "updated_at": mtime,
+                    "size_chars": len(body),
+                }
+            )
+        except Exception:
+            continue
+    return items
+
+
+@app.get("/api/analyze/distill/history/content")
+def get_distill_history_content(path: str) -> dict[str, Any]:
+    """Read a saved distillation markdown file from Obsidian dir or OUTPUT_ROOT."""
+    raw_spec = path.strip()
+    if raw_spec.startswith("obsidian:"):
+        root_dir = _get_obsidian_root()
+        if root_dir is None:
+            raise HTTPException(status_code=404, detail="未配置有效的 Obsidian 仓库目录")
+        rel_str = raw_spec[len("obsidian:") :].lstrip("/")
+        source = "obsidian"
+    elif raw_spec.startswith("output:"):
+        root_dir = OUTPUT_ROOT.resolve()
+        rel_str = raw_spec[len("output:") :].lstrip("/")
+        source = "output"
+    else:
+        root_dir = OUTPUT_ROOT.resolve()
+        rel_str = raw_spec.lstrip("/")
+        source = "output"
+
+    target = (root_dir / rel_str).resolve()
+    if root_dir not in target.parents or not target.is_file() or target.suffix.lower() != ".md":
+        raise HTTPException(status_code=404, detail="未找到对应的历史蒸馏记录")
+    raw = target.read_text(encoding="utf-8", errors="ignore")
+    meta, body = _parse_frontmatter(raw)
+    parent_name = target.parent.name if target.parent != root_dir else ""
+    creator = meta.get("creator") or (
+        "" if parent_name in ("", "_distilled", "未分类") else parent_name
+    )
+    title = meta.get("title") or target.stem
+    return {
+        "path": f"{source}:{target.relative_to(root_dir).as_posix()}",
+        "source": source,
+        "title": title,
+        "creator": creator,
+        "mode": meta.get("mode", ""),
+        "markdown": body,
+    }
 
 
 @app.post("/api/export/markdown")
@@ -1584,25 +1798,33 @@ def list_script_creators() -> list[dict[str, Any]]:
             continue
 
     results: list[dict[str, Any]] = []
+    obs_root = _get_obsidian_root()
     for creator in sorted(by_creator.keys()):
         bible_md = ""
         bible_file = ""
-        creator_dir = OUTPUT_ROOT / resolve_creator_folder(creator)
-        if creator_dir.exists() and creator_dir.is_dir():
+        folder_name = resolve_creator_folder(creator)
+        search_dirs = [OUTPUT_ROOT / folder_name]
+        if obs_root is not None:
+            search_dirs.insert(0, obs_root / folder_name)
+        for creator_dir in search_dirs:
+            if not creator_dir.exists() or not creator_dir.is_dir():
+                continue
             # Prefer distilled bible/SOP markdown files (skip per-video storyboard reports)
             md_candidates = sorted(
                 (
                     p
                     for p in creator_dir.glob("*.md")
-                    if not p.name.endswith("_storyboard.md")
-                    and not p.name.startswith("实拍分镜手册_")
+                    if _is_distilled_markdown(p, check_frontmatter=(obs_root is not None and creator_dir.parent == obs_root))
                 ),
                 key=lambda p: p.stat().st_mtime,
                 reverse=True,
             )
             if md_candidates:
                 bible_file = md_candidates[0].name
-                bible_md = md_candidates[0].read_text(encoding="utf-8", errors="ignore")
+                _, bible_md = _parse_frontmatter(
+                    md_candidates[0].read_text(encoding="utf-8", errors="ignore")
+                )
+                break
         results.append(
             {
                 "creator": creator,
@@ -1649,6 +1871,26 @@ def render_script_json_endpoint(req: ScriptStudioRenderRequest) -> dict[str, Any
     }
 
 
+@app.post("/api/script/export/xlsx")
+def export_script_xlsx_endpoint(req: ScriptStudioRenderRequest) -> Response:
+    gen_req = _build_script_generation_request(req.request)
+    try:
+        plan, warnings = parse_and_validate_script_plan(req.raw_json, gen_req)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"脚本 JSON 解析或校验失败: {exc}") from exc
+
+    xlsx_bytes = render_script_plan_xlsx(plan, gen_req, warnings)
+    filename = f"{sanitize_filename(f'实拍分镜脚本_{gen_req.topic}')}.xlsx"
+    encoded_name = urllib.parse.quote(filename)
+    return Response(
+        content=xlsx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f"attachment; filename=\"script.xlsx\"; filename*=UTF-8''{encoded_name}",
+        },
+    )
+
+
 @app.post("/api/script/generate/stream")
 def generate_script_stream(req: ScriptStudioWebRequest) -> StreamingResponse:
     gen_req = _build_script_generation_request(req)
@@ -1670,39 +1912,41 @@ def generate_script_stream(req: ScriptStudioWebRequest) -> StreamingResponse:
         if not base_url.endswith("/v1")
         else f"{base_url}/chat/completions"
     )
-    payload = json.dumps(
-        {
+    def _make_llm_request(sys_p: str, usr_p: str) -> urllib.request.Request:
+        p_dict: dict[str, Any] = {
             "model": model,
             "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
+                {"role": "system", "content": sys_p},
+                {"role": "user", "content": usr_p},
             ],
             "temperature": 0.4,
-            "max_tokens": 8192,
             "stream": True,
         }
-    ).encode("utf-8")
-
-    http_req = urllib.request.Request(
-        endpoint,
-        data=payload,
-        headers={
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {api_key}",
-            "Accept": "text/event-stream",
-        },
-        method="POST",
-    )
+        if model == "deepseek-chat":
+            p_dict["max_tokens"] = 8192
+        return urllib.request.Request(
+            endpoint,
+            data=json.dumps(p_dict).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "Authorization": f"Bearer {api_key}",
+                "Accept": "text/event-stream",
+            },
+            method="POST",
+        )
 
     def _event_generator():
         yield _sse_event(
             "meta",
             {"title": title, "model": model, "creator_name": gen_req.style.creator_name},
         )
-        chunks: list[str] = []
         finish_reason: str | None = None
-        try:
-            with urllib.request.urlopen(http_req, timeout=180) as resp:
+
+        def _run_round(sys_p: str, usr_p: str):
+            nonlocal finish_reason
+            round_chunks: list[str] = []
+            req_obj = _make_llm_request(sys_p, usr_p)
+            with urllib.request.urlopen(req_obj, timeout=180) as resp:
                 for raw_line in resp:
                     line = raw_line.decode("utf-8", errors="ignore").strip()
                     if not line or line.startswith(":") or not line.startswith("data:"):
@@ -1726,19 +1970,49 @@ def generate_script_stream(req: ScriptStudioWebRequest) -> StreamingResponse:
                         yield _sse_event("reasoning", {"text": reasoning})
                     content = delta.get("content")
                     if content:
-                        chunks.append(content)
+                        round_chunks.append(content)
                         yield _sse_event("delta", {"text": content})
+            return "".join(round_chunks)
 
-            full_text = "".join(chunks)
+        try:
+            full_text = yield from _run_round(system_prompt, user_prompt)
             try:
                 plan, warnings = parse_and_validate_script_plan(full_text, gen_req)
+
+                # Automatically continue generating shots until >= 90% of target_duration_sec
+                max_extra_rounds = 6
+                for extra_idx in range(max_extra_rounds):
+                    cur_sec = sum(s.estimated_duration_sec for s in plan.shots)
+                    if cur_sec >= gen_req.target_duration_sec * 0.90:
+                        break
+                    yield _sse_event(
+                        "status",
+                        {
+                            "message": (
+                                f"已生成 {len(plan.shots)} 镜（{cur_sec:.0f}s / 目标 {gen_req.target_duration_sec}s），"
+                                f"正在自动接力续写第 {extra_idx + 2} 段…"
+                            )
+                        },
+                    )
+                    cont_sys, cont_usr = build_script_continuation_prompt(gen_req, plan)
+                    cont_text = yield from _run_round(cont_sys, cont_usr)
+                    try:
+                        plan, added = merge_script_continuation(plan, cont_text)
+                    except Exception:
+                        break
+                    if added == 0:
+                        break
+
+                warnings = plan.validate_against_request(gen_req)
                 markdown = render_script_plan_markdown(plan, gen_req, warnings)
+                plan_dict = plan.model_dump(mode="json")
                 yield _sse_event(
                     "result",
                     {
                         "title": title,
                         "creator_name": gen_req.style.creator_name,
-                        "plan": plan.model_dump(mode="json"),
+                        "plan": plan_dict,
+                        "plan_json": json.dumps(plan_dict, ensure_ascii=False, indent=2),
                         "warnings": warnings,
                         "markdown": markdown,
                     },

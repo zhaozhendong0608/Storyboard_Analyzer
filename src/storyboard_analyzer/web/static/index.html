@@ -1355,6 +1355,15 @@
 
         <aside class="rail">
           <div>
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+              <div class="rail-section-title" style="margin:0;">历史蒸馏记录</div>
+              <button class="ghost-btn" style="font-size:11px; padding:3px 8px;" onclick="loadDistillHistory()">刷新</button>
+            </div>
+            <div id="distillHistoryList" style="display:flex; flex-direction:column; gap:8px; max-height:300px; overflow-y:auto;">
+              <div style="font-size:12px; color:var(--ink-muted);">加载中…</div>
+            </div>
+          </div>
+          <div>
             <div class="rail-section-title">工作流说明</div>
             <div style="font-size:13px; color:var(--ink-muted); line-height:1.8;">
               1. 先用前 3 步把多位博主的代表作拆成标准分镜报告。<br/>
@@ -1468,8 +1477,9 @@
           <div id="ssResultBox" style="display:none; margin-top:28px;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; flex-wrap:wrap; gap:12px;">
               <h2 class="serif" id="ssResultTitle" style="margin:0; font-size:24px;"></h2>
-              <div style="display:flex; gap:10px;">
+              <div style="display:flex; gap:10px; flex-wrap:wrap;">
                 <button class="ghost-btn" onclick="copyText(currentScriptMarkdown, '已复制实拍手册')">复制全文</button>
+                <button class="ghost-btn" onclick="exportScriptToExcel()">导出 Excel (.xlsx)</button>
                 <button class="primary-btn" onclick="exportScriptToObsidian()">一键导入 Obsidian</button>
               </div>
             </div>
@@ -1622,7 +1632,7 @@
       document.querySelectorAll(".step-btn").forEach(b => b.classList.remove("active"));
       document.getElementById(`view-${step}`).classList.add("active");
       document.querySelector(`.step-btn[data-step="${step}"]`).classList.add("active");
-      if (step === 4) loadDistillReportList();
+      if (step === 4) { loadDistillReportList(); loadDistillHistory(); }
       if (step === 5) initScriptStudioView();
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
@@ -2934,13 +2944,89 @@
         } else {
           status.style.color = "var(--ink-muted)";
           status.textContent = `分析完成（模型：${activeModel || streamDonePayload.model}，共 ${currentDistillMarkdown.length} 字）`;
-          showToast("深度蒸馏完成");
+          showToast("深度蒸馏完成，已自动存档");
+        }
+        if (currentDistillMarkdown.trim()) {
+          loadDistillHistory(streamDonePayload && streamDonePayload.saved_path ? streamDonePayload.saved_path : "");
         }
       } catch (err) {
         status.textContent = err.message;
         showToast(err.message);
       } finally {
         btn.disabled = false;
+      }
+    }
+
+    let activeDistillHistoryPath = "";
+
+    async function loadDistillHistory(highlightPath = "") {
+      const box = document.getElementById("distillHistoryList");
+      if (!box) return;
+      if (highlightPath) activeDistillHistoryPath = highlightPath;
+      try {
+        const res = await fetch("/api/analyze/distill/history");
+        if (!res.ok) throw new Error("获取历史记录失败");
+        const items = await res.json();
+        if (!items.length) {
+          box.innerHTML = `<div style="font-size:12px; color:var(--ink-muted); line-height:1.6;">暂无历史蒸馏记录。<br/>完成一次深度蒸馏后会自动存档于此，随时点击回显。</div>`;
+          return;
+        }
+        box.innerHTML = items.map(item => {
+          const isActive = activeDistillHistoryPath === item.path;
+          const encPath = encodeURIComponent(item.path);
+          const sourceTag = item.source === "obsidian" ? " · Obsidian" : "";
+          const creatorBadge = item.creator
+            ? `<span style="font-size:11px; color:var(--accent);">${escHtml(item.creator)}${sourceTag}</span>`
+            : `<span style="font-size:11px; color:var(--ink-muted);">综合${sourceTag}</span>`;
+          return `
+            <button
+              type="button"
+              onclick="openDistillHistoryItem(decodeURIComponent('${encPath}'))"
+              style="text-align:left; width:100%; padding:10px 12px; border-radius:10px; cursor:pointer; background:${isActive ? "var(--surface-2, rgba(128,128,128,0.12))" : "transparent"}; border:1px solid ${isActive ? "var(--accent)" : "var(--border)"}; transition:border-color 0.15s;"
+            >
+              <div style="font-size:13px; font-weight:600; color:var(--ink); line-height:1.4; margin-bottom:4px; word-break:break-word;">${escHtml(item.title)}</div>
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; font-size:11px; color:var(--ink-muted);">
+                ${creatorBadge}
+                <span>${escHtml(item.updated_at)} · ${item.size_chars} 字</span>
+              </div>
+            </button>
+          `;
+        }).join("");
+      } catch (err) {
+        box.innerHTML = `<div style="font-size:12px; color:var(--ink-muted);">加载历史记录失败</div>`;
+      }
+    }
+
+    async function openDistillHistoryItem(relPath) {
+      try {
+        const res = await fetch(`/api/analyze/distill/history/content?path=${encodeURIComponent(relPath)}`);
+        if (!res.ok) throw new Error("读取历史蒸馏记录失败");
+        const data = await res.json();
+        activeDistillHistoryPath = data.path || relPath;
+        currentDistillTitle = data.title || "分镜深度分析报告";
+        currentDistillMarkdown = data.markdown || "";
+
+        const creatorInput = document.getElementById("creatorNameInput");
+        if (creatorInput && data.creator) {
+          creatorInput.value = data.creator;
+        }
+
+        const resultBox = document.getElementById("distillResultBox");
+        const resultTitle = document.getElementById("distillResultTitle");
+        const resultBody = document.getElementById("distillResultBody");
+        const status = document.getElementById("distillStatus");
+
+        resultTitle.textContent = currentDistillTitle;
+        resultBody.innerHTML = renderMarkdownToHtml(currentDistillMarkdown);
+        resultBox.style.display = "block";
+        if (status) {
+          status.style.color = "var(--ink-muted)";
+          status.textContent = `已回显历史蒸馏记录（共 ${currentDistillMarkdown.length} 字）`;
+        }
+        loadDistillHistory(activeDistillHistoryPath);
+        resultBox.scrollIntoView({ behavior: "smooth", block: "start" });
+      } catch (err) {
+        showToast(err.message || "回显失败");
       }
     }
 
@@ -2965,6 +3051,7 @@
       if (res.ok) {
         document.getElementById("distillStatus").textContent = `已导入：${data.md_path}`;
         showToast("已一键导入 Obsidian 知识库");
+        loadDistillHistory();
       } else {
         showToast(data.detail || "导入失败");
       }
@@ -3162,7 +3249,7 @@
         const prev = preselectCreator || sel.value;
         sel.innerHTML = ssCreatorsCache.map(c => {
           const tag = c.has_bible ? " · 含圣经" : "";
-          return `<option value="${escapeHtml(c.creator)}">${escapeHtml(c.creator)}（${c.report_count} 份报告${tag}）</option>`;
+          return `<option value="${escHtml(c.creator)}">${escHtml(c.creator)}（${c.report_count} 份报告${tag}）</option>`;
         }).join("") + `<option value="__custom__">自定义 / 手动输入</option>`;
 
         if (prev && ssCreatorsCache.some(c => c.creator === prev)) {
@@ -3235,7 +3322,7 @@
       row.style.cssText = "display:grid; grid-template-columns: 1.4fr 0.9fr 0.6fr 1.6fr auto; gap:8px; align-items:center;";
       const tod = preset.time_of_day || "any";
       row.innerHTML = `
-        <input class="text-input ss-loc-name" type="text" placeholder="地点名称，如：明洞夜市" value="${escapeHtml(preset.name || "")}" />
+        <input class="text-input ss-loc-name" type="text" placeholder="地点名称，如：明洞夜市" value="${escHtml(preset.name || "")}" />
         <select class="text-input ss-loc-tod">
           <option value="any" ${tod === "any" ? "selected" : ""}>任意时段</option>
           <option value="morning" ${tod === "morning" ? "selected" : ""}>清晨</option>
@@ -3244,7 +3331,7 @@
           <option value="night" ${tod === "night" ? "selected" : ""}>夜景/蓝调</option>
         </select>
         <input class="text-input ss-loc-weight" type="number" step="0.1" min="0.1" value="${preset.duration_weight || 1.0}" title="时长权重" />
-        <input class="text-input ss-loc-notes" type="text" placeholder="必拍元素/备注" value="${escapeHtml(preset.must_shoot_notes || "")}" />
+        <input class="text-input ss-loc-notes" type="text" placeholder="必拍元素/备注" value="${escHtml(preset.must_shoot_notes || "")}" />
         <button class="ghost-btn" style="padding:6px 10px; font-size:12px;" onclick="this.parentElement.remove()">删</button>
       `;
       row.dataset.locIdx = String(idx);
@@ -3263,9 +3350,9 @@
         }
         box.innerHTML = reports.map(r => `
           <label style="display:flex; align-items:center; gap:8px; font-size:13px; padding:6px 10px; border:1px solid var(--border); border-radius:8px; cursor:pointer;">
-            <input type="checkbox" class="ss-report-chk" value="${escapeHtml(r.filename)}" />
-            <span>${escapeHtml(r.title || r.filename)}</span>
-            <span style="margin-left:auto; font-size:11px; color:var(--ink-muted);">${escapeHtml(r.creator || "未分类")} · ${r.total_shots || 0} 镜</span>
+            <input type="checkbox" class="ss-report-chk" value="${escHtml(r.filename)}" />
+            <span>${escHtml(r.title || r.filename)}</span>
+            <span style="margin-left:auto; font-size:11px; color:var(--ink-muted);">${escHtml(r.creator || "未分类")} · ${r.total_shots || 0} 镜</span>
           </label>
         `).join("");
       } catch (e) {
@@ -3333,17 +3420,8 @@
       document.getElementById("ssResultBox").style.display = "block";
       document.getElementById("ssResultTitle").textContent = currentScriptTitle;
       const banner = document.getElementById("ssValidationBanner");
-      const warnings = data.warnings || [];
-      if (warnings.length) {
-        banner.innerHTML = `<div style="padding:12px 16px; border-radius:10px; border:1px solid var(--danger); background:rgba(220,38,38,0.08); font-size:13px;">
-          <b>硬约束校验发现 ${warnings.length} 项告警：</b><br/>${warnings.map(w => `• ${escapeHtml(w)}`).join("<br/>")}
-        </div>`;
-      } else {
-        banner.innerHTML = `<div style="padding:10px 16px; border-radius:10px; border:1px solid var(--accent); background:rgba(16,185,129,0.08); font-size:13px;">
-          ✅ 硬约束合规校验通过：地点白名单、目标时长预算与器材限制均符合要求。
-        </div>`;
-      }
-      document.getElementById("ssResultBody").innerHTML = renderMarkdown(currentScriptMarkdown);
+      banner.innerHTML = "";
+      document.getElementById("ssResultBody").innerHTML = renderMarkdownToHtml(currentScriptMarkdown);
     }
 
     async function copyScriptStudioPrompt() {
@@ -3429,16 +3507,23 @@
             if (!eventMatch || !dataMatch) continue;
             const ev = eventMatch[1].trim();
             const d = JSON.parse(dataMatch[1]);
-            if (ev === "reasoning") {
+            if (ev === "status") {
+              statusEl.textContent = d.message || "正在自动续写下一段镜头...";
+            } else if (ev === "reasoning") {
               reasoningChars += (d.text || "").length;
               statusEl.textContent = `模型深度思考中（已输出 ${reasoningChars} 字思考过程）...`;
             } else if (ev === "delta") {
               rawBuffer += d.text || "";
               statusEl.textContent = `正在生成结构化分镜 JSON（已接收 ${rawBuffer.length} 字符）...`;
-              bodyEl.innerHTML = `<pre style="white-space:pre-wrap; font-size:12px; color:var(--ink-muted); max-height:360px; overflow:auto;">${escapeHtml(rawBuffer)}</pre>`;
+              bodyEl.innerHTML = `<pre style="white-space:pre-wrap; font-size:12px; color:var(--ink-muted); max-height:360px; overflow:auto;">${escHtml(rawBuffer)}</pre>`;
             } else if (ev === "result") {
+              if (d.plan_json) {
+                document.getElementById("ssRawJsonInput").value = d.plan_json;
+              }
               displayScriptResult(d);
-              statusEl.textContent = "生成完成并已通过结构化渲染！";
+              const shotCnt = (d.plan && d.plan.shots) ? d.plan.shots.length : 0;
+              const estSec = (d.plan && d.plan.total_estimated_sec) ? d.plan.total_estimated_sec : 0;
+              statusEl.textContent = `生成完成！共 ${shotCnt} 镜，预计总时长 ${estSec}s`;
             } else if (ev === "parse_error") {
               statusEl.textContent = d.detail || "JSON 解析失败";
               document.getElementById("ssRawJsonInput").value = d.raw_text || rawBuffer;
@@ -3448,12 +3533,44 @@
             }
           }
         }
+        if (rawBuffer && !document.getElementById("ssRawJsonInput").value.trim()) {
+          document.getElementById("ssRawJsonInput").value = rawBuffer;
+        }
       } catch (e) {
         statusEl.textContent = e.message || "生成失败";
         showToast(e.message || "生成失败");
       } finally {
         btn.disabled = false;
         btn.textContent = "一键生成实拍手册";
+      }
+    }
+
+    async function exportScriptToExcel() {
+      const rawJson = (document.getElementById("ssRawJsonInput")?.value || "").trim();
+      if (!rawJson) return showToast("暂无可导出的分镜脚本 JSON，请先生成或粘贴 JSON");
+      try {
+        const reqPayload = collectScriptStudioPayload();
+        const res = await fetch("/api/script/export/xlsx", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ request: reqPayload, raw_json: rawJson }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.detail || "导出 Excel 失败");
+        }
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${(currentScriptTitle || "实拍分镜脚本").replace(/[\\/:*?"<>|]/g, "_")}.xlsx`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        showToast("已下载 Excel 分镜脚本 (.xlsx)");
+      } catch (e) {
+        showToast(e.message || "导出 Excel 失败");
       }
     }
 
