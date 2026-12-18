@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: framemind
+    runtime: docker
+    plan: free
+    envVars:
+      - key: FRAMEMIND_ACCESS_QUESTION
+        value: "猜猜 hub 主的名字是？？"
+      - key: FRAMEMIND_ACCESS_ANSWER
+        value: "东子"

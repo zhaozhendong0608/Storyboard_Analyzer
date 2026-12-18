@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import platform
@@ -14,8 +15,8 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -143,6 +144,67 @@ async def _no_cache_frontend_assets(request, call_next):
     if request.url.path in ("/", "/guide") or request.url.path.startswith("/static/js/"):
         response.headers["Cache-Control"] = "no-cache"
     return response
+
+
+# ============================================================================
+# Optional Public Access Gate (enabled when FRAMEMIND_ACCESS_ANSWER is set)
+# ============================================================================
+_ACCESS_COOKIE_NAME = "framemind_access_token"
+
+
+def _get_access_gate_config() -> tuple[str, str]:
+    question = os.environ.get("FRAMEMIND_ACCESS_QUESTION", "猜猜 hub 主的名字是？？").strip()
+    answer = os.environ.get("FRAMEMIND_ACCESS_ANSWER", "").strip()
+    return question, answer
+
+
+def _expected_access_token(answer: str) -> str:
+    return hashlib.sha256(f"framemind-gate::{answer}".encode("utf-8")).hexdigest()
+
+
+@app.middleware("http")
+async def _access_gate_middleware(request, call_next):
+    _, answer = _get_access_gate_config()
+    if answer and request.url.path.startswith("/api/") and not request.url.path.startswith("/api/access/"):
+        token = request.cookies.get(_ACCESS_COOKIE_NAME, "")
+        if token != _expected_access_token(answer):
+            return JSONResponse(status_code=401, content={"detail": "请先回答验证问题解锁访问"})
+    return await call_next(request)
+
+
+class AccessVerifyRequest(BaseModel):
+    answer: str = ""
+
+
+@app.get("/api/access/status")
+def get_access_status(request: Request) -> dict[str, Any]:
+    question, answer = _get_access_gate_config()
+    if not answer:
+        return {"enabled": False, "unlocked": True, "question": question}
+    token = request.cookies.get(_ACCESS_COOKIE_NAME, "")
+    return {
+        "enabled": True,
+        "unlocked": token == _expected_access_token(answer),
+        "question": question,
+    }
+
+
+@app.post("/api/access/verify")
+def verify_access_answer(req: AccessVerifyRequest) -> JSONResponse:
+    _, answer = _get_access_gate_config()
+    if not answer:
+        return JSONResponse({"ok": True, "unlocked": True})
+    if req.answer.strip() != answer:
+        raise HTTPException(status_code=403, detail="回答不对哦，再猜猜看～")
+    resp = JSONResponse({"ok": True, "unlocked": True})
+    resp.set_cookie(
+        key=_ACCESS_COOKIE_NAME,
+        value=_expected_access_token(answer),
+        httponly=True,
+        samesite="lax",
+        max_age=60 * 60 * 24 * 30,
+    )
+    return resp
 
 # Persistent background task registry (backed by TEMP_ROOT / "tasks.json")
 _TASKS: dict[str, dict[str, Any]] = {}

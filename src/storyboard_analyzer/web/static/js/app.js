@@ -1069,3 +1069,57 @@
       }
     }
 
+
+
+    // Public Access Gate check
+    async function checkPublicAccessGate() {
+      try {
+        const res = await fetch("/api/access/status");
+        if (!res.ok) return;
+        const data = await res.json();
+        const overlay = document.getElementById("accessGateOverlay");
+        if (!overlay) return;
+        if (data.enabled && !data.unlocked) {
+          document.getElementById("accessGateQuestion").textContent = data.question || "猜猜 hub 主的名字是？？";
+          overlay.style.display = "flex";
+          setTimeout(() => document.getElementById("accessGateInput")?.focus(), 80);
+        } else {
+          overlay.style.display = "none";
+        }
+      } catch (_) {}
+    }
+
+    async function submitAccessGateAnswer() {
+      const input = document.getElementById("accessGateInput");
+      const errEl = document.getElementById("accessGateError");
+      const btn = document.getElementById("accessGateBtn");
+      const answer = (input?.value || "").trim();
+      if (!answer) {
+        errEl.textContent = "请先输入答案";
+        return;
+      }
+      btn.disabled = true;
+      errEl.textContent = "";
+      try {
+        const res = await fetch("/api/access/verify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ answer }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          errEl.textContent = data.detail || "回答不对哦，再猜猜看～";
+          input.select();
+          return;
+        }
+        document.getElementById("accessGateOverlay").style.display = "none";
+        showToast("验证通过，欢迎使用 FrameMind！");
+        window.location.reload();
+      } catch (err) {
+        errEl.textContent = "网络异常: " + err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    document.addEventListener("DOMContentLoaded", checkPublicAccessGate);
