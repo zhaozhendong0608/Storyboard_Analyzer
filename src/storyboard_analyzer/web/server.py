@@ -1796,5 +1796,7 @@ from .routes.script_studio import (  # noqa: E402
     list_script_history,
     router as script_studio_router,
 )
+from .routes.drama_studio import router as drama_studio_router  # noqa: E402
 
 app.include_router(script_studio_router)
+app.include_router(drama_studio_router)

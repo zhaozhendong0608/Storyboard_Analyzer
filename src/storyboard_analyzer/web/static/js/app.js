@@ -32,6 +32,7 @@
       document.querySelector(`.step-btn[data-step="${step}"]`).classList.add("active");
       if (step === 4) { loadDistillReportList(); loadDistillHistory(); }
       if (step === 5) initScriptStudioView();
+      if (step === 6 && typeof initDramaStudioView === "function") initDramaStudioView();
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
 

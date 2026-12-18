@@ -962,6 +962,7 @@
       <button class="step-btn" data-step="3" onclick="switchStep(3)">3. 分镜报告</button>
       <button class="step-btn" data-step="4" onclick="switchStep(4)">4. 深度蒸馏</button>
       <button class="step-btn" data-step="5" onclick="switchStep(5)">5. 脚本创作</button>
+      <button class="step-btn" data-step="6" onclick="switchStep(6)">6. 剧情工坊</button>
     </nav>
 
     <div class="topbar-actions">
@@ -1117,6 +1118,188 @@
 
           <div style="font-size:12px; color:var(--ink-muted); line-height:1.7;">
             将左侧拼图与音频拖入 AI Studio 输入框，右侧 System instructions 粘贴 System Prompt，聊天框粘贴 User Prompt 并发送。
+          </div>
+        </aside>
+      </div>
+    </section>
+
+
+    <!-- STEP 6: DRAMA STUDIO (Project-based Drama Storyboard & Sequel Workspace) -->
+    <section class="view" id="view-6">
+      <h1 class="page-title serif">剧情工坊 · 项目制分镜与续集开发</h1>
+      <p class="page-sub">以「剧集项目」为维度管理常驻场景、人物与风格；粘贴剧本一键生成导演级分镜表，自动保留多版本与连续性档案，随时回溯定稿或无缝开发续集。</p>
+
+      <!-- Project Selector & Bible Card -->
+      <div class="card" style="margin-bottom:20px; padding:18px 20px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+          <div style="display:flex; align-items:center; gap:10px;">
+            <span style="font-size:14px; font-weight:600; color:var(--ink);">剧集项目</span>
+            <span id="dsProjectCount" style="font-size:12px; color:var(--ink-muted);"></span>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button class="ghost-btn" style="font-size:12px; padding:4px 10px;" onclick="toggleDramaProjectForm(false)">编辑当前项目</button>
+            <button class="primary-btn" style="font-size:12px; padding:5px 12px;" onclick="toggleDramaProjectForm(true)">+ 新建项目</button>
+          </div>
+        </div>
+        <div id="dsProjectList" style="display:flex; flex-wrap:wrap; gap:8px;">
+          <div style="font-size:12px; color:var(--ink-muted);">加载中…</div>
+        </div>
+
+        <!-- Collapsible Create / Edit Project Form -->
+        <div id="dsProjectFormBox" style="display:none; margin-top:16px; padding-top:16px; border-top:1px solid var(--border);">
+          <div style="display:grid; grid-template-columns: 1fr 2fr; gap:12px; margin-bottom:12px;">
+            <div>
+              <label class="field-label" for="dsProjName">项目 / 系列名称 *</label>
+              <input id="dsProjName" class="text-input" type="text" placeholder="如：CC的店" />
+            </div>
+            <div>
+              <label class="field-label" for="dsProjLogline">系列一句话简介（可选）</label>
+              <input id="dsProjLogline" class="text-input" type="text" placeholder="如：女主离婚后开店自立，围绕前婆家与熟人关系的现实向竖屏短剧" />
+            </div>
+          </div>
+          <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-bottom:12px;">
+            <div>
+              <label class="field-label" for="dsProjLocations">常驻场景设定</label>
+              <input id="dsProjLocations" class="text-input" type="text" placeholder="如：CC 的店里，一张桌子，三把椅子" />
+            </div>
+            <div>
+              <label class="field-label" for="dsProjCharacters">常驻人物与关系</label>
+              <input id="dsProjCharacters" class="text-input" type="text" placeholder="如：CC、前婆婆、小姑子、前夫（电话出声）" />
+            </div>
+          </div>
+          <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:12px; margin-bottom:12px;">
+            <div>
+              <label class="field-label" for="dsProjCamera">默认机位方案</label>
+              <input id="dsProjCamera" class="text-input" type="text" value="单机位多角度补拍" />
+            </div>
+            <div>
+              <label class="field-label" for="dsProjGear">默认可用器材</label>
+              <input id="dsProjGear" class="text-input" type="text" value="手机/微单 + 三脚架 + 领夹麦" />
+            </div>
+            <div>
+              <label class="field-label" for="dsProjStyle">视觉与剪辑风格</label>
+              <input id="dsProjStyle" class="text-input" type="text" placeholder="如：克制写实、强微表情特写、善用静默留白" />
+            </div>
+          </div>
+          <div style="display:flex; justify-content:flex-end; gap:8px;">
+            <button class="ghost-btn" onclick="closeDramaProjectForm()">取消</button>
+            <button class="primary-btn" onclick="saveDramaProject()">保存项目设定</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="workspace-grid">
+        <div>
+          <!-- Episode Editor Card -->
+          <div class="card" style="padding:26px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:10px;">
+              <div>
+                <h2 class="serif" id="dsActiveProjectHeading" style="margin:0; font-size:20px;">请先选择或新建一个项目</h2>
+                <div id="dsActiveProjectMeta" style="font-size:12px; color:var(--ink-muted); margin-top:4px;"></div>
+              </div>
+              <button class="ghost-btn" style="font-size:12px; padding:4px 10px;" onclick="prepareNewDramaEpisode()">+ 新建空白分集</button>
+            </div>
+
+            <div style="display:grid; grid-template-columns: 90px 2fr 120px; gap:12px; margin-bottom:14px;">
+              <div>
+                <label class="field-label" for="dsEpNumber">集数</label>
+                <input id="dsEpNumber" class="text-input" type="number" min="1" value="1" />
+              </div>
+              <div>
+                <label class="field-label" for="dsEpTitle">本集标题 *</label>
+                <input id="dsEpTitle" class="text-input" type="text" placeholder="如：离婚三年，前婆婆来给我送钥匙" />
+              </div>
+              <div>
+                <label class="field-label" for="dsEpDuration">目标时长(秒)</label>
+                <input id="dsEpDuration" class="text-input" type="number" min="15" max="1800" value="160" />
+              </div>
+            </div>
+
+            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-bottom:14px;">
+              <div>
+                <label class="field-label" for="dsEpCamera">本集机位方案（留空继承项目默认）</label>
+                <input id="dsEpCamera" class="text-input" type="text" placeholder="单机位多角度补拍 / 双机位正反打" />
+              </div>
+              <div>
+                <label class="field-label" for="dsEpGear">本集器材（留空继承项目默认）</label>
+                <input id="dsEpGear" class="text-input" type="text" placeholder="手机 + 三脚架 + 领夹麦" />
+              </div>
+            </div>
+
+            <!-- Sequel Continuity Picker -->
+            <div id="dsContinuityBox" style="display:none; margin-bottom:14px; padding:12px 14px; border:1px solid var(--border); border-radius:10px; background:var(--surface-soft, transparent);">
+              <div style="font-size:12px; font-weight:600; color:var(--ink); margin-bottom:6px;">
+                续集连续性参考（勾选前作后，自动注入前情提要、人物状态与道具去向，防穿帮）
+              </div>
+              <div id="dsPrevEpisodeChecklist" style="display:flex; flex-direction:column; gap:6px; max-height:130px; overflow-y:auto;"></div>
+            </div>
+
+            <div style="margin-bottom:14px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                <label class="field-label" for="dsRawScript" style="margin:0;">完整剧情剧本 *（支持直接粘贴带时间段、道具、动作、台词、表演节奏的剧本）</label>
+                <button class="ghost-btn" style="font-size:11px; padding:3px 8px;" onclick="autoParseDramaScriptHeader()">自动识别标题/时长</button>
+              </div>
+              <textarea id="dsRawScript" class="text-input" rows="12" placeholder="直接粘贴完整剧本，例如：《离婚三年，前婆婆来给我送钥匙》..."></textarea>
+            </div>
+
+            <div style="margin-bottom:18px;">
+              <label class="field-label" for="dsExtraNotes">额外导演要求（可选）</label>
+              <input id="dsExtraNotes" class="text-input" type="text" placeholder="如：多给桌面钥匙与信封的近景特写，最后两秒静默不要加 BGM" />
+            </div>
+
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+              <span id="dsStatus" style="font-size:13px; color:var(--ink-muted);">每次生成自动保留独立版本（v1/v2…），不会覆盖历史好版本</span>
+              <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                <button class="ghost-btn" onclick="copyDramaPrompt()">复制导演 Prompt（零 API）</button>
+                <button class="ghost-btn" id="dsStopBtn" style="display:none; color:var(--danger); border-color:var(--danger);" onclick="stopDramaGeneration()">停止生成</button>
+                <button class="primary-btn" id="dsGenerateBtn" onclick="runDramaStreamGenerate()">一键生成导演分镜</button>
+              </div>
+            </div>
+
+            <details style="margin-top:16px; border-top:1px solid var(--border); padding-top:12px;">
+              <summary style="cursor:pointer; font-size:13px; color:var(--ink-muted);">零 API 协作：粘贴外部大模型返回的 JSON 保存为新版本并渲染</summary>
+              <div style="margin-top:10px; display:flex; flex-direction:column; gap:10px;">
+                <textarea id="dsRawJsonInput" class="text-input" rows="5" placeholder="将 Google AI Studio / ChatGPT 返回的分镜 JSON 粘贴到这里..."></textarea>
+                <div style="display:flex; justify-content:flex-end;">
+                  <button class="ghost-btn" onclick="renderDramaRawJson()">校验、保存版本并渲染</button>
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <!-- Rendered Drama Storyboard Result -->
+          <div id="dsResultBox" style="display:none; margin-top:26px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; flex-wrap:wrap; gap:10px;">
+              <h2 class="serif" id="dsResultTitle" style="margin:0; font-size:22px;"></h2>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button class="ghost-btn" id="dsStarBtn" onclick="toggleCurrentDramaStar()">☆ 标为定稿</button>
+                <button class="ghost-btn" onclick="startSequelFromCurrent()">基于此集写续集 →</button>
+                <button class="ghost-btn" onclick="copyText(currentDramaMarkdown, '已复制导演分镜手册')">复制全文</button>
+                <button class="ghost-btn" onclick="exportDramaToExcel()">导出 Excel (.xlsx)</button>
+                <button class="primary-btn" onclick="exportDramaToObsidian()">导入 Obsidian</button>
+              </div>
+            </div>
+            <div id="dsResultBody" class="md-body"></div>
+          </div>
+        </div>
+
+        <!-- Right Rail: Project Episode & Version History Browser -->
+        <aside class="rail">
+          <div>
+            <div class="rail-section-title" style="display:flex; justify-content:space-between; align-items:center;">
+              <span>本项目分集与版本记录</span>
+              <button class="ghost-btn" style="font-size:11px; padding:2px 8px;" onclick="loadDramaEpisodes()">刷新</button>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px;">
+              <input id="dsEpisodeSearch" class="text-input" type="text" placeholder="搜索标题、台词、剧情摘要…" oninput="loadDramaEpisodes()" />
+              <label style="display:flex; align-items:center; gap:6px; font-size:12px; color:var(--ink-muted); cursor:pointer;">
+                <input id="dsStarredOnly" type="checkbox" onchange="loadDramaEpisodes()" />
+                仅看 ★ 定稿版本
+              </label>
+            </div>
+            <div id="dsEpisodeList" style="display:flex; flex-direction:column; gap:8px; max-height:560px; overflow-y:auto;">
+              <div style="font-size:12px; color:var(--ink-muted);">选择项目后显示分集记录</div>
+            </div>
           </div>
         </aside>
       </div>
@@ -1376,6 +1559,188 @@
       </div>
     </section>
 
+
+    <!-- STEP 6: DRAMA STUDIO (Project-based Drama Storyboard & Sequel Workspace) -->
+    <section class="view" id="view-6">
+      <h1 class="page-title serif">剧情工坊 · 项目制分镜与续集开发</h1>
+      <p class="page-sub">以「剧集项目」为维度管理常驻场景、人物与风格；粘贴剧本一键生成导演级分镜表，自动保留多版本与连续性档案，随时回溯定稿或无缝开发续集。</p>
+
+      <!-- Project Selector & Bible Card -->
+      <div class="card" style="margin-bottom:20px; padding:18px 20px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+          <div style="display:flex; align-items:center; gap:10px;">
+            <span style="font-size:14px; font-weight:600; color:var(--ink);">剧集项目</span>
+            <span id="dsProjectCount" style="font-size:12px; color:var(--ink-muted);"></span>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button class="ghost-btn" style="font-size:12px; padding:4px 10px;" onclick="toggleDramaProjectForm(false)">编辑当前项目</button>
+            <button class="primary-btn" style="font-size:12px; padding:5px 12px;" onclick="toggleDramaProjectForm(true)">+ 新建项目</button>
+          </div>
+        </div>
+        <div id="dsProjectList" style="display:flex; flex-wrap:wrap; gap:8px;">
+          <div style="font-size:12px; color:var(--ink-muted);">加载中…</div>
+        </div>
+
+        <!-- Collapsible Create / Edit Project Form -->
+        <div id="dsProjectFormBox" style="display:none; margin-top:16px; padding-top:16px; border-top:1px solid var(--border);">
+          <div style="display:grid; grid-template-columns: 1fr 2fr; gap:12px; margin-bottom:12px;">
+            <div>
+              <label class="field-label" for="dsProjName">项目 / 系列名称 *</label>
+              <input id="dsProjName" class="text-input" type="text" placeholder="如：CC的店" />
+            </div>
+            <div>
+              <label class="field-label" for="dsProjLogline">系列一句话简介（可选）</label>
+              <input id="dsProjLogline" class="text-input" type="text" placeholder="如：女主离婚后开店自立，围绕前婆家与熟人关系的现实向竖屏短剧" />
+            </div>
+          </div>
+          <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-bottom:12px;">
+            <div>
+              <label class="field-label" for="dsProjLocations">常驻场景设定</label>
+              <input id="dsProjLocations" class="text-input" type="text" placeholder="如：CC 的店里，一张桌子，三把椅子" />
+            </div>
+            <div>
+              <label class="field-label" for="dsProjCharacters">常驻人物与关系</label>
+              <input id="dsProjCharacters" class="text-input" type="text" placeholder="如：CC、前婆婆、小姑子、前夫（电话出声）" />
+            </div>
+          </div>
+          <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:12px; margin-bottom:12px;">
+            <div>
+              <label class="field-label" for="dsProjCamera">默认机位方案</label>
+              <input id="dsProjCamera" class="text-input" type="text" value="单机位多角度补拍" />
+            </div>
+            <div>
+              <label class="field-label" for="dsProjGear">默认可用器材</label>
+              <input id="dsProjGear" class="text-input" type="text" value="手机/微单 + 三脚架 + 领夹麦" />
+            </div>
+            <div>
+              <label class="field-label" for="dsProjStyle">视觉与剪辑风格</label>
+              <input id="dsProjStyle" class="text-input" type="text" placeholder="如：克制写实、强微表情特写、善用静默留白" />
+            </div>
+          </div>
+          <div style="display:flex; justify-content:flex-end; gap:8px;">
+            <button class="ghost-btn" onclick="closeDramaProjectForm()">取消</button>
+            <button class="primary-btn" onclick="saveDramaProject()">保存项目设定</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="workspace-grid">
+        <div>
+          <!-- Episode Editor Card -->
+          <div class="card" style="padding:26px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:10px;">
+              <div>
+                <h2 class="serif" id="dsActiveProjectHeading" style="margin:0; font-size:20px;">请先选择或新建一个项目</h2>
+                <div id="dsActiveProjectMeta" style="font-size:12px; color:var(--ink-muted); margin-top:4px;"></div>
+              </div>
+              <button class="ghost-btn" style="font-size:12px; padding:4px 10px;" onclick="prepareNewDramaEpisode()">+ 新建空白分集</button>
+            </div>
+
+            <div style="display:grid; grid-template-columns: 90px 2fr 120px; gap:12px; margin-bottom:14px;">
+              <div>
+                <label class="field-label" for="dsEpNumber">集数</label>
+                <input id="dsEpNumber" class="text-input" type="number" min="1" value="1" />
+              </div>
+              <div>
+                <label class="field-label" for="dsEpTitle">本集标题 *</label>
+                <input id="dsEpTitle" class="text-input" type="text" placeholder="如：离婚三年，前婆婆来给我送钥匙" />
+              </div>
+              <div>
+                <label class="field-label" for="dsEpDuration">目标时长(秒)</label>
+                <input id="dsEpDuration" class="text-input" type="number" min="15" max="1800" value="160" />
+              </div>
+            </div>
+
+            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-bottom:14px;">
+              <div>
+                <label class="field-label" for="dsEpCamera">本集机位方案（留空继承项目默认）</label>
+                <input id="dsEpCamera" class="text-input" type="text" placeholder="单机位多角度补拍 / 双机位正反打" />
+              </div>
+              <div>
+                <label class="field-label" for="dsEpGear">本集器材（留空继承项目默认）</label>
+                <input id="dsEpGear" class="text-input" type="text" placeholder="手机 + 三脚架 + 领夹麦" />
+              </div>
+            </div>
+
+            <!-- Sequel Continuity Picker -->
+            <div id="dsContinuityBox" style="display:none; margin-bottom:14px; padding:12px 14px; border:1px solid var(--border); border-radius:10px; background:var(--surface-soft, transparent);">
+              <div style="font-size:12px; font-weight:600; color:var(--ink); margin-bottom:6px;">
+                续集连续性参考（勾选前作后，自动注入前情提要、人物状态与道具去向，防穿帮）
+              </div>
+              <div id="dsPrevEpisodeChecklist" style="display:flex; flex-direction:column; gap:6px; max-height:130px; overflow-y:auto;"></div>
+            </div>
+
+            <div style="margin-bottom:14px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                <label class="field-label" for="dsRawScript" style="margin:0;">完整剧情剧本 *（支持直接粘贴带时间段、道具、动作、台词、表演节奏的剧本）</label>
+                <button class="ghost-btn" style="font-size:11px; padding:3px 8px;" onclick="autoParseDramaScriptHeader()">自动识别标题/时长</button>
+              </div>
+              <textarea id="dsRawScript" class="text-input" rows="12" placeholder="直接粘贴完整剧本，例如：《离婚三年，前婆婆来给我送钥匙》..."></textarea>
+            </div>
+
+            <div style="margin-bottom:18px;">
+              <label class="field-label" for="dsExtraNotes">额外导演要求（可选）</label>
+              <input id="dsExtraNotes" class="text-input" type="text" placeholder="如：多给桌面钥匙与信封的近景特写，最后两秒静默不要加 BGM" />
+            </div>
+
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+              <span id="dsStatus" style="font-size:13px; color:var(--ink-muted);">每次生成自动保留独立版本（v1/v2…），不会覆盖历史好版本</span>
+              <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                <button class="ghost-btn" onclick="copyDramaPrompt()">复制导演 Prompt（零 API）</button>
+                <button class="ghost-btn" id="dsStopBtn" style="display:none; color:var(--danger); border-color:var(--danger);" onclick="stopDramaGeneration()">停止生成</button>
+                <button class="primary-btn" id="dsGenerateBtn" onclick="runDramaStreamGenerate()">一键生成导演分镜</button>
+              </div>
+            </div>
+
+            <details style="margin-top:16px; border-top:1px solid var(--border); padding-top:12px;">
+              <summary style="cursor:pointer; font-size:13px; color:var(--ink-muted);">零 API 协作：粘贴外部大模型返回的 JSON 保存为新版本并渲染</summary>
+              <div style="margin-top:10px; display:flex; flex-direction:column; gap:10px;">
+                <textarea id="dsRawJsonInput" class="text-input" rows="5" placeholder="将 Google AI Studio / ChatGPT 返回的分镜 JSON 粘贴到这里..."></textarea>
+                <div style="display:flex; justify-content:flex-end;">
+                  <button class="ghost-btn" onclick="renderDramaRawJson()">校验、保存版本并渲染</button>
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <!-- Rendered Drama Storyboard Result -->
+          <div id="dsResultBox" style="display:none; margin-top:26px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; flex-wrap:wrap; gap:10px;">
+              <h2 class="serif" id="dsResultTitle" style="margin:0; font-size:22px;"></h2>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button class="ghost-btn" id="dsStarBtn" onclick="toggleCurrentDramaStar()">☆ 标为定稿</button>
+                <button class="ghost-btn" onclick="startSequelFromCurrent()">基于此集写续集 →</button>
+                <button class="ghost-btn" onclick="copyText(currentDramaMarkdown, '已复制导演分镜手册')">复制全文</button>
+                <button class="ghost-btn" onclick="exportDramaToExcel()">导出 Excel (.xlsx)</button>
+                <button class="primary-btn" onclick="exportDramaToObsidian()">导入 Obsidian</button>
+              </div>
+            </div>
+            <div id="dsResultBody" class="md-body"></div>
+          </div>
+        </div>
+
+        <!-- Right Rail: Project Episode & Version History Browser -->
+        <aside class="rail">
+          <div>
+            <div class="rail-section-title" style="display:flex; justify-content:space-between; align-items:center;">
+              <span>本项目分集与版本记录</span>
+              <button class="ghost-btn" style="font-size:11px; padding:2px 8px;" onclick="loadDramaEpisodes()">刷新</button>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px;">
+              <input id="dsEpisodeSearch" class="text-input" type="text" placeholder="搜索标题、台词、剧情摘要…" oninput="loadDramaEpisodes()" />
+              <label style="display:flex; align-items:center; gap:6px; font-size:12px; color:var(--ink-muted); cursor:pointer;">
+                <input id="dsStarredOnly" type="checkbox" onchange="loadDramaEpisodes()" />
+                仅看 ★ 定稿版本
+              </label>
+            </div>
+            <div id="dsEpisodeList" style="display:flex; flex-direction:column; gap:8px; max-height:560px; overflow-y:auto;">
+              <div style="font-size:12px; color:var(--ink-muted);">选择项目后显示分集记录</div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
     <!-- STEP 5: SCRIPT STUDIO -->
     <section class="view" id="view-5">
       <h1 class="page-title serif">风格迁移 · 约束式实拍脚本创作</h1>
@@ -1513,7 +1878,242 @@
         </aside>
       </div>
     </section>
+
+    <!-- STEP 6: DRAMA STUDIO (Project-based Drama Storyboard & Sequel Workspace) -->
+    <section class="view" id="view-6">
+      <h1 class="page-title serif">剧情工坊 · 项目制分镜与续集开发</h1>
+      <p class="page-sub">以「剧集项目」为维度管理常驻场景、人物与风格；粘贴剧本一键生成导演级分镜表，自动保留多版本与连续性档案，随时回溯定稿或无缝开发续集。</p>
+
+      <!-- Project Selector & Bible Card -->
+      <div class="card" style="margin-bottom:20px; padding:18px 20px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+          <div style="display:flex; align-items:center; gap:10px;">
+            <span style="font-size:14px; font-weight:600; color:var(--ink);">剧集项目</span>
+            <span id="dsProjectCount" style="font-size:12px; color:var(--ink-muted);"></span>
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button class="ghost-btn" style="font-size:12px; padding:4px 10px;" onclick="toggleDramaProjectForm(false)">编辑当前项目</button>
+            <button class="primary-btn" style="font-size:12px; padding:5px 12px;" onclick="toggleDramaProjectForm(true)">+ 新建项目</button>
+          </div>
+        </div>
+        <div id="dsProjectList" style="display:flex; flex-wrap:wrap; gap:8px;">
+          <div style="font-size:12px; color:var(--ink-muted);">加载中…</div>
+        </div>
+
+        <!-- Collapsible Create / Edit Project Form -->
+        <div id="dsProjectFormBox" style="display:none; margin-top:16px; padding-top:16px; border-top:1px solid var(--border);">
+          <div style="display:grid; grid-template-columns: 1fr 2fr; gap:12px; margin-bottom:12px;">
+            <div>
+              <label class="field-label" for="dsProjName">项目 / 系列名称 *</label>
+              <input id="dsProjName" class="text-input" type="text" placeholder="如：CC的店" />
+            </div>
+            <div>
+              <label class="field-label" for="dsProjLogline">系列一句话简介（可选）</label>
+              <input id="dsProjLogline" class="text-input" type="text" placeholder="如：女主离婚后开店自立，围绕前婆家与熟人关系的现实向竖屏短剧" />
+            </div>
+          </div>
+          <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-bottom:12px;">
+            <div>
+              <label class="field-label" for="dsProjLocations">常驻场景设定</label>
+              <input id="dsProjLocations" class="text-input" type="text" placeholder="如：CC 的店里，一张桌子，三把椅子" />
+            </div>
+            <div>
+              <label class="field-label" for="dsProjCharacters">常驻人物与关系</label>
+              <input id="dsProjCharacters" class="text-input" type="text" placeholder="如：CC、前婆婆、小姑子、前夫（电话出声）" />
+            </div>
+          </div>
+          <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap:12px; margin-bottom:12px;">
+            <div>
+              <label class="field-label" for="dsProjCamera">默认机位方案</label>
+              <input id="dsProjCamera" class="text-input" type="text" value="单机位多角度补拍" />
+            </div>
+            <div>
+              <label class="field-label" for="dsProjGear">默认可用器材</label>
+              <input id="dsProjGear" class="text-input" type="text" value="手机/微单 + 三脚架 + 领夹麦" />
+            </div>
+            <div>
+              <label class="field-label" for="dsProjStyle">视觉与剪辑风格</label>
+              <input id="dsProjStyle" class="text-input" type="text" placeholder="如：克制写实、强微表情特写、善用静默留白" />
+            </div>
+          </div>
+          <div style="display:flex; justify-content:flex-end; gap:8px;">
+            <button class="ghost-btn" onclick="closeDramaProjectForm()">取消</button>
+            <button class="primary-btn" onclick="saveDramaProject()">保存项目设定</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="workspace-grid">
+        <div>
+          <!-- Episode Editor Card -->
+          <div class="card" style="padding:26px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:10px;">
+              <div>
+                <h2 class="serif" id="dsActiveProjectHeading" style="margin:0; font-size:20px;">请先选择或新建一个项目</h2>
+                <div id="dsActiveProjectMeta" style="font-size:12px; color:var(--ink-muted); margin-top:4px;"></div>
+              </div>
+              <button class="ghost-btn" style="font-size:12px; padding:4px 10px;" onclick="prepareNewDramaEpisode()">+ 新建空白分集</button>
+            </div>
+
+            <div style="display:grid; grid-template-columns: 90px 2fr 120px; gap:12px; margin-bottom:14px;">
+              <div>
+                <label class="field-label" for="dsEpNumber">集数</label>
+                <input id="dsEpNumber" class="text-input" type="number" min="1" value="1" />
+              </div>
+              <div>
+                <label class="field-label" for="dsEpTitle">本集标题 *</label>
+                <input id="dsEpTitle" class="text-input" type="text" placeholder="如：离婚三年，前婆婆来给我送钥匙" />
+              </div>
+              <div>
+                <label class="field-label" for="dsEpDuration">目标时长(秒)</label>
+                <input id="dsEpDuration" class="text-input" type="number" min="15" max="1800" value="160" />
+              </div>
+            </div>
+
+            <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-bottom:14px;">
+              <div>
+                <label class="field-label" for="dsEpCamera">本集机位方案（留空继承项目默认）</label>
+                <input id="dsEpCamera" class="text-input" type="text" placeholder="单机位多角度补拍 / 双机位正反打" />
+              </div>
+              <div>
+                <label class="field-label" for="dsEpGear">本集器材（留空继承项目默认）</label>
+                <input id="dsEpGear" class="text-input" type="text" placeholder="手机 + 三脚架 + 领夹麦" />
+              </div>
+            </div>
+
+            <!-- Sequel Continuity Picker -->
+            <div id="dsContinuityBox" style="display:none; margin-bottom:14px; padding:12px 14px; border:1px solid var(--border); border-radius:10px; background:var(--surface-soft, transparent);">
+              <div style="font-size:12px; font-weight:600; color:var(--ink); margin-bottom:6px;">
+                续集连续性参考（勾选前作后，自动注入前情提要、人物状态与道具去向，防穿帮）
+              </div>
+              <div id="dsPrevEpisodeChecklist" style="display:flex; flex-direction:column; gap:6px; max-height:130px; overflow-y:auto;"></div>
+            </div>
+
+            <div style="margin-bottom:14px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                <label class="field-label" for="dsRawScript" style="margin:0;">完整剧情剧本 *（支持直接粘贴带时间段、道具、动作、台词、表演节奏的剧本）</label>
+                <button class="ghost-btn" style="font-size:11px; padding:3px 8px;" onclick="autoParseDramaScriptHeader()">自动识别标题/时长</button>
+              </div>
+              <textarea id="dsRawScript" class="text-input" rows="12" placeholder="直接粘贴完整剧本，例如：《离婚三年，前婆婆来给我送钥匙》..."></textarea>
+            </div>
+
+            <div style="margin-bottom:18px;">
+              <label class="field-label" for="dsExtraNotes">额外导演要求（可选）</label>
+              <input id="dsExtraNotes" class="text-input" type="text" placeholder="如：多给桌面钥匙与信封的近景特写，最后两秒静默不要加 BGM" />
+            </div>
+
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
+              <span id="dsStatus" style="font-size:13px; color:var(--ink-muted);">每次生成自动保留独立版本（v1/v2…），不会覆盖历史好版本</span>
+              <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                <button class="ghost-btn" onclick="copyDramaPrompt()">复制导演 Prompt（零 API）</button>
+                <button class="ghost-btn" id="dsStopBtn" style="display:none; color:var(--danger); border-color:var(--danger);" onclick="stopDramaGeneration()">停止生成</button>
+                <button class="primary-btn" id="dsGenerateBtn" onclick="runDramaStreamGenerate()">一键生成导演分镜</button>
+              </div>
+            </div>
+
+            <details style="margin-top:16px; border-top:1px solid var(--border); padding-top:12px;">
+              <summary style="cursor:pointer; font-size:13px; color:var(--ink-muted);">零 API 协作：粘贴外部大模型返回的 JSON 保存为新版本并渲染</summary>
+              <div style="margin-top:10px; display:flex; flex-direction:column; gap:10px;">
+                <textarea id="dsRawJsonInput" class="text-input" rows="5" placeholder="将 Google AI Studio / ChatGPT 返回的分镜 JSON 粘贴到这里..."></textarea>
+                <div style="display:flex; justify-content:flex-end;">
+                  <button class="ghost-btn" onclick="renderDramaRawJson()">校验、保存版本并渲染</button>
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <!-- Rendered Drama Storyboard Result -->
+          <div id="dsResultBox" style="display:none; margin-top:26px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; flex-wrap:wrap; gap:10px;">
+              <h2 class="serif" id="dsResultTitle" style="margin:0; font-size:22px;"></h2>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button class="ghost-btn" id="dsStarBtn" onclick="toggleCurrentDramaStar()">☆ 标为定稿</button>
+                <button class="ghost-btn" onclick="startSequelFromCurrent()">基于此集写续集 →</button>
+                <button class="ghost-btn" onclick="copyText(currentDramaMarkdown, '已复制导演分镜手册')">复制全文</button>
+                <button class="ghost-btn" onclick="exportDramaToExcel()">导出 Excel (.xlsx)</button>
+                <button class="primary-btn" onclick="exportDramaToObsidian()">导入 Obsidian</button>
+              </div>
+            </div>
+            <div id="dsResultBody" class="md-body"></div>
+          </div>
+        </div>
+
+        <!-- Right Rail: Project Episode & Version History Browser -->
+        <aside class="rail">
+          <div>
+            <div class="rail-section-title" style="display:flex; justify-content:space-between; align-items:center;">
+              <span>本项目分集与版本记录</span>
+              <button class="ghost-btn" style="font-size:11px; padding:2px 8px;" onclick="loadDramaEpisodes()">刷新</button>
+            </div>
+            <div style="display:flex; flex-direction:column; gap:8px; margin-bottom:12px;">
+              <input id="dsEpisodeSearch" class="text-input" type="text" placeholder="搜索标题、台词、剧情摘要…" oninput="loadDramaEpisodes()" />
+              <label style="display:flex; align-items:center; gap:6px; font-size:12px; color:var(--ink-muted); cursor:pointer;">
+                <input id="dsStarredOnly" type="checkbox" onchange="loadDramaEpisodes()" />
+                仅看 ★ 定稿版本
+              </label>
+            </div>
+            <div id="dsEpisodeList" style="display:flex; flex-direction:column; gap:8px; max-height:560px; overflow-y:auto;">
+              <div style="font-size:12px; color:var(--ink-muted);">选择项目后显示分集记录</div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
   </main>
+
+  <!-- Sequel Writer Modal (Step 6: AI Screenwriter) -->
+  <div class="drawer-backdrop" id="dsSequelBackdrop" onclick="closeDramaSequelModal()">
+    <div class="drawer" style="width:min(760px, 94vw); max-width:94vw;" onclick="event.stopPropagation()">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
+        <div>
+          <h2 class="serif" id="dsSequelModalTitle" style="margin:0; font-size:20px;">续集编剧室</h2>
+          <div id="dsSequelPrevHook" style="font-size:12px; color:var(--ink-muted); margin-top:4px; line-height:1.5;"></div>
+        </div>
+        <button class="ghost-btn" onclick="closeDramaSequelModal()">关闭</button>
+      </div>
+
+      <!-- Step A: AI Brainstorm 3 Ideas -->
+      <div style="margin-bottom:16px; padding:14px; border:1px solid var(--border); border-radius:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:10px;">
+          <span style="font-size:13px; font-weight:600; color:var(--ink);">1. AI 编剧灵感（可选）</span>
+          <button class="ghost-btn" id="dsBrainstormBtn" style="font-size:12px; padding:4px 10px;" onclick="generateDramaSequelIdeas()">给我 3 个续集脑洞</button>
+        </div>
+        <div id="dsSequelIdeasBox" style="display:flex; flex-direction:column; gap:8px;">
+          <div style="font-size:12px; color:var(--ink-muted);">点击右上角按钮，AI 将结合上一集结尾钩子与道具状态，提供 3 个不同张力方向的续集脑洞。</div>
+        </div>
+      </div>
+
+      <!-- Step B: User Idea / Outline -->
+      <div style="margin-bottom:14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+          <label class="field-label" for="dsSequelIdeaInput" style="margin:0;">2. 本集剧情想法 / 选中的脑洞（可自己写、改写，或留空让 AI 自由发挥）</label>
+          <div style="display:flex; align-items:center; gap:6px; font-size:12px; color:var(--ink-muted);">
+            <span>目标时长(秒)</span>
+            <input id="dsSequelDurationInput" class="text-input" type="number" min="30" max="1800" value="160" style="width:76px; padding:3px 6px;" />
+          </div>
+        </div>
+        <textarea id="dsSequelIdeaInput" class="text-input" rows="3" placeholder="例如：CC 拆开桌上留下的信封，发现里面是小姑子以她名义签的借条；当晚前夫独自来店里…"></textarea>
+      </div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; gap:10px; flex-wrap:wrap;">
+        <span id="dsSequelStatus" style="font-size:12px; color:var(--ink-muted);">支持 AI 执笔写完整实拍剧本，也可直接跳过弹窗自己写</span>
+        <div style="display:flex; gap:8px;">
+          <button class="ghost-btn" onclick="skipSequelModalToManual()">我自己写剧本</button>
+          <button class="primary-btn" id="dsWriteSequelBtn" onclick="runDramaSequelWriteStream()">AI 写完整续集剧本</button>
+        </div>
+      </div>
+
+      <!-- Step C: Generated Full Sequel Script -->
+      <div id="dsSequelDraftBox" style="display:none; border-top:1px solid var(--border); padding-top:14px;">
+        <label class="field-label" for="dsSequelDraftArea">3. 续集剧本初稿（可直接修改，满意后一键带入分镜区）</label>
+        <textarea id="dsSequelDraftArea" class="text-input" rows="12" style="margin-bottom:12px;"></textarea>
+        <div style="display:flex; justify-content:flex-end; gap:10px;">
+          <button class="ghost-btn" onclick="runDramaSequelWriteStream()">不满意，换一版重写</button>
+          <button class="primary-btn" onclick="adoptDramaSequelDraft()">采纳并去生成分镜 →</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- Model Settings Modal -->
   <div class="drawer-backdrop" id="settingsBackdrop" onclick="closeSettingsModal()">
@@ -1618,5 +2218,6 @@
   <script src="/static/js/app.js"></script>
   <script src="/static/js/distill.js"></script>
   <script src="/static/js/script_studio.js"></script>
+  <script src="/static/js/drama_studio.js"></script>
 </body>
 </html>
