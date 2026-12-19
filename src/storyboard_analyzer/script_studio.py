@@ -447,6 +447,48 @@ def _build_sheet_xml(rows: list[list[Any]], col_widths: list[float]) -> str:
     )
 
 
+SHOT_SIZE_BILINGUAL_MAP: dict[str, str] = {
+    "ECU": "大特写 (ECU)",
+    "XCU": "大特写 (XCU)",
+    "CU": "特写 (CU)",
+    "MCU": "中近景 (MCU)",
+    "MS": "中景 (MS)",
+    "MLS": "中全景 (MLS)",
+    "FS": "全身景 (FS)",
+    "LS": "全景 (LS)",
+    "WS": "全景 (WS)",
+    "ELS": "大远景 (ELS)",
+    "EWS": "大远景 (EWS)",
+    "XLS": "大远景 (XLS)",
+    "OTS": "过肩镜头 (OTS)",
+    "POV": "主观视角 (POV)",
+    "TWO-SHOT": "双人镜头 (Two-Shot)",
+    "2-SHOT": "双人镜头 (2-Shot)",
+    "INSERT": "插入特写 (Insert)",
+}
+
+
+def format_bilingual_shot_size(shot_size: str) -> str:
+    """将英文景别代码转换为「中文 (英文)」双语标注，已含中文则原样返回。"""
+    raw = (shot_size or "").strip()
+    if not raw:
+        return ""
+    # 若已包含中文字符，避免重复拼接
+    if any("\u4e00" <= ch <= "\u9fff" for ch in raw):
+        return raw
+    upper = raw.upper()
+    if upper in SHOT_SIZE_BILINGUAL_MAP:
+        return SHOT_SIZE_BILINGUAL_MAP[upper]
+    # 处理组合景别，如 "OTS/MCU" 或 "MS -> CU"
+    for sep in ("/", "->", "→", "转", "+"):
+        if sep in raw:
+            parts = [p.strip() for p in raw.split(sep) if p.strip()]
+            if len(parts) > 1:
+                mapped = [SHOT_SIZE_BILINGUAL_MAP.get(p.upper(), p) for p in parts]
+                return f" {sep} ".join(mapped)
+    return raw
+
+
 def render_script_plan_xlsx(
     plan: GeneratedScriptPlan,
     req: ScriptGenerationRequest,
@@ -478,7 +520,7 @@ def render_script_plan_xlsx(
         "前后余量(s)",
         "复刻方法论",
     ]
-    shot_widths = [8, 10, 18, 12, 10, 10, 14, 14, 22, 30, 24, 22, 28, 22, 18, 24, 14, 12, 26]
+    shot_widths = [8, 10, 18, 12, 16, 10, 14, 14, 22, 30, 24, 22, 28, 22, 18, 24, 14, 12, 26]
     shot_rows: list[list[Any]] = [shot_headers]
     for s in plan.shots:
         shot_rows.append(
@@ -487,7 +529,7 @@ def render_script_plan_xlsx(
                 "必拍骨架" if s.priority == "must_have" else "弹性补拍",
                 loc_name_map.get(s.location_id, s.location_id),
                 round(float(s.estimated_duration_sec), 1),
-                s.shot_size,
+                format_bilingual_shot_size(s.shot_size),
                 s.frame_rate_hint,
                 s.focal_length_hint,
                 s.camera_angle,
