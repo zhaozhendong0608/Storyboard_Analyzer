@@ -75,3 +75,33 @@
 - [ ] **轻量光流（Optical Flow）与进阶转场检测**
   - **涉及文件**：`src/storyboard_analyzer/preprocessor.py`
   - **目标**：引入光流运动强度辅助运镜判断，并扩展叠化（Dissolve）等转场识别能力。
+
+
+---
+
+## UI/UX 体检与易用性优化（Web 工作台）
+
+- [x] **【严重 Bug】清理重复的 `id="view-6"`（剧情工坊）DOM 区块**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`
+  - **目标**：删除第 1208–1496 行与第 1748–2036 行两份旧版重复的 `view-6` 节点，仅保留最后一份包含 3 子 Tab 分区、顶部固定分集栏、三态筛选与批量删除的完整版，消除 DOM ID 冲突。
+- [x] **顶部导航栏防折行与窄屏适配**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`
+  - **目标**：为 `.step-btn`、`.ghost-btn` 增加 `white-space: nowrap`，优化 `.steps-nav` 与 `.topbar-actions` 间距及中等宽度（1200px–1440px）响应规则，避免按钮换行撑破 60px 顶栏。
+- [x] **统一 Step 5 / Step 6 副标题样式（`.page-sub` → `.page-desc`）**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`
+  - **目标**：修复 Step 5（脚本创作）与 Step 6（剧情工坊）使用未定义的 `.page-sub` 导致副标题缺少灰色弱化与底部留白的问题，统一改为 `.page-desc`。
+- [x] **补齐 `.card` 卡片容器外边框与层次样式（脚本创作 / 剧情工坊分区）**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`
+  - **目标**：补齐缺失的 `.card` 样式定义（背景 `--surface`、外边框 `1px solid var(--border)`、圆角 `10px` 及嵌套层级底色），解决脚本创作与剧情工坊各功能区块整铺无边界的问题。
+- [x] **URL Hash 状态持久化（刷新保持当前工作台 Tab）**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/js/app.js`
+  - **目标**：`switchStep` 切换步骤时同步更新 `location.hash`（如 `#step-6`），页面加载或刷新时自动恢复到对应工作台，避免每次刷新都跳回「1. 导入素材」。
+- [x] **顶部导航栏「分析流 vs 创作工坊」视觉分组**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`
+  - **目标**：在顶部导航中用细竖线分隔「1–4 拆解与蒸馏」和「脚本创作 / 剧情工坊」，弱化后两者的线性编号依赖，让独立创作入口更直观。
+- [x] **常用多列内联栅格抽离与窄屏单列降级**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`
+  - **目标**：将脚本创作与剧情工坊中硬编码的内联 `grid-template-columns` 抽离为语义化样式类，在 `max-width: 960px` 下自动降级为单列布局，提升左右分屏使用体验。
+- [x] **替换 6 处浏览器原生 `alert()` / `confirm()` 弹窗**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/js/`、`src/storyboard_analyzer/web/static/index.html`
+  - **目标**：用统一的深/浅双主题 Toast 与自定义确认弹窗替代原生阻塞弹窗，保持视觉一致性和流畅体验。

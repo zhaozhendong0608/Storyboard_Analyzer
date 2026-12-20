@@ -297,8 +297,9 @@ async function batchDeleteSelectedDramaEpisodes() {
   const filenames = selected.map((el) => el.value);
   const labels = selected.map((el) => el.dataset.label || el.value);
   const preview = labels.slice(0, 8).join("、") + (labels.length > 8 ? ` 等共 ${labels.length} 条` : "");
-  const ok = window.confirm(
-    `确定要永久批量删除以下 ${filenames.length} 条分集版本吗？\n\n${preview}\n\n删除后无法恢复！`
+  const ok = await showConfirmDialog(
+    `确定要永久批量删除以下 ${filenames.length} 条分集版本吗？\n\n${preview}\n\n删除后无法恢复！`,
+    { title: "批量删除分集版本", okText: "确认删除", danger: true }
   );
   if (!ok) return;
 
@@ -581,8 +582,9 @@ function _renderCurrentDramaView() {
 async function deleteDramaEpisodeByFile(ev, filename, epLabel, version, epTitle) {
   if (ev) ev.stopPropagation();
   if (!activeDramaProjectId || !filename) return;
-  const ok = window.confirm(
-    `确定要永久删除 ${epLabel} · v${version}《${epTitle || ""}》吗？\n\n删除后无法恢复。`
+  const ok = await showConfirmDialog(
+    `确定要永久删除 ${epLabel} · v${version}《${epTitle || ""}》吗？\n\n删除后无法恢复。`,
+    { title: "删除分集版本", okText: "确认删除", danger: true }
   );
   if (!ok) return;
   try {
@@ -1454,15 +1456,16 @@ async function loadDramaStoryline() {
   }
 }
 
-function exportDramaStorylineSimple() {
+async function exportDramaStorylineSimple() {
   const data = currentDramaStorylineData;
   const eps = (data && data.episodes) || [];
   if (!eps.length) {
     showToast("暂无定稿剧情可导出");
     return;
   }
-  const includeHeader = window.confirm(
-    "导出精简对话版时，是否包含「第 X 集 · 集数标题」？\n\n【确定】包含集数标题\n【取消】仅导出纯对话（角色：台词）"
+  const includeHeader = await showConfirmDialog(
+    "导出精简对话版时，是否包含「第 X 集 · 集数标题」？\n\n点击「包含集数标题」将保留分集标题；点击「仅导出纯台词」将只保留「角色：台词」。",
+    { title: "导出精简对话版", okText: "包含集数标题", cancelText: "仅导出纯台词" }
   );
   const lines = [];
   if (includeHeader) {
@@ -1497,9 +1500,10 @@ function exportDramaStorylineSimple() {
 async function runDramaEpisodeRepair(filename, epLabel, epTitle) {
   if (!activeDramaProjectId || !filename) return;
   const hasAudit = Boolean((currentDramaAuditMarkdown || "").trim());
-  const hint = window.prompt(
+  const hint = await showPromptDialog(
     `即将基于「全剧记忆归档」${hasAudit ? "与「AI 串联体检报告」" : ""}定向修复 ${epLabel}《${epTitle}》。\n\n可输入你的额外修改要求（留空则按全剧连贯性自动修复）：`,
-    ""
+    "",
+    { title: "AI 定向修复分集", okText: "开始修复", placeholder: "例如：加强结尾冲突、修正人物称呼…" }
   );
   if (hint === null) return; // 用户点了取消
 
@@ -1709,8 +1713,9 @@ async function _executeAuditItemRepair(idx) {
 async function confirmAndRepairSingleAuditItem(idx) {
   const it = currentDramaAuditRepairItems[idx];
   if (!it) return;
-  const ok = window.confirm(
-    `【编剧确认修改】\n\n集数：${it.episode_label}《${it.episode_title}》\n不合格点：${it.issue}\n建议修改：${it.fix_suggestion}\n\n确认授权 AI 自动修复此集吗？（不会覆盖旧定稿）`
+  const ok = await showConfirmDialog(
+    `集数：${it.episode_label}《${it.episode_title}》\n不合格点：${it.issue}\n建议修改：${it.fix_suggestion}\n\n确认授权 AI 自动修复此集吗？（不会覆盖旧定稿）`,
+    { title: "编剧确认修改", okText: "授权 AI 修复" }
   );
   if (!ok) return;
   const done = await _executeAuditItemRepair(idx);
@@ -1731,8 +1736,9 @@ async function confirmAndRepairAllSelectedAuditItems() {
       return `- ${it.episode_label}《${it.episode_title}》：${it.issue}`;
     })
     .join("\n");
-  const ok = window.confirm(
-    `【编剧批量确认修改】\n\n以下 ${checked.length} 集存在不合格项，确认授权 AI 依次自动修复吗？\n\n${summary}\n\n（所有修复稿均需你审核后带入分镜区，绝不覆盖旧定稿）`
+  const ok = await showConfirmDialog(
+    `以下 ${checked.length} 集存在不合格项，确认授权 AI 依次自动修复吗？\n\n${summary}\n\n（所有修复稿均需你审核后带入分镜区，绝不覆盖旧定稿）`,
+    { title: "编剧批量确认修改", okText: "授权批量修复" }
   );
   if (!ok) return;
 

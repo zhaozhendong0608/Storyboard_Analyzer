@@ -25,15 +25,124 @@
       setTimeout(() => t.classList.remove("show"), 2200);
     }
 
-    function switchStep(step) {
+    // 通用双主题确认弹窗（替代浏览器原生 window.confirm）
+    function showConfirmDialog(message, options = {}) {
+      return new Promise((resolve) => {
+        const overlay = document.getElementById("appDialogOverlay");
+        const titleEl = document.getElementById("appDialogTitle");
+        const msgEl = document.getElementById("appDialogMessage");
+        const inputWrap = document.getElementById("appDialogInputWrap");
+        const okBtn = document.getElementById("appDialogOkBtn");
+        const cancelBtn = document.getElementById("appDialogCancelBtn");
+        if (!overlay) return resolve(window.confirm(message));
+
+        titleEl.textContent = options.title || "请确认";
+        msgEl.textContent = message || "";
+        inputWrap.style.display = "none";
+        okBtn.textContent = options.okText || "确定";
+        cancelBtn.textContent = options.cancelText || "取消";
+        okBtn.style.background = options.danger ? "var(--danger)" : "var(--accent)";
+        okBtn.style.color = options.danger ? "#ffffff" : "var(--accent-ink)";
+
+        overlay.style.display = "flex";
+        const cleanup = (result) => {
+          overlay.style.display = "none";
+          okBtn.onclick = null;
+          cancelBtn.onclick = null;
+          overlay.onclick = null;
+          document.removeEventListener("keydown", onKey);
+          resolve(result);
+        };
+        const onKey = (e) => {
+          if (e.key === "Escape") cleanup(false);
+        };
+        okBtn.onclick = () => cleanup(true);
+        cancelBtn.onclick = () => cleanup(false);
+        overlay.onclick = () => cleanup(false);
+        document.addEventListener("keydown", onKey);
+        okBtn.focus();
+      });
+    }
+
+    // 通用双主题输入弹窗（替代浏览器原生 window.prompt）
+    function showPromptDialog(message, defaultValue = "", options = {}) {
+      return new Promise((resolve) => {
+        const overlay = document.getElementById("appDialogOverlay");
+        const titleEl = document.getElementById("appDialogTitle");
+        const msgEl = document.getElementById("appDialogMessage");
+        const inputWrap = document.getElementById("appDialogInputWrap");
+        const inputEl = document.getElementById("appDialogInput");
+        const okBtn = document.getElementById("appDialogOkBtn");
+        const cancelBtn = document.getElementById("appDialogCancelBtn");
+        if (!overlay) return resolve(window.prompt(message, defaultValue));
+
+        titleEl.textContent = options.title || "请输入";
+        msgEl.textContent = message || "";
+        inputWrap.style.display = "block";
+        inputEl.value = defaultValue || "";
+        inputEl.placeholder = options.placeholder || "可留空直接确认…";
+        okBtn.textContent = options.okText || "确定";
+        cancelBtn.textContent = options.cancelText || "取消";
+        okBtn.style.background = "var(--accent)";
+        okBtn.style.color = "var(--accent-ink)";
+
+        overlay.style.display = "flex";
+        const cleanup = (result) => {
+          overlay.style.display = "none";
+          okBtn.onclick = null;
+          cancelBtn.onclick = null;
+          overlay.onclick = null;
+          inputEl.onkeydown = null;
+          document.removeEventListener("keydown", onKey);
+          resolve(result);
+        };
+        const onKey = (e) => {
+          if (e.key === "Escape") cleanup(null);
+        };
+        inputEl.onkeydown = (e) => {
+          if (e.key === "Enter") cleanup(inputEl.value);
+        };
+        okBtn.onclick = () => cleanup(inputEl.value);
+        cancelBtn.onclick = () => cleanup(null);
+        overlay.onclick = () => cleanup(null);
+        document.addEventListener("keydown", onKey);
+        setTimeout(() => { inputEl.focus(); inputEl.select(); }, 10);
+      });
+    }
+
+    // 切换主工作台步骤，并同步更新 URL Hash 以便刷新保持当前页面
+    function switchStep(step, options = {}) {
+      const stepNum = Number(step);
+      const targetView = document.getElementById(`view-${stepNum}`);
+      const targetBtn = document.querySelector(`.step-btn[data-step="${stepNum}"]`);
+      if (!targetView || !targetBtn) return;
+
       document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
       document.querySelectorAll(".step-btn").forEach(b => b.classList.remove("active"));
-      document.getElementById(`view-${step}`).classList.add("active");
-      document.querySelector(`.step-btn[data-step="${step}"]`).classList.add("active");
-      if (step === 4) { loadDistillReportList(); loadDistillHistory(); }
-      if (step === 5) initScriptStudioView();
-      if (step === 6 && typeof initDramaStudioView === "function") initDramaStudioView();
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      targetView.classList.add("active");
+      targetBtn.classList.add("active");
+
+      if (options.updateHash !== false) {
+        const nextHash = `#step-${stepNum}`;
+        if (window.location.hash !== nextHash) {
+          history.replaceState(null, "", nextHash);
+        }
+      }
+
+      if (stepNum === 4) { loadDistillReportList(); loadDistillHistory(); }
+      if (stepNum === 5) initScriptStudioView();
+      if (stepNum === 6 && typeof initDramaStudioView === "function") initDramaStudioView();
+      if (!options.skipScroll) {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    }
+
+    // 从 URL Hash 恢复当前工作台步骤
+    function restoreStepFromHash() {
+      const m = window.location.hash.match(/^#step-([1-6])$/);
+      if (m) {
+        switchStep(Number(m[1]), { updateHash: false, skipScroll: true });
+      }
     }
 
     function formatMs(ms) {
@@ -1142,4 +1251,8 @@
     document.addEventListener("DOMContentLoaded", () => {
       checkPublicAccessGate();
       loadUserQuotaBadge();
+      restoreStepFromHash();
     });
+
+    // 支持手动修改地址栏 Hash 时自动切换工作台
+    window.addEventListener("hashchange", restoreStepFromHash);
