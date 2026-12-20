@@ -105,3 +105,21 @@
 - [x] **替换 6 处浏览器原生 `alert()` / `confirm()` 弹窗**
   - **涉及文件**：`src/storyboard_analyzer/web/static/js/`、`src/storyboard_analyzer/web/static/index.html`
   - **目标**：用统一的深/浅双主题 Toast 与自定义确认弹窗替代原生阻塞弹窗，保持视觉一致性和流畅体验。
+
+
+---
+
+## 统一设置中心（模型 + Obsidian + 存储）
+
+- [x] **顶栏入口升级为「设置」并改造设置弹窗为双 Tab 分区**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`、`src/storyboard_analyzer/web/static/js/app.js`
+  - **目标**：将右上角「模型设置」及各处文案统一升级为「设置」；设置弹窗内部拆分为「大模型与额度」与「Obsidian 与存储」两个 Tab，支持 `openSettingsModal('llm' | 'storage')` 定向打开对应分区。
+- [x] **Obsidian 本地仓库路径迁入设置中心，精简 Step 3 页面**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`、`src/storyboard_analyzer/web/static/js/app.js`
+  - **目标**：在「设置 → Obsidian 与存储」中统一管理 Obsidian 知识库路径（输入、原生弹窗选择目录、保存持久化）与 `temp_workspace/` 缓存清理；将 Step 3 原先的大路径输入框精简为轻状态提示（显示当前绑定目录名，点击直达设置）。
+- [x] **全站「导入 Obsidian」未配置路径时自动引导直达设置**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/js/app.js`、`distill.js`、`script_studio.js`、`drama_studio.js`
+  - **目标**：在 Step 3（分镜报告）、Step 4（深度蒸馏）、Step 5（脚本创作）、Step 6（剧情工坊导演/演员本）点击「入 Obsidian」时，若尚未配置 Obsidian 路径，自动提示并直接打开「设置 → Obsidian 与存储」Tab，选完保存即可导出。
+- [x] **同步更新帮助手册（`guide.html`）中的设置中心说明**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/guide.html`
+  - **目标**：更新帮助手册中关于「模型设置」和「Obsidian 路径配置」的指引文案，与新版统一「设置」中心保持一致。

@@ -1878,6 +1878,8 @@ async function exportDramaToObsidian(docType = "director") {
     showToast("请先生成或打开一份分镜");
     return;
   }
+  const dir = await ensureObsidianConfigured();
+  if (!dir) return;
   try {
     const res = await fetch("/api/drama/export-obsidian", {
       method: "POST",

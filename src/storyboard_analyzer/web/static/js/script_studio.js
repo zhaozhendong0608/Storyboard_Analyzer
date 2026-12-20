@@ -545,6 +545,8 @@
 
     async function exportScriptToObsidian() {
       if (!currentScriptMarkdown) return showToast("暂无可导出的实拍手册");
+      const dir = await ensureObsidianConfigured();
+      if (!dir) return;
       try {
         const res = await fetch("/api/export/markdown", {
           method: "POST",
@@ -552,6 +554,7 @@
           body: JSON.stringify({
             title: currentScriptTitle || "实拍分镜手册",
             markdown_content: currentScriptMarkdown,
+            obsidian_dir: dir,
             creator_name: currentScriptCreator,
           }),
         });

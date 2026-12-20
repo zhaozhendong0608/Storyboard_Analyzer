@@ -110,6 +110,8 @@
       });
     }
 
+    let lastActiveStep = 1;
+
     // 切换主工作台步骤，并同步更新 URL Hash 以便刷新保持当前页面
     function switchStep(step, options = {}) {
       const stepNum = Number(step);
@@ -117,6 +119,7 @@
       const targetBtn = document.querySelector(`.step-btn[data-step="${stepNum}"]`);
       if (!targetView || !targetBtn) return;
 
+      lastActiveStep = stepNum;
       document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
       document.querySelectorAll(".step-btn").forEach(b => b.classList.remove("active"));
       targetView.classList.add("active");
@@ -137,9 +140,14 @@
       }
     }
 
-    // 从 URL Hash 恢复当前工作台步骤
+    // 从 URL Hash 恢复当前工作台步骤或系统设置页
     function restoreStepFromHash() {
-      const m = window.location.hash.match(/^#step-([1-6])$/);
+      const hash = window.location.hash;
+      if (hash === "#settings" || hash === "#settings-storage") {
+        openSettingsModal(hash === "#settings-storage" ? "storage" : "llm", { updateHash: false, skipScroll: true });
+        return;
+      }
+      const m = hash.match(/^#step-([1-6])$/);
       if (m) {
         switchStep(Number(m[1]), { updateHash: false, skipScroll: true });
       }
@@ -1083,12 +1091,60 @@
       document.getElementById("renderStatus").textContent = `已加载本地报告：${data.md_path || data.json_path}`;
     }
 
+    // 检查是否已配置 Obsidian 本地目录；未配置时弹窗引导直达「系统设置 → Obsidian 与存储」
+    async function ensureObsidianConfigured() {
+      const input = document.getElementById("outputDirInput");
+      let dir = (input ? input.value : "").trim();
+      if (dir) return dir;
+      await loadSettings();
+      dir = (input ? input.value : "").trim();
+      if (dir) return dir;
+
+      const go = await showConfirmDialog(
+        "尚未配置本地 Obsidian 知识库目录。\n\n是否立即前往「系统设置 → Obsidian 与存储」选择并保存目录？",
+        { title: "请先配置 Obsidian 路径", okText: "前往设置", cancelText: "暂不导出" }
+      );
+      if (go) {
+        openSettingsModal("storage");
+      }
+      return null;
+    }
+
+    // 同步更新 Step 3 轻状态条上的 Obsidian 目录提示
+    function syncObsidianHint(dirPath) {
+      const hintEl = document.getElementById("step3ObsidianHint");
+      if (!hintEl) return;
+      const p = (dirPath || "").trim();
+      hintEl.textContent = p || "未配置";
+      hintEl.title = p || "尚未配置本地 Obsidian 知识库路径";
+    }
+
+    // 保存 Obsidian 本地知识库路径到后端配置
+    async function saveObsidianSettings() {
+      const input = document.getElementById("outputDirInput");
+      const obsidian_dir = (input ? input.value : "").trim();
+      try {
+        const res = await fetch("/api/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ obsidian_dir }),
+        });
+        if (!res.ok) throw new Error("保存失败");
+        syncObsidianHint(obsidian_dir);
+        showToast(obsidian_dir ? "Obsidian 知识库路径已保存" : "已清空 Obsidian 路径");
+      } catch (err) {
+        showToast(`保存失败：${err.message}`);
+      }
+    }
+
     async function loadSettings() {
       try {
         const res = await fetch("/api/settings");
         if (!res.ok) return;
         const s = await res.json();
-        if (s.obsidian_dir) document.getElementById("outputDirInput").value = s.obsidian_dir;
+        const dirInput = document.getElementById("outputDirInput");
+        if (dirInput) dirInput.value = s.obsidian_dir || "";
+        syncObsidianHint(s.obsidian_dir || "");
         if (s.llm_base_url) document.getElementById("cfgBaseUrl").value = s.llm_base_url;
         const apiKeyInput = document.getElementById("cfgApiKey");
         apiKeyInput.value = "";
@@ -1111,10 +1167,38 @@
       } catch (_) {}
     }
 
-    function openSettingsModal() {
+    // 切换系统设置页面内的左侧分区（llm / storage）
+    function switchSettingsTab(tab = "llm") {
+      const isStorage = tab === "storage";
+      const llmTab = document.getElementById("settingsTabLlm");
+      const storageTab = document.getElementById("settingsTabStorage");
+      const llmPane = document.getElementById("settingsPaneLlm");
+      const storagePane = document.getElementById("settingsPaneStorage");
+      if (llmPane) llmPane.style.display = isStorage ? "none" : "block";
+      if (storagePane) storagePane.style.display = isStorage ? "block" : "none";
+      if (llmTab) llmTab.classList.toggle("active", !isStorage);
+      if (storageTab) storageTab.classList.toggle("active", isStorage);
+      if (isStorage) loadCacheStats();
+    }
+
+    // 打开页面级系统设置中心，支持定向切换到指定分区
+    function openSettingsModal(defaultTab = "llm", options = {}) {
       loadSettings();
       loadCacheStats();
-      document.getElementById("settingsBackdrop").classList.add("open");
+      document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
+      document.querySelectorAll(".step-btn").forEach(b => b.classList.remove("active"));
+      const settingsView = document.getElementById("view-settings");
+      if (settingsView) settingsView.classList.add("active");
+      switchSettingsTab(defaultTab);
+      if (options.updateHash !== false) {
+        const nextHash = defaultTab === "storage" ? "#settings-storage" : "#settings";
+        if (window.location.hash !== nextHash) {
+          history.replaceState(null, "", nextHash);
+        }
+      }
+      if (!options.skipScroll) {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
     }
 
     async function loadCacheStats() {
@@ -1148,8 +1232,9 @@
       }
     }
 
+    // 关闭系统设置页，返回之前所在的工作台步骤
     function closeSettingsModal() {
-      document.getElementById("settingsBackdrop").classList.remove("open");
+      switchStep(lastActiveStep || 1);
     }
 
     function applyPreset(url, model) {

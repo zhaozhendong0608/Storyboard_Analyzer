@@ -246,6 +246,45 @@
       align-items: start;
     }
 
+    /* 页面级系统设置中心（左栏分组 + 右栏配置卡片） */
+    .settings-layout {
+      display: grid;
+      grid-template-columns: 220px minmax(0, 1fr);
+      gap: 24px;
+      align-items: start;
+    }
+
+    .settings-nav {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .settings-nav-btn {
+      width: 100%;
+      text-align: left;
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--ink-muted);
+      font-size: 13.5px;
+      cursor: pointer;
+      transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .settings-nav-btn:hover {
+      background: var(--surface);
+      color: var(--ink);
+    }
+
+    .settings-nav-btn.active {
+      background: var(--surface);
+      color: var(--ink);
+      border-color: var(--border-strong);
+      font-weight: 500;
+    }
+
     /* 响应式表单多列栅格（窄屏自动降级为单列） */
     .form-grid-2,
     .form-grid-3,
@@ -1100,7 +1139,8 @@
       }
 
       .pack-layout,
-      .workspace-grid {
+      .workspace-grid,
+      .settings-layout {
         grid-template-columns: 1fr;
       }
 
@@ -1137,7 +1177,7 @@
         style="display:none; font-size:12px; padding:4px 10px; border-radius:999px; border:1px solid var(--border); color:var(--accent);"
         title="当前体验码剩余额度"></span>
       <a class="ghost-btn" href="/guide" style="text-decoration:none;">帮助手册</a>
-      <button class="ghost-btn" onclick="openSettingsModal()">模型设置</button>
+      <button class="ghost-btn" onclick="openSettingsModal()">设置</button>
       <button class="ghost-btn" id="themeToggle" onclick="toggleTheme()">浅色模式</button>
       <button class="ghost-btn" onclick="openDrawer()">历史记录</button>
     </div>
@@ -1299,10 +1339,12 @@
         <label class="field-label" for="jsonInput">粘贴 AI Studio 返回的 JSON 内容</label>
         <textarea id="jsonInput" class="textarea-input mono" rows="7"
           placeholder='{"schema_version": "1.0.0", ...}'></textarea>
-        <div class="render-controls">
-          <input id="outputDirInput" class="text-input" style="flex:1; min-width:240px;" type="text"
-            placeholder="本地 Obsidian 知识库目录（设置一次后自动记住）" />
-          <button class="ghost-btn" type="button" onclick="pickObsidianFolder()">选择目录</button>
+        <div class="render-controls" style="justify-content:space-between; align-items:center;">
+          <div style="display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--ink-muted); min-width:0;">
+            <span>Obsidian 目录：</span>
+            <span id="step3ObsidianHint" class="mono" style="color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:340px;">未配置</span>
+            <button class="ghost-btn" type="button" style="font-size:12px; padding:3px 10px;" onclick="openSettingsModal('storage')">去设置</button>
+          </div>
           <button class="primary-btn" id="renderBtn" onclick="renderReport()">校验并生成报告</button>
         </div>
         <div id="renderStatus" style="margin-top:10px; font-size:13px; color:var(--ink-muted);"></div>
@@ -1978,6 +2020,107 @@
         </div>
       </div>
     </section>
+    <!-- SYSTEM SETTINGS VIEW (页面级统一设置中心) -->
+    <section class="view" id="view-settings">
+      <div style="display:flex; justify-content:space-between; align-items:flex-end; gap:16px; flex-wrap:wrap; margin-bottom:28px;">
+        <div>
+          <h1 class="page-title serif" style="margin-bottom:8px;">系统设置</h1>
+          <p class="page-desc" style="margin-bottom:0;">统一管理大模型 API 配置、Obsidian 本地知识库导出路径与本地缓存空间。</p>
+        </div>
+        <button type="button" class="ghost-btn" onclick="closeSettingsModal()">← 返回工作台</button>
+      </div>
+
+      <div class="settings-layout">
+        <!-- 左侧分组导航 -->
+        <aside class="card" style="padding:10px;">
+          <nav class="settings-nav" aria-label="设置分区">
+            <button type="button" id="settingsTabLlm" class="settings-nav-btn active"
+              onclick="switchSettingsTab('llm')">大模型与 API</button>
+            <button type="button" id="settingsTabStorage" class="settings-nav-btn"
+              onclick="switchSettingsTab('storage')">Obsidian 与存储</button>
+          </nav>
+        </aside>
+
+        <!-- 右侧配置内容区 -->
+        <div>
+          <!-- 分区 1：大模型与 API -->
+          <div id="settingsPaneLlm" class="card" style="padding:26px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:18px;">
+              <div>
+                <div style="font-size:16px; font-weight:600; color:var(--ink);">大模型与 API 配置</div>
+                <div style="font-size:12.5px; color:var(--ink-muted); margin-top:2px;">用于深度蒸馏、脚本创作、剧情工坊与 AI 串联体检（支持任意 OpenAI 兼容接口）。</div>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" class="ghost-btn" style="font-size:12px; padding:4px 10px;"
+                  onclick="applyPreset('https://api.deepseek.com', 'deepseek-chat')">DeepSeek-V3</button>
+                <button type="button" class="ghost-btn" style="font-size:12px; padding:4px 10px;"
+                  onclick="applyPreset('https://api.deepseek.com', 'deepseek-reasoner')">DeepSeek-R1</button>
+                <button type="button" class="ghost-btn" style="font-size:12px; padding:4px 10px;"
+                  onclick="applyPreset('https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-plus')">通义千问</button>
+              </div>
+            </div>
+
+            <div style="display:flex; flex-direction:column; gap:16px;">
+              <div class="form-grid-2">
+                <div>
+                  <label class="field-label" for="cfgBaseUrl">API Base URL（OpenAI 兼容格式）</label>
+                  <input id="cfgBaseUrl" class="text-input mono" type="text" placeholder="https://api.deepseek.com" />
+                </div>
+                <div>
+                  <label class="field-label" for="cfgModel">模型名称</label>
+                  <input id="cfgModel" class="text-input mono" type="text" placeholder="deepseek-chat" />
+                </div>
+              </div>
+              <div>
+                <label class="field-label" for="cfgApiKey">API Key（仅保存在本地，接口脱敏返回）</label>
+                <input id="cfgApiKey" class="text-input mono" type="password" placeholder="sk-..." />
+              </div>
+              <div>
+                <label class="field-label" for="cfgPixabayKey">Pixabay API Key（可选，用于脚本配参考图；支持中文检索）</label>
+                <input id="cfgPixabayKey" class="text-input mono" type="password" placeholder="免费申请于 pixabay.com/api/docs" />
+              </div>
+              <div style="padding-top:14px; border-top:1px solid var(--border); display:flex; justify-content:flex-end;">
+                <button type="button" class="primary-btn" onclick="saveModelSettings()">保存模型配置</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 分区 2：Obsidian 与存储 -->
+          <div id="settingsPaneStorage" class="card" style="display:none; padding:26px;">
+            <div style="font-size:16px; font-weight:600; color:var(--ink); margin-bottom:4px;">Obsidian 与本地存储</div>
+            <div style="font-size:12.5px; color:var(--ink-muted); margin-bottom:20px;">统一管理本地 Obsidian 知识库导出路径与临时缓存空间（全站分镜报告、深度蒸馏、脚本创作、剧情工坊共用）。</div>
+
+            <div style="display:flex; flex-direction:column; gap:18px;">
+              <!-- Obsidian 知识库目录配置 -->
+              <div style="padding:16px 18px; border:1px solid var(--border); border-radius:8px; background:var(--bg);">
+                <label class="field-label" for="outputDirInput" style="color:var(--ink); font-weight:500;">Obsidian 本地知识库目录</label>
+                <div style="font-size:12px; color:var(--ink-muted); margin-bottom:10px; line-height:1.6;">
+                  设置一次后自动持久化记住；导出分镜报告、博主圣经、实拍脚本与剧情分镜时将自动归档至此目录。
+                </div>
+                <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                  <input id="outputDirInput" class="text-input mono" style="flex:1; min-width:220px;" type="text"
+                    placeholder="例如：/Users/你的用户名/Documents/ObsidianVault" />
+                  <button type="button" class="ghost-btn" onclick="pickObsidianFolder()">选择目录</button>
+                  <button type="button" class="primary-btn" style="padding:8px 18px; font-size:13px;" onclick="saveObsidianSettings()">保存路径</button>
+                </div>
+              </div>
+
+              <!-- 本地缓存管理 -->
+              <div style="padding:16px 18px; border:1px solid var(--border); border-radius:8px; background:var(--bg);">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                  <span class="field-label" style="margin:0; color:var(--ink); font-weight:500;">本地缓存与上传临时文件</span>
+                  <span id="cacheSizeText" class="mono" style="font-size:13px; color:var(--accent);">计算中...</span>
+                </div>
+                <div style="font-size:12.5px; color:var(--ink-muted); margin-bottom:14px; line-height:1.6;">
+                  清理 <code class="mono">temp_workspace/</code> 下的临时视频与缓存，不会删除已生成的素材包与分镜报告。
+                </div>
+                <button type="button" class="ghost-btn" id="clearCacheBtn" onclick="clearLocalCache()">一键清理缓存</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
   </main>
 
   <!-- Public Access Gate Overlay (shown only when FRAMEMIND_ACCESS_ANSWER is enabled) -->
@@ -2079,58 +2222,6 @@
         <div style="display:flex; justify-content:flex-end; gap:10px;">
           <button class="ghost-btn" onclick="runDramaSequelWriteStream()">不满意，换一版重写</button>
           <button class="primary-btn" onclick="adoptDramaSequelDraft()">采纳并去生成分镜 →</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Model Settings Modal -->
-  <div class="drawer-backdrop" id="settingsBackdrop" onclick="closeSettingsModal()">
-    <div class="drawer" onclick="event.stopPropagation()">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:24px;">
-        <h2 class="serif" style="margin:0; font-size:20px;">大模型与导出设置</h2>
-        <button class="ghost-btn" onclick="closeSettingsModal()">关闭</button>
-      </div>
-
-      <div style="display:flex; gap:8px; margin-bottom:20px; flex-wrap:wrap;">
-        <button class="ghost-btn" style="font-size:12px; padding:4px 10px;"
-          onclick="applyPreset('https://api.deepseek.com', 'deepseek-chat')">DeepSeek-V3</button>
-        <button class="ghost-btn" style="font-size:12px; padding:4px 10px;"
-          onclick="applyPreset('https://api.deepseek.com', 'deepseek-reasoner')">DeepSeek-R1</button>
-        <button class="ghost-btn" style="font-size:12px; padding:4px 10px;"
-          onclick="applyPreset('https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-plus')">通义千问</button>
-      </div>
-
-      <div style="display:flex; flex-direction:column; gap:16px;">
-        <div>
-          <label class="field-label" for="cfgBaseUrl">API Base URL（OpenAI 兼容格式）</label>
-          <input id="cfgBaseUrl" class="text-input mono" type="text" placeholder="https://api.deepseek.com" />
-        </div>
-        <div>
-          <label class="field-label" for="cfgApiKey">API Key（仅保存在本地）</label>
-          <input id="cfgApiKey" class="text-input mono" type="password" placeholder="sk-..." />
-        </div>
-        <div>
-          <label class="field-label" for="cfgModel">模型名称</label>
-          <input id="cfgModel" class="text-input mono" type="text" placeholder="deepseek-chat" />
-        </div>
-        <div>
-          <label class="field-label" for="cfgPixabayKey">Pixabay API Key（可选，用于脚本配参考图；支持中文检索）</label>
-          <input id="cfgPixabayKey" class="text-input mono" type="password" placeholder="免费申请于 pixabay.com/api/docs" />
-        </div>
-        <div style="padding-top:12px; border-top:1px solid var(--border);">
-          <button class="primary-btn" style="width:100%;" onclick="saveModelSettings()">保存配置</button>
-        </div>
-
-        <div style="margin-top:12px; padding-top:16px; border-top:1px solid var(--border);">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
-            <span class="field-label" style="margin:0;">本地缓存与上传临时文件</span>
-            <span id="cacheSizeText" class="mono" style="font-size:13px; color:var(--ink-muted);">计算中...</span>
-          </div>
-          <div style="font-size:12px; color:var(--ink-muted); margin-bottom:12px; line-height:1.6;">
-            清理 <code class="mono">temp_workspace/</code> 下的临时视频与缓存，不会删除已生成的素材包与分镜报告。
-          </div>
-          <button class="ghost-btn" id="clearCacheBtn" style="width:100%;" onclick="clearLocalCache()">一键清理缓存</button>
         </div>
       </div>
     </div>

@@ -371,11 +371,8 @@
 
     async function exportDistillToObsidian() {
       if (!currentDistillMarkdown) return;
-      let dir = document.getElementById("outputDirInput").value.trim();
-      if (!dir) {
-        await pickObsidianFolder();
-        dir = document.getElementById("outputDirInput").value.trim();
-      }
+      const dir = await ensureObsidianConfigured();
+      if (!dir) return;
       const res = await fetch("/api/export/markdown", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -403,6 +400,7 @@
         if (!res.ok) throw new Error(data.detail || "选择目录失败");
         if (data.path) {
           document.getElementById("outputDirInput").value = data.path;
+          if (typeof syncObsidianHint === "function") syncObsidianHint(data.path);
           showToast("已记住 Obsidian 目录");
         }
       } catch (err) {
@@ -415,18 +413,8 @@
         showToast("请先生成或加载一份分镜报告");
         return;
       }
-      let dir = document.getElementById("outputDirInput").value.trim();
-      if (!dir) {
-        await pickObsidianFolder();
-        dir = document.getElementById("outputDirInput").value.trim();
-        if (!dir) return;
-      } else {
-        await fetch("/api/settings", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ obsidian_dir: dir }),
-        });
-      }
+      const dir = await ensureObsidianConfigured();
+      if (!dir) return;
       try {
         const res = await fetch("/api/export/obsidian", {
           method: "POST",
