@@ -6,11 +6,18 @@
     let currentDistillTitle = "";
     let currentDistillMarkdown = "";
 
-    // Theme management
+    // 主题切换（同步更新顶栏图标与悬停提示）
     function applyTheme(theme) {
       document.documentElement.setAttribute("data-theme", theme);
       localStorage.setItem("framemind_theme", theme);
-      document.getElementById("themeToggle").textContent = theme === "dark" ? "浅色模式" : "深色模式";
+      const btn = document.getElementById("themeToggle");
+      if (!btn) return;
+      const nextLabel = theme === "dark" ? "切换浅色模式" : "切换深色模式";
+      btn.title = nextLabel;
+      btn.setAttribute("aria-label", nextLabel);
+      btn.innerHTML = theme === "dark"
+        ? '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>'
+        : '<svg viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>';
     }
     function toggleTheme() {
       const cur = document.documentElement.getAttribute("data-theme") || "dark";

@@ -56,6 +56,37 @@
       transition: background-color 0.2s ease, color 0.2s ease;
     }
 
+    /* 双主题专属摄影取景器背景层（固定铺满、中间留白不干扰阅读） */
+    body {
+      position: relative;
+      min-height: 100vh;
+    }
+
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      background-image: url("/static/images/bg-dark.jpg");
+      background-size: cover;
+      background-position: center;
+      background-repeat: no-repeat;
+      opacity: 0.72;
+      transition: opacity 0.25s ease, background-image 0.25s ease;
+    }
+
+    [data-theme="light"] body::before {
+      background-image: url("/static/images/bg-light.jpg");
+      opacity: 0.78;
+    }
+
+    .topbar,
+    .container {
+      position: relative;
+      z-index: 1;
+    }
+
     .serif {
       font-family: "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
       font-weight: 500;
@@ -179,6 +210,39 @@
       background: var(--surface);
     }
 
+    /* 顶栏轻量图标按钮 */
+    .icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 34px;
+      height: 34px;
+      padding: 0;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: none;
+      color: var(--ink-muted);
+      cursor: pointer;
+      text-decoration: none;
+      transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .icon-btn:hover {
+      color: var(--ink);
+      background: var(--surface);
+      border-color: var(--border);
+    }
+
+    .icon-btn svg {
+      width: 17px;
+      height: 17px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.75;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
     .primary-btn {
       background: var(--accent);
       color: var(--accent-ink);
@@ -204,7 +268,7 @@
     .container {
       max-width: 1280px;
       margin: 0 auto;
-      padding: 56px 32px 96px;
+      padding: 32px 32px 72px;
     }
 
     .view {
@@ -216,15 +280,16 @@
     }
 
     .page-title {
-      font-size: 36px;
+      font-size: 32px;
       line-height: 1.25;
-      margin: 0 0 12px;
+      margin: 0 0 8px;
     }
 
     .page-desc {
       color: var(--ink-muted);
-      margin: 0 0 40px;
-      max-width: 62ch;
+      margin: 0 0 24px;
+      max-width: 66ch;
+      font-size: 14px;
     }
 
     .card {
@@ -307,28 +372,141 @@
       margin: 0 auto;
     }
 
-    .dropzone {
-      border: 1px dashed var(--border-strong);
+    /* 统一导入卡片：拖拽区 + 链接输入融为一体 */
+    .ingest-card {
       background: var(--surface);
-      border-radius: 10px;
-      padding: 44px 32px;
-      text-align: center;
-      cursor: pointer;
-      transition: border-color 0.15s ease, background-color 0.15s ease;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      transition: border-color 0.15s ease;
     }
 
-    .dropzone.dragover {
-      border-color: var(--accent);
+    .dropzone {
+      border: none;
+      background: transparent;
+      border-radius: 0;
+      padding: 28px 24px 24px;
+      text-align: center;
+      cursor: pointer;
+      transition: background-color 0.15s ease;
+    }
+
+    .dropzone:hover {
       background: var(--surface-hover);
     }
 
+    .dropzone.dragover {
+      background: var(--surface-hover);
+      box-shadow: inset 0 0 0 2px var(--accent);
+    }
+
+    .dropzone-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 36px;
+      height: 36px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--ink-muted);
+      margin-bottom: 10px;
+    }
+
     .dropzone-title {
-      font-size: 16px;
-      margin-bottom: 6px;
+      font-size: 15px;
+      font-weight: 500;
+      margin-bottom: 4px;
     }
 
     .dropzone-hint {
+      font-size: 12.5px;
+      color: var(--ink-muted);
+    }
+
+    .ingest-link-bar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 14px;
+      border-top: 1px dashed var(--border);
+      background: var(--bg);
+    }
+
+    .ingest-link-label {
+      font-size: 12px;
+      color: var(--ink-muted);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .ingest-link-bar .text-input {
+      background: transparent;
+      border: none;
+      padding: 6px 4px;
+      font-size: 13.5px;
+    }
+
+    .ingest-link-bar .text-input:focus {
+      border-color: transparent;
+    }
+
+    /* 折叠高级选项 */
+    .advanced-options {
+      margin-top: 16px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface);
+      padding: 0 14px;
+    }
+
+    .advanced-options summary {
+      list-style: none;
+      cursor: pointer;
+      padding: 11px 2px;
       font-size: 13px;
+      color: var(--ink-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      user-select: none;
+    }
+
+    .advanced-options summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .advanced-options summary:hover {
+      color: var(--ink);
+    }
+
+    .advanced-options summary .adv-chevron {
+      transition: transform 0.18s ease;
+      font-size: 12px;
+    }
+
+    .advanced-options[open] summary .adv-chevron {
+      transform: rotate(180deg);
+    }
+
+    .advanced-options-body {
+      padding: 4px 2px 16px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .ingest-action-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-top: 20px;
+      gap: 12px;
+    }
+
+    .ingest-action-hint {
+      font-size: 12.5px;
       color: var(--ink-muted);
     }
 
@@ -385,15 +563,21 @@
     .style-option {
       border: 1px solid var(--border);
       background: var(--surface);
-      border-radius: 6px;
-      padding: 12px;
+      border-radius: 8px;
+      padding: 10px 12px;
       text-align: left;
       cursor: pointer;
-      transition: border-color 0.15s ease;
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .style-option:hover {
+      border-color: var(--border-strong);
+      background: var(--surface-hover);
     }
 
     .style-option.active {
       border-color: var(--accent);
+      background: color-mix(in srgb, var(--accent) 8%, var(--surface));
     }
 
     .style-option-name {
@@ -1176,10 +1360,19 @@
       <span id="userQuotaBadge" class="mono"
         style="display:none; font-size:12px; padding:4px 10px; border-radius:999px; border:1px solid var(--border); color:var(--accent);"
         title="当前体验码剩余额度"></span>
-      <a class="ghost-btn" href="/guide" style="text-decoration:none;">帮助手册</a>
-      <button class="ghost-btn" onclick="openSettingsModal()">设置</button>
-      <button class="ghost-btn" id="themeToggle" onclick="toggleTheme()">浅色模式</button>
-      <button class="ghost-btn" onclick="openDrawer()">历史记录</button>
+      <a class="icon-btn" href="/guide" title="帮助手册" aria-label="帮助手册">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="M9.5 9.5a2.5 2.5 0 0 1 4.8.8c0 1.7-2.3 2.1-2.3 3.4"></path><line x1="12" y1="17.2" x2="12.01" y2="17.2"></line></svg>
+      </a>
+      <button class="icon-btn" onclick="openSettingsModal()" title="设置" aria-label="设置">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+      </button>
+      <button class="icon-btn" id="themeToggle" onclick="toggleTheme()" title="切换主题" aria-label="切换主题">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>
+      </button>
+      <button class="ghost-btn" onclick="openDrawer()" style="display:inline-flex; align-items:center; gap:6px;">
+        <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15.5 14"></polyline></svg>
+        <span>历史记录</span>
+      </button>
     </div>
   </header>
 
@@ -1189,35 +1382,31 @@
       <div class="ingest-shell">
         <h1 class="page-title serif">拆解一支影片的视听语言</h1>
         <p class="page-desc">
-          拖入本地视频或粘贴在线链接，自动完成切镜、3x3 故事板拼图与音频压缩，生成可直接拖入 Google AI Studio 的协作素材包。
+          拖入本地视频或粘贴链接，自动生成可直接用于 AI 分镜拆解的协作素材包。
         </p>
 
-        <div class="dropzone" id="dropzone" onclick="document.getElementById('fileInput').click()">
-          <input type="file" id="fileInput" accept="video/*" hidden />
-          <div class="dropzone-title" id="dropzoneTitle">点击或拖拽本地视频到此处</div>
-          <div class="dropzone-hint">支持 MP4 / MOV / MKV，仅在本地处理</div>
-        </div>
-
-        <div class="divider-or">或输入本地绝对路径 / 在线视频链接</div>
-
-        <label class="field-label" for="sourceInput">视频路径或网址（YouTube / B站）</label>
-        <input id="sourceInput" class="text-input" type="text"
-          placeholder="例如：https://www.bilibili.com/video/BVxxxx 或 /Users/.../demo.mp4" />
-
-        <div style="display:grid; grid-template-columns: 1fr 1.2fr; gap:12px; margin-top:16px;">
-          <div>
-            <label class="field-label" for="packCreatorInput">归属博主 / 分类（可选，自动按目录归档）</label>
-            <input id="packCreatorInput" class="text-input" type="text" list="creatorSuggestions"
-              placeholder="如：Johnny Harris / 影视飓风（留空归入 未分类）" />
+        <div class="ingest-card">
+          <div class="dropzone" id="dropzone" onclick="document.getElementById('fileInput').click()">
+            <input type="file" id="fileInput" accept="video/*" hidden />
+            <div class="dropzone-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="17 8 12 3 7 8"></polyline>
+                <line x1="12" y1="3" x2="12" y2="15"></line>
+              </svg>
+            </div>
+            <div class="dropzone-title" id="dropzoneTitle">点击或拖拽本地视频到此处</div>
+            <div class="dropzone-hint">支持 MP4 / MOV / MKV，仅在本地处理</div>
           </div>
-          <div>
-            <label class="field-label" for="packTagsInput">合集标签（可选，逗号分隔）</label>
-            <input id="packTagsInput" class="text-input" type="text" placeholder="如：地理科普, 地图动效, 快剪钩子" />
+
+          <div class="ingest-link-bar">
+            <label class="ingest-link-label" for="sourceInput">链接 / 路径</label>
+            <input id="sourceInput" class="text-input" type="text"
+              placeholder="粘贴 B站 / YouTube 网址，或本地视频绝对路径" />
           </div>
         </div>
-        <datalist id="creatorSuggestions"></datalist>
 
-        <div style="margin-top: 24px;">
+        <div style="margin-top: 20px;">
           <span class="field-label">镜头语言偏重风格</span>
           <div class="style-grid" id="styleGrid">
             <button type="button" class="style-option active" data-style="explainer_doc">
@@ -1239,22 +1428,45 @@
           </div>
         </div>
 
-        <div class="options-row">
-          <div style="display: flex; align-items: center; gap: 16px; flex-wrap: wrap;">
-            <label class="checkbox-label" style="gap: 8px;">
-              <span>切镜灵敏度</span>
-              <select id="sceneSensitivity"
-                style="padding: 5px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 13px;">
-                <option value="standard" selected>标准（默认）</option>
-                <option value="loose">宽松（暗场/Vlog 防过切）</option>
-                <option value="fine">精细（抓口播跳切）</option>
-              </select>
-            </label>
-            <label class="checkbox-label">
-              <input type="checkbox" id="skipWhisper" />
-              跳过本地语音转文字（直接用压缩音频让 Gemini 听）
-            </label>
+        <details class="advanced-options">
+          <summary>
+            <span>归档标签与高级选项（可选 · 默认标准切镜）</span>
+            <span class="adv-chevron" aria-hidden="true">▾</span>
+          </summary>
+          <div class="advanced-options-body">
+            <div style="display:grid; grid-template-columns: 1fr 1.2fr; gap:12px; margin-top:10px;">
+              <div>
+                <label class="field-label" for="packCreatorInput">归属博主 / 分类（留空归入未分类）</label>
+                <input id="packCreatorInput" class="text-input" type="text" list="creatorSuggestions"
+                  placeholder="如：Johnny Harris / 影视飓风" />
+              </div>
+              <div>
+                <label class="field-label" for="packTagsInput">合集标签（逗号分隔）</label>
+                <input id="packTagsInput" class="text-input" type="text" placeholder="如：地理科普, 地图动效, 快剪钩子" />
+              </div>
+            </div>
+            <datalist id="creatorSuggestions"></datalist>
+
+            <div style="display: flex; align-items: center; gap: 18px; flex-wrap: wrap;">
+              <label class="checkbox-label" style="gap: 8px;">
+                <span>切镜灵敏度</span>
+                <select id="sceneSensitivity"
+                  style="padding: 5px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--ink); font-size: 13px;">
+                  <option value="standard" selected>标准（默认）</option>
+                  <option value="loose">宽松（暗场/Vlog 防过切）</option>
+                  <option value="fine">精细（抓口播跳切）</option>
+                </select>
+              </label>
+              <label class="checkbox-label">
+                <input type="checkbox" id="skipWhisper" />
+                跳过本地语音转文字（直接用压缩音频让 Gemini 听）
+              </label>
+            </div>
           </div>
+        </details>
+
+        <div class="ingest-action-bar">
+          <span class="ingest-action-hint">仅在本地切镜与打包，不消耗大模型额度</span>
           <button class="primary-btn" id="startPackBtn" onclick="startPack()">开始预处理</button>
         </div>
 
