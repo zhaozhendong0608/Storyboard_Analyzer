@@ -482,6 +482,41 @@ def get_drama_episode_detail(project_id: str, episode_file: str) -> dict[str, An
     return data
 
 
+class DramaBatchDeleteEpisodesRequest(BaseModel):
+    filenames: list[str] = Field(min_length=1)
+
+
+@router.post("/api/drama/projects/{project_id}/episodes/batch-delete")
+def batch_delete_drama_episodes(
+    project_id: str,
+    req: DramaBatchDeleteEpisodesRequest,
+) -> dict[str, Any]:
+    """批量删除指定的分集版本脚本文件，并重建全剧记忆归档。"""
+    _load_project(project_id)
+    ep_dir = _project_dir(project_id) / "episodes"
+    deleted: list[str] = []
+    for fname in req.filenames:
+        target = ep_dir / Path(fname).name
+        if target.is_file():
+            target.unlink()
+            deleted.append(target.name)
+    _rebuild_project_memory_archive(project_id)
+    return {"ok": True, "deleted": deleted, "count": len(deleted)}
+
+
+@router.delete("/api/drama/projects/{project_id}/episodes/{episode_file}")
+def delete_drama_episode(project_id: str, episode_file: str) -> dict[str, Any]:
+    """删除指定的分集版本脚本文件，并同步重建全剧记忆归档。"""
+    _load_project(project_id)
+    ep_dir = _project_dir(project_id) / "episodes"
+    target = ep_dir / Path(episode_file).name
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="未找到该分集版本")
+    target.unlink()
+    _rebuild_project_memory_archive(project_id)
+    return {"ok": True, "filename": target.name}
+
+
 @router.post("/api/drama/projects/{project_id}/episodes/{episode_file}/star")
 def toggle_drama_episode_star(project_id: str, episode_file: str) -> dict[str, Any]:
     _load_project(project_id)

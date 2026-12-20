@@ -20,7 +20,24 @@ function _dsEsc(s) {
     .replace(/"/g, "&quot;");
 }
 
+let currentDramaSubTab = "edit";
+
+function switchDramaSubTab(tab) {
+  const valid = ["edit", "result", "storyline"];
+  currentDramaSubTab = valid.includes(tab) ? tab : "edit";
+  valid.forEach((name) => {
+    const pane = document.getElementById(`dsPane_${name}`);
+    const btn = document.getElementById(`dsSubTabBtn_${name}`);
+    if (pane) pane.style.display = name === currentDramaSubTab ? "block" : "none";
+    if (btn) btn.className = name === currentDramaSubTab ? "primary-btn" : "ghost-btn";
+  });
+  if (currentDramaSubTab === "storyline") {
+    loadDramaStoryline();
+  }
+}
+
 async function initDramaStudioView() {
+  switchDramaSubTab(currentDramaSubTab);
   await loadDramaProjects();
 }
 
@@ -153,13 +170,18 @@ async function saveDramaProject() {
   }
 }
 
+let currentDramaStarFilter = "all"; // "all" | "starred" | "unstarred"
+
+function setDramaStarFilter(mode) {
+  currentDramaStarFilter = ["all", "starred", "unstarred"].includes(mode) ? mode : "all";
+  renderDramaEpisodeList();
+}
+
 async function loadDramaEpisodes() {
   if (!activeDramaProjectId) return;
   const q = (document.getElementById("dsEpisodeSearch")?.value || "").trim();
-  const starredOnly = !!document.getElementById("dsStarredOnly")?.checked;
   const params = new URLSearchParams();
   if (q) params.set("q", q);
-  if (starredOnly) params.set("starred_only", "true");
 
   try {
     const res = await fetch(
@@ -175,12 +197,44 @@ async function loadDramaEpisodes() {
 
 function renderDramaEpisodeList() {
   const listEl = document.getElementById("dsEpisodeList");
-  if (!activeDramaEpisodes.length) {
-    listEl.innerHTML =
-      '<div style="font-size:12px; color:var(--ink-muted);">暂无匹配的分集记录。在左侧粘贴剧本生成第 1 集吧！</div>';
+  const totalCount = activeDramaEpisodes.length;
+  const starredCount = activeDramaEpisodes.filter((e) => e.starred).length;
+  const unstarredCount = totalCount - starredCount;
+
+  // 更新三态筛选按钮的高亮样式与实时计数
+  const btnAll = document.getElementById("dsFilterBtn_all");
+  const btnStarred = document.getElementById("dsFilterBtn_starred");
+  const btnUnstarred = document.getElementById("dsFilterBtn_unstarred");
+  if (btnAll) {
+    btnAll.textContent = `全部 (${totalCount})`;
+    btnAll.className = currentDramaStarFilter === "all" ? "primary-btn" : "ghost-btn";
+  }
+  if (btnStarred) {
+    btnStarred.textContent = `★ 仅定稿 (${starredCount})`;
+    btnStarred.className = currentDramaStarFilter === "starred" ? "primary-btn" : "ghost-btn";
+  }
+  if (btnUnstarred) {
+    btnUnstarred.textContent = `☆ 非定稿 (${unstarredCount})`;
+    btnUnstarred.className = currentDramaStarFilter === "unstarred" ? "primary-btn" : "ghost-btn";
+  }
+
+  const filtered = activeDramaEpisodes.filter((ep) => {
+    if (currentDramaStarFilter === "starred") return !!ep.starred;
+    if (currentDramaStarFilter === "unstarred") return !ep.starred;
+    return true;
+  });
+
+  if (!filtered.length) {
+    const emptyMsg =
+      currentDramaStarFilter === "starred"
+        ? "当前暂无 ★ 定稿版本。"
+        : currentDramaStarFilter === "unstarred"
+          ? "当前暂无 ☆ 非定稿版本。"
+          : "暂无匹配的分集记录。在下方粘贴剧本生成第 1 集吧！";
+    listEl.innerHTML = `<div style="font-size:12px; color:var(--ink-muted);">${emptyMsg}</div>`;
     return;
   }
-  listEl.innerHTML = activeDramaEpisodes
+  listEl.innerHTML = filtered
     .map((ep) => {
       const isCurrent = currentDramaEpisode && currentDramaEpisode.filename === ep.filename;
       const starMark = ep.starred ? "★ " : "";
@@ -189,18 +243,91 @@ function renderDramaEpisodeList() {
         : "";
       return `<div onclick="openDramaEpisode('${_dsEsc(ep.filename)}')" style="cursor:pointer; padding:10px 12px; border:1px solid ${isCurrent ? "var(--accent)" : "var(--border)"}; border-radius:10px; background:${isCurrent ? "var(--surface-soft, rgba(128,128,128,0.08))" : "transparent"};">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
-          <span style="font-size:13px; font-weight:600; color:var(--ink);">${starMark}${_dsEsc(ep.episode_label)} · v${ep.version}${tagBadge}</span>
+          <label style="display:flex; align-items:center; gap:6px; cursor:pointer;" onclick="event.stopPropagation()">
+            <input type="checkbox" class="ds-ep-select-chk" value="${_dsEsc(ep.filename)}" data-label="${_dsEsc(ep.episode_label)} v${ep.version}" onchange="updateDramaBatchDeleteBtn()" />
+            <span style="font-size:13px; font-weight:600; color:var(--ink);">${starMark}${_dsEsc(ep.episode_label)} · v${ep.version}${tagBadge}</span>
+          </label>
           <span style="font-size:11px; color:var(--ink-muted);">${ep.shot_count}镜 · ${Math.round(ep.total_estimated_sec || 0)}s</span>
         </div>
         <div style="font-size:12px; color:var(--ink); margin-top:4px; font-weight:500;">${_dsEsc(ep.episode_title)}</div>
         ${ep.episode_summary ? `<div style="font-size:11px; color:var(--ink-muted); margin-top:4px; line-height:1.4;">${_dsEsc(ep.episode_summary)}</div>` : ""}
         <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; margin-top:6px;">
           <span style="font-size:11px; color:var(--ink-muted);">${_dsEsc(ep.created_at)}</span>
-          <button class="${ep.starred ? "primary-btn" : "ghost-btn"}" style="font-size:11px; padding:2px 8px;" onclick="toggleDramaEpisodeStarByFile(event, '${_dsEsc(ep.filename)}', '${_dsEsc(ep.episode_label)}')">${ep.starred ? "★ 已定稿" : "☆ 定稿"}</button>
+          <div style="display:flex; gap:4px; align-items:center;">
+            <button class="${ep.starred ? "primary-btn" : "ghost-btn"}" style="font-size:11px; padding:2px 8px;" onclick="toggleDramaEpisodeStarByFile(event, '${_dsEsc(ep.filename)}', '${_dsEsc(ep.episode_label)}')">${ep.starred ? "★ 已定稿" : "☆ 定稿"}</button>
+            <button class="ghost-btn" style="font-size:11px; padding:2px 7px; color:var(--danger, #dc2626); border-color:var(--danger, #dc2626);" onclick="deleteDramaEpisodeByFile(event, '${_dsEsc(ep.filename)}', '${_dsEsc(ep.episode_label)}', ${ep.version}, '${_dsEsc(ep.episode_title)}')">删除</button>
+          </div>
         </div>
       </div>`;
     })
     .join("");
+  updateDramaBatchDeleteBtn();
+}
+
+function updateDramaBatchDeleteBtn() {
+  const chks = Array.from(document.querySelectorAll(".ds-ep-select-chk"));
+  const checkedCount = chks.filter((c) => c.checked).length;
+  const delBtn = document.getElementById("dsBatchDeleteEpBtn");
+  const allBtn = document.getElementById("dsSelectAllEpBtn");
+  if (delBtn) {
+    delBtn.textContent = checkedCount > 0 ? `批量删除 (${checkedCount})` : "批量删除";
+  }
+  if (allBtn) {
+    allBtn.textContent = chks.length > 0 && checkedCount === chks.length ? "取消全选" : "全选当前";
+  }
+}
+
+function toggleSelectAllDramaEpisodes() {
+  const chks = Array.from(document.querySelectorAll(".ds-ep-select-chk"));
+  if (!chks.length) return;
+  const allChecked = chks.every((c) => c.checked);
+  chks.forEach((c) => {
+    c.checked = !allChecked;
+  });
+  updateDramaBatchDeleteBtn();
+}
+
+async function batchDeleteSelectedDramaEpisodes() {
+  if (!activeDramaProjectId) return;
+  const selected = Array.from(document.querySelectorAll(".ds-ep-select-chk:checked"));
+  if (!selected.length) {
+    showToast("请先勾选需要删除的分集版本");
+    return;
+  }
+  const filenames = selected.map((el) => el.value);
+  const labels = selected.map((el) => el.dataset.label || el.value);
+  const preview = labels.slice(0, 8).join("、") + (labels.length > 8 ? ` 等共 ${labels.length} 条` : "");
+  const ok = window.confirm(
+    `确定要永久批量删除以下 ${filenames.length} 条分集版本吗？\n\n${preview}\n\n删除后无法恢复！`
+  );
+  if (!ok) return;
+
+  try {
+    const res = await fetch(
+      `/api/drama/projects/${encodeURIComponent(activeDramaProjectId)}/episodes/batch-delete`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filenames }),
+      }
+    );
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "批量删除失败");
+    if (currentDramaEpisode && filenames.includes(currentDramaEpisode.filename)) {
+      currentDramaEpisode = null;
+      currentDramaMarkdown = "";
+      currentDramaActorMarkdown = "";
+      const box = document.getElementById("dsResultBox");
+      const emptyHint = document.getElementById("dsResultEmptyHint");
+      if (box) box.style.display = "none";
+      if (emptyHint) emptyHint.style.display = "block";
+    }
+    showToast(`已批量删除 ${data.count || filenames.length} 条分集版本`);
+    await loadDramaProjects(activeDramaProjectId);
+    await loadDramaStoryline();
+  } catch (err) {
+    showToast("批量删除失败: " + err.message);
+  }
 }
 
 function renderDramaContinuityChecklist(precheckedFiles = []) {
@@ -262,6 +389,8 @@ async function openDramaEpisode(filename) {
 
 function showDramaResult(data) {
   const box = document.getElementById("dsResultBox");
+  const emptyHint = document.getElementById("dsResultEmptyHint");
+  if (emptyHint) emptyHint.style.display = "none";
   box.style.display = "block";
   const vLabel = data.version_tag ? `v${data.version} · ${data.version_tag}` : `v${data.version}`;
   document.getElementById("dsResultTitle").textContent =
@@ -272,6 +401,7 @@ function showDramaResult(data) {
     currentDramaActorMarkdown = data.actor_markdown || "";
   }
   _renderCurrentDramaView();
+  switchDramaSubTab("result");
 }
 
 function switchDramaResultView(mode) {
@@ -448,6 +578,37 @@ function _renderCurrentDramaView() {
   }
 }
 
+async function deleteDramaEpisodeByFile(ev, filename, epLabel, version, epTitle) {
+  if (ev) ev.stopPropagation();
+  if (!activeDramaProjectId || !filename) return;
+  const ok = window.confirm(
+    `确定要永久删除 ${epLabel} · v${version}《${epTitle || ""}》吗？\n\n删除后无法恢复。`
+  );
+  if (!ok) return;
+  try {
+    const res = await fetch(
+      `/api/drama/projects/${encodeURIComponent(activeDramaProjectId)}/episodes/${encodeURIComponent(filename)}`,
+      { method: "DELETE" }
+    );
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "删除失败");
+    if (currentDramaEpisode && currentDramaEpisode.filename === filename) {
+      currentDramaEpisode = null;
+      currentDramaMarkdown = "";
+      currentDramaActorMarkdown = "";
+      const box = document.getElementById("dsResultBox");
+      const emptyHint = document.getElementById("dsResultEmptyHint");
+      if (box) box.style.display = "none";
+      if (emptyHint) emptyHint.style.display = "block";
+    }
+    showToast(`已删除 ${epLabel} · v${version}`);
+    await loadDramaProjects(activeDramaProjectId);
+    await loadDramaStoryline();
+  } catch (err) {
+    showToast("删除失败: " + err.message);
+  }
+}
+
 async function toggleDramaEpisodeStarByFile(ev, filename, epLabel) {
   if (ev) ev.stopPropagation();
   if (!activeDramaProjectId || !filename) return;
@@ -511,6 +672,8 @@ function prepareNewDramaEpisode() {
   document.getElementById("dsRawScript").value = "";
   document.getElementById("dsExtraNotes").value = "";
   renderDramaContinuityChecklist([]);
+  pendingDramaVersionTag = "";
+  switchDramaSubTab("edit");
   showToast(`已准备好新建 EP${String(maxEp + 1).padStart(2, "0")}`);
 }
 
@@ -563,6 +726,8 @@ function skipSequelModalToManual() {
   document.getElementById("dsRawScript").value = "";
   document.getElementById("dsExtraNotes").value = "";
   renderDramaContinuityChecklist([currentDramaEpisode.filename]);
+  pendingDramaVersionTag = "";
+  switchDramaSubTab("edit");
   window.scrollTo({ top: 0, behavior: "smooth" });
   showToast(`已切换为 EP${String(nextNum).padStart(2, "0")}，并自动勾选 ${currentDramaEpisode.episode_label} 连续性档案`);
 }
@@ -833,6 +998,8 @@ function adoptDramaSequelDraft() {
   document.getElementById("dsEpTitle").value = "";
   autoParseDramaScriptHeader();
   renderDramaContinuityChecklist([currentDramaEpisode.filename]);
+  pendingDramaVersionTag = "";
+  switchDramaSubTab("edit");
   window.scrollTo({ top: 0, behavior: "smooth" });
   showToast(`已采纳 EP${String(nextNum).padStart(2, "0")} 续集剧本，可直接点击「一键生成导演分镜」`);
 }
@@ -957,6 +1124,9 @@ async function runDramaStreamGenerate() {
   stopBtn.style.display = "inline-flex";
   statusEl.textContent = "正在调用大模型拆解导演分镜…";
   resultBox.style.display = "block";
+  const emptyHint = document.getElementById("dsResultEmptyHint");
+  if (emptyHint) emptyHint.style.display = "none";
+  switchDramaSubTab("result");
   document.getElementById("dsResultTitle").textContent = `生成中：EP${String(payload.episode_number).padStart(2, "0")}《${payload.episode_title}》`;
   resultBody.innerHTML = '<pre class="mono" style="white-space:pre-wrap; font-size:12px; opacity:0.8;"></pre>';
   const preEl = resultBody.querySelector("pre");
@@ -1333,9 +1503,10 @@ async function runDramaEpisodeRepair(filename, epLabel, epTitle) {
   );
   if (hint === null) return; // 用户点了取消
 
-  // 先打开此集以继承机位/器材/前作勾选，再滚动到顶部流式写入修复后的剧本
+  // 先打开此集以继承机位/器材/前作勾选，再切回编辑 Tab 流式写入修复后的剧本
   await openDramaEpisode(filename);
   pendingDramaVersionTag = "AI修复";
+  switchDramaSubTab("edit");
   window.scrollTo({ top: 0, behavior: "smooth" });
 
   const statusEl = document.getElementById("dsStatus");
@@ -1588,6 +1759,7 @@ async function adoptRepairedAuditScript(idx) {
   if (!it || !script) return;
   await openDramaEpisode(it.filename);
   pendingDramaVersionTag = "AI修复";
+  switchDramaSubTab("edit");
   const scriptEl = document.getElementById("dsRawScript");
   const statusEl = document.getElementById("dsStatus");
   if (scriptEl) scriptEl.value = script;
