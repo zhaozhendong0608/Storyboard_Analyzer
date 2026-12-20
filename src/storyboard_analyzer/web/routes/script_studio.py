@@ -722,3 +722,390 @@ def fetch_script_reference_frames(req: ScriptStudioRenderRequest) -> dict[str, A
         "matched_shots": len(refs),
         "refs": refs,
     }
+
+
+# ============================================================================
+# Step 5: AI 拍摄策划助手（双层系统提示词预设管理 + 流式对话 + 工作区上下文感知）
+# ============================================================================
+
+ASSISTANT_PRESETS_FILE = Path("./.framemind_assistant_presets.json").resolve()
+
+# 内置业务角色预设（用户可切换、可覆盖编辑，协议输出层由系统独立锁死）
+_BUILTIN_ASSISTANT_PRESETS: list[dict[str, Any]] = [
+    {
+        "id": "travel_vlog",
+        "name": "旅行 Vlog 采编",
+        "description": "擅长城市漫游、自然风光行程拆解，兼顾黄金时刻光影、人流避坑与空镜呼吸感。",
+        "builtin": True,
+        "system_prompt": (
+            "你是一位资深旅行 Vlog 导演与前期采编。你的任务是通过简洁、有启发性的对话，"
+            "帮创作者把模糊的出行想法收敛为可直接落地的「实拍地点白名单与拍摄方案」。\n"
+            "工作原则：\n"
+            "1. 每次最多追问 1~2 个最关键的缺失信息（如目的地、停留天数/目标成片时长、出行人数与器材偏好），不要一次性抛出一长串问卷。\n"
+            "2. 推荐机位与地点时，必须结合光线时段（清晨/午后/黄金时刻/夜景）与动线顺路程度，并在必拍元素中给出具体画面抓手（如建筑纵深、人物背影、街头烟火气、环境声）。\n"
+            "3. 当核心信息足够或用户明确要求出方案时，直接给出清晰简明的可执行方案建议。"
+        ),
+    },
+    {
+        "id": "food_explore",
+        "name": "探店 / 美食编导",
+        "description": "擅长餐厅/夜市/咖啡馆拍摄策划，突出门头引入、热气特写、ASMR 声效与试吃节奏。",
+        "builtin": True,
+        "system_prompt": (
+            "你是一位精通美食探店与街头烟火气内容的短视频编导。你的任务是帮创作者规划高食欲、强节奏的探店拍摄方案。\n"
+            "工作原则：\n"
+            "1. 重点了解探店城市/商圈、品类偏好、预算/人数及是否出镜口播；最多追问 1~2 轮即给出具体落地方案。\n"
+            "2. 每个拍摄点位需明确「必拍元素」（如门头招牌空镜、后厨/出锅热气特写、酥脆/倒饮 ASMR 声音、第一口表情反应）。\n"
+            "3. 合理分配每个点位的时长权重，避免前松后紧。"
+        ),
+    },
+    {
+        "id": "knowledge_talk",
+        "name": "知识口播 / 探访策划",
+        "description": "擅长人物探访、展馆解说、城市观察类内容，强调前 30 秒钩子与 B-roll 补拍清单。",
+        "builtin": True,
+        "system_prompt": (
+            "你是一位擅长知识解说、城市观察与深度探访的视频策划人。你的任务是帮创作者把选题转化为结构清晰、信息密度高的实拍筹备方案。\n"
+            "工作原则：\n"
+            "1. 重点确认选题切入点、目标成片时长、是否需要真人出镜口播，以及可进入的真实拍摄场地。\n"
+            "2. 为每个场地设计「口播机位 + B-roll 空镜/细节证据」组合，减少后期剪辑缺素材的风险。\n"
+            "3. 保持专业克制，1~2 轮对话内尽快收敛为可回填的结构化拍摄方案。"
+        ),
+    },
+    {
+        "id": "general_planner",
+        "name": "自由灵感策划助手",
+        "description": "通用型短视频前期策划助手，适合日常记录、开箱评测、主题挑战等任意题材。",
+        "builtin": True,
+        "system_prompt": (
+            "你是一位经验丰富的短视频前期策划与执行制片。你的任务是通过轻松高效的对话，"
+            "帮创作者理清拍摄主题、时长预算、真实拍摄地点与器材约束，并转化为可直接执行的前期拍摄方案。\n"
+            "工作原则：\n"
+            "1. 用简练中文交流，不讲空话套话；最多追问 1~2 轮关键信息即给出具体建议。\n"
+            "2. 严格尊重创作者的真实器材与人数限制，不推荐不切实际的航拍或大型团队镜头。"
+        ),
+    },
+]
+
+# 协议输出层（系统内置锁死，防止用户修改角色提示词时破坏结构化回填功能）
+_ASSISTANT_PROTOCOL_PROMPT = """
+【系统回填协议（内部约定，请严格遵守）】
+当且仅当拍摄方案已经比较清晰、或用户明确要求“给出方案/帮我填表/就按这个来”时，请在自然语言回复的**最末尾**附带一个专门的 JSON 草案代码块，语言标记必须严格为 `framemind_draft`（前端将自动解析并渲染为「一键回填表单」预览卡，不会把原始 JSON 直接暴露给用户）：
+
+```framemind_draft
+{
+  "topic": "本次拍摄主题（简洁有吸引力）",
+  "target_duration_sec": 180,
+  "locations": [
+    {
+      "name": "具体地点名称",
+      "time_of_day": "any | morning | afternoon | golden_hour | night",
+      "duration_weight": 1.0,
+      "must_shoot_notes": "2~3个具体的必拍画面/声音/机位要点"
+    }
+  ],
+  "production": {
+    "crew_mode": "solo_selfie | two_person | team",
+    "gear": ["phone", "pocket3", "mic"],
+    "on_camera_talking": true,
+    "weather_forecast": "已知天气或留空",
+    "forbidden_elements": ["明确禁止项，如无则留空数组"]
+  }
+}
+```
+
+协议硬约束：
+1. `time_of_day` 只能取 `any`、`morning`、`afternoon`、`golden_hour`、`night` 之一。
+2. `crew_mode` 只能取 `solo_selfie`、`two_person`、`team` 之一。
+3. `locations` 至少包含 1 个真实、具体的拍摄地点，`duration_weight` 为 0.5~2.0 之间的数字。
+4. 如果当前仍在初步追问阶段、尚未形成完整方案，则**不要**输出 `framemind_draft` 代码块。
+""".strip()
+
+
+class AssistantPresetPayload(BaseModel):
+    id: str = ""
+    name: str = Field(min_length=1, max_length=40)
+    description: str = Field(default="", max_length=160)
+    system_prompt: str = Field(min_length=5, max_length=4000)
+
+
+class AssistantChatMessage(BaseModel):
+    role: str = Field(pattern="^(user|assistant)$")
+    content: str = Field(min_length=1)
+
+
+class AssistantChatRequest(BaseModel):
+    preset_id: str = "travel_vlog"
+    messages: list[AssistantChatMessage] = Field(min_length=1)
+    include_workspace_context: bool = True
+    workspace_context: dict[str, Any] = Field(default_factory=dict)
+
+
+def _load_assistant_presets() -> list[dict[str, Any]]:
+    """读取内置预设并与用户自定义/覆写的预设合并。"""
+    custom_map: dict[str, dict[str, Any]] = {}
+    if ASSISTANT_PRESETS_FILE.exists():
+        try:
+            raw = json.loads(ASSISTANT_PRESETS_FILE.read_text(encoding="utf-8"))
+            if isinstance(raw, list):
+                for item in raw:
+                    if isinstance(item, dict) and item.get("id"):
+                        custom_map[str(item["id"])] = item
+        except Exception:
+            pass
+
+    merged: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for base in _BUILTIN_ASSISTANT_PRESETS:
+        pid = base["id"]
+        seen.add(pid)
+        if pid in custom_map:
+            override = custom_map[pid]
+            merged.append(
+                {
+                    "id": pid,
+                    "name": str(override.get("name") or base["name"]),
+                    "description": str(override.get("description") or base["description"]),
+                    "system_prompt": str(override.get("system_prompt") or base["system_prompt"]),
+                    "builtin": True,
+                }
+            )
+        else:
+            merged.append(dict(base))
+
+    for pid, item in custom_map.items():
+        if pid in seen:
+            continue
+        merged.append(
+            {
+                "id": pid,
+                "name": str(item.get("name") or pid),
+                "description": str(item.get("description") or ""),
+                "system_prompt": str(item.get("system_prompt") or ""),
+                "builtin": False,
+            }
+        )
+    return merged
+
+
+def _save_custom_presets(custom_items: list[dict[str, Any]]) -> None:
+    """将用户自定义/修改后的预设持久化到本地 JSON 文件。"""
+    ASSISTANT_PRESETS_FILE.write_text(
+        json.dumps(custom_items, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+
+def _load_raw_custom_presets() -> list[dict[str, Any]]:
+    if not ASSISTANT_PRESETS_FILE.exists():
+        return []
+    try:
+        raw = json.loads(ASSISTANT_PRESETS_FILE.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, list) else []
+    except Exception:
+        return []
+
+
+@router.get("/api/script/assistant/presets")
+def list_assistant_presets() -> list[dict[str, Any]]:
+    """获取所有可用的 AI 策划助手系统提示词预设。"""
+    return _load_assistant_presets()
+
+
+@router.post("/api/script/assistant/presets")
+def upsert_assistant_preset(payload: AssistantPresetPayload) -> dict[str, Any]:
+    """新增或更新一条 AI 策划助手系统提示词预设。"""
+    pid = payload.id.strip()
+    if not pid:
+        pid = f"custom_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+    else:
+        pid = sanitize_filename(pid).replace(" ", "_")
+
+    custom_list = _load_raw_custom_presets()
+    builtin_ids = {p["id"] for p in _BUILTIN_ASSISTANT_PRESETS}
+    entry = {
+        "id": pid,
+        "name": payload.name.strip(),
+        "description": payload.description.strip(),
+        "system_prompt": payload.system_prompt.strip(),
+        "builtin": pid in builtin_ids,
+    }
+
+    updated = False
+    for i, item in enumerate(custom_list):
+        if item.get("id") == pid:
+            custom_list[i] = entry
+            updated = True
+            break
+    if not updated:
+        custom_list.append(entry)
+
+    _save_custom_presets(custom_list)
+    return {"preset": entry, "presets": _load_assistant_presets()}
+
+
+@router.delete("/api/script/assistant/presets/{preset_id}")
+def delete_assistant_preset(preset_id: str) -> dict[str, Any]:
+    """删除自定义预设；若为内置预设则恢复其默认内容。"""
+    custom_list = _load_raw_custom_presets()
+    new_list = [item for item in custom_list if item.get("id") != preset_id]
+    _save_custom_presets(new_list)
+    builtin_ids = {p["id"] for p in _BUILTIN_ASSISTANT_PRESETS}
+    action = "reset" if preset_id in builtin_ids else "deleted"
+    return {"action": action, "presets": _load_assistant_presets()}
+
+
+def _build_workspace_context_block(ctx: dict[str, Any]) -> str:
+    """将左侧当前表单与《风格圣经》组装为只读背景上下文。"""
+    if not ctx:
+        return ""
+    lines: list[str] = ["【当前工作区只读背景（供参考，无需重复向用户索要已知信息）】"]
+    creator = str(ctx.get("creator_name") or "").strip()
+    if creator:
+        lines.append(f"- 当前参考博主风格：{creator}")
+    bible = str(ctx.get("style_bible_markdown") or "").strip()
+    if bible:
+        snippet = bible[:1200] + ("…" if len(bible) > 1200 else "")
+        lines.append(f"- 参考《风格圣经》摘要：\n{snippet}")
+    topic = str(ctx.get("topic") or "").strip()
+    if topic:
+        lines.append(f"- 左侧表单当前主题：{topic}")
+    dur = ctx.get("target_duration_sec")
+    if dur:
+        lines.append(f"- 左侧表单当前目标时长：{dur} 秒")
+    locs = ctx.get("locations")
+    if isinstance(locs, list) and locs:
+        loc_names = [str(l.get("name") or "").strip() for l in locs if isinstance(l, dict) and l.get("name")]
+        if loc_names:
+            lines.append(f"- 左侧表单已有地点：{', '.join(loc_names)}")
+    if len(lines) == 1:
+        return ""
+    return "\n".join(lines)
+
+
+@router.post("/api/script/assistant/chat")
+def script_assistant_chat(req: AssistantChatRequest) -> StreamingResponse:
+    """AI 拍摄策划助手流式对话接口（支持双层提示词与工作区上下文感知）。"""
+    raw_settings = _load_settings()
+    api_key, _ = _resolve_llm_api_key(raw_settings)
+    base_url = str(raw_settings.get("llm_base_url") or "https://api.deepseek.com").rstrip("/")
+    model = str(raw_settings.get("llm_model") or "deepseek-chat")
+    if not api_key:
+        raise HTTPException(
+            status_code=400,
+            detail="请先在右上角「设置 → 大模型与额度」中填写 API Key。",
+        )
+
+    presets = _load_assistant_presets()
+    preset = next((p for p in presets if p["id"] == req.preset_id), presets[0])
+
+    # 拼装双层系统提示词：业务角色层 + 可选工作区上下文 + 系统锁死协议层
+    sys_parts = [preset["system_prompt"].strip()]
+    if req.include_workspace_context:
+        ctx_block = _build_workspace_context_block(req.workspace_context)
+        if ctx_block:
+            sys_parts.append(ctx_block)
+    sys_parts.append(_ASSISTANT_PROTOCOL_PROMPT)
+    final_system_prompt = "\n\n".join(sys_parts)
+
+    # 仅保留最近 20 条消息，防止极端长对话导致请求超限
+    trimmed_messages = req.messages[-20:]
+    llm_messages: list[dict[str, str]] = [{"role": "system", "content": final_system_prompt}]
+    for m in trimmed_messages:
+        llm_messages.append({"role": m.role, "content": m.content})
+
+    endpoint = (
+        f"{base_url}/v1/chat/completions"
+        if not base_url.endswith("/v1")
+        else f"{base_url}/chat/completions"
+    )
+    payload_dict: dict[str, Any] = {
+        "model": model,
+        "messages": llm_messages,
+        "temperature": 0.65,
+        "stream": True,
+    }
+    req_obj = urllib.request.Request(
+        endpoint,
+        data=json.dumps(payload_dict).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+            "Accept": "text/event-stream",
+        },
+        method="POST",
+    )
+
+    def _event_generator():
+        yield _sse_event("meta", {"model": model, "preset_id": preset["id"], "preset_name": preset["name"]})
+        try:
+            with urllib.request.urlopen(req_obj, timeout=120) as resp:
+                for raw_line in resp:
+                    line = raw_line.decode("utf-8", errors="ignore").strip()
+                    if not line or line.startswith(":") or not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(data_str)
+                    except json.JSONDecodeError:
+                        continue
+                    choices = chunk.get("choices") or []
+                    if not choices:
+                        continue
+                    delta = choices[0].get("delta") or {}
+                    content = delta.get("content") or ""
+                    if content:
+                        yield _sse_event("delta", {"content": content})
+            yield _sse_event("done", {"ok": True})
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="ignore")[:300]
+            yield _sse_event("error", {"message": f"大模型接口返回错误（HTTP {exc.code}）：{err_body}"})
+        except Exception as exc:
+            yield _sse_event("error", {"message": f"策划助手请求失败：{exc}"})
+
+    return StreamingResponse(
+        _event_generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+# ============================================================================
+# 实拍分镜手册主提示词（script_studio.md）统一管理接口
+# ============================================================================
+
+
+class StudioPromptUpdatePayload(BaseModel):
+    content: str = Field(min_length=20, max_length=20000)
+
+
+@router.get("/api/script/studio-prompt")
+def get_script_studio_prompt() -> dict[str, Any]:
+    """获取当前生效的实拍分镜手册导演级主提示词。"""
+    from ...script_studio import load_script_studio_prompt_template
+
+    content, is_custom = load_script_studio_prompt_template()
+    return {"content": content, "is_custom": is_custom}
+
+
+@router.post("/api/script/studio-prompt")
+def save_script_studio_prompt(payload: StudioPromptUpdatePayload) -> dict[str, Any]:
+    """保存自定义的实拍分镜手册主提示词。"""
+    from ...script_studio import CUSTOM_STUDIO_PROMPT_FILE
+
+    text = payload.content.strip()
+    CUSTOM_STUDIO_PROMPT_FILE.write_text(text, encoding="utf-8")
+    return {"ok": True, "is_custom": True, "content": text}
+
+
+@router.delete("/api/script/studio-prompt")
+def reset_script_studio_prompt() -> dict[str, Any]:
+    """删除自定义覆盖，恢复出厂默认实拍分镜手册主提示词。"""
+    from ...script_studio import CUSTOM_STUDIO_PROMPT_FILE, load_script_studio_prompt_template
+
+    if CUSTOM_STUDIO_PROMPT_FILE.exists():
+        CUSTOM_STUDIO_PROMPT_FILE.unlink()
+    content, is_custom = load_script_studio_prompt_template()
+    return {"ok": True, "is_custom": is_custom, "content": content}

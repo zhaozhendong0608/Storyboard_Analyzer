@@ -19,6 +19,16 @@ from .schemas import (
 )
 
 PROMPT_TEMPLATE_PATH = Path(__file__).parent / "prompts" / "script_studio.md"
+CUSTOM_STUDIO_PROMPT_FILE = Path("./.framemind_script_studio_prompt.md").resolve()
+
+
+def load_script_studio_prompt_template() -> tuple[str, bool]:
+    """读取实拍分镜手册主提示词，优先使用用户自定义覆盖版本。返回 (文本内容, 是否自定义)。"""
+    if CUSTOM_STUDIO_PROMPT_FILE.exists():
+        text = CUSTOM_STUDIO_PROMPT_FILE.read_text(encoding="utf-8").strip()
+        if text:
+            return text, True
+    return PROMPT_TEMPLATE_PATH.read_text(encoding="utf-8"), False
 
 
 def aggregate_style_fingerprint(
@@ -91,7 +101,7 @@ def aggregate_style_fingerprint(
 
 def build_script_studio_prompt(req: ScriptGenerationRequest) -> tuple[str, str]:
     """Build (system_prompt, user_prompt) for constrained director-grade script generation."""
-    template = PROMPT_TEMPLATE_PATH.read_text(encoding="utf-8")
+    template, _ = load_script_studio_prompt_template()
 
     hook_sec = round(req.style.hook_avg_shot_ms / 1000.0, 2)
     body_sec = round(req.style.avg_shot_duration_ms / 1000.0, 2)

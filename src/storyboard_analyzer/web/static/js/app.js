@@ -1460,18 +1460,23 @@
       } catch (_) {}
     }
 
-    // 切换系统设置页面内的左侧分区（llm / storage）
+    // 切换系统设置页面内的左侧分区（llm / storage / prompts）
     function switchSettingsTab(tab = "llm") {
-      const isStorage = tab === "storage";
-      const llmTab = document.getElementById("settingsTabLlm");
-      const storageTab = document.getElementById("settingsTabStorage");
-      const llmPane = document.getElementById("settingsPaneLlm");
-      const storagePane = document.getElementById("settingsPaneStorage");
-      if (llmPane) llmPane.style.display = isStorage ? "none" : "block";
-      if (storagePane) storagePane.style.display = isStorage ? "block" : "none";
-      if (llmTab) llmTab.classList.toggle("active", !isStorage);
-      if (storageTab) storageTab.classList.toggle("active", isStorage);
-      if (isStorage) loadCacheStats();
+      const target = (tab === "storage" || tab === "prompts") ? tab : "llm";
+      const tabs = {
+        llm: [document.getElementById("settingsTabLlm"), document.getElementById("settingsPaneLlm")],
+        storage: [document.getElementById("settingsTabStorage"), document.getElementById("settingsPaneStorage")],
+        prompts: [document.getElementById("settingsTabPrompts"), document.getElementById("settingsPanePrompts")],
+      };
+      Object.entries(tabs).forEach(([key, [btn, pane]]) => {
+        const active = key === target;
+        if (pane) pane.style.display = active ? "block" : "none";
+        if (btn) btn.classList.toggle("active", active);
+      });
+      if (target === "storage") loadCacheStats();
+      if (target === "prompts" && typeof loadSettingsPromptsPane === "function") {
+        loadSettingsPromptsPane();
+      }
     }
 
     // 打开页面级系统设置中心，支持定向切换到指定分区

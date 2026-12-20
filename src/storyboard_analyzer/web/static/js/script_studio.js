@@ -18,6 +18,7 @@
       }
       loadScriptStudioReports().then(() => loadScriptStudioCreators());
       loadScriptHistory();
+      initScriptAssistant();
     }
 
     async function loadScriptStudioCreators(preselectCreator = "") {
@@ -589,6 +590,768 @@
         showToast(`已导出至：${data.md_path}`);
       } catch (e) {
         showToast(e.message || "导出失败");
+      }
+    }
+
+    // ========================================================================
+    // Step 5: AI 拍摄策划助手（Copilot 对话 + 双层预设管理 + 一键回填表单）
+    // ========================================================================
+    const SS_ASSISTANT_STORAGE_KEY = "framemind_ss_assistant_sessions_v1";
+    const SS_ASSISTANT_MAX_SESSIONS = 8;
+
+    let ssAssistantInitialized = false;
+    let ssAssistantPresets = [];
+    let ssAssistantActivePresetId = "travel_vlog";
+    let ssAssistantSessions = [];
+    let ssAssistantCurrentSessionId = "";
+    let ssAssistantAbortController = null;
+    let ssAssistantDraftRegistry = {};
+
+    const SS_TOD_LABELS = {
+      any: "任意时段",
+      morning: "清晨",
+      afternoon: "午后",
+      golden_hour: "黄金时刻",
+      night: "夜景/蓝调",
+    };
+
+    const SS_CREW_LABELS = {
+      solo_selfie: "单人自拍",
+      two_person: "双人互拍",
+      team: "小型团队",
+    };
+
+    function initScriptAssistant() {
+      if (!ssAssistantInitialized) {
+        ssAssistantInitialized = true;
+        _loadAssistantSessionsFromStorage();
+        if (!ssAssistantCurrentSessionId) {
+          startNewScriptAssistantSession(false);
+        } else {
+          renderScriptAssistantSessionsSelect();
+          renderScriptAssistantMessages();
+        }
+      }
+      loadScriptAssistantPresets();
+    }
+
+    function _loadAssistantSessionsFromStorage() {
+      try {
+        const raw = localStorage.getItem(SS_ASSISTANT_STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        if (Array.isArray(parsed) && parsed.length) {
+          ssAssistantSessions = parsed.slice(0, SS_ASSISTANT_MAX_SESSIONS);
+          ssAssistantCurrentSessionId = ssAssistantSessions[0].id || "";
+          ssAssistantActivePresetId = ssAssistantSessions[0].presetId || "travel_vlog";
+        }
+      } catch (e) {
+        ssAssistantSessions = [];
+      }
+    }
+
+    function _saveAssistantSessionsToStorage() {
+      try {
+        localStorage.setItem(
+          SS_ASSISTANT_STORAGE_KEY,
+          JSON.stringify(ssAssistantSessions.slice(0, SS_ASSISTANT_MAX_SESSIONS))
+        );
+      } catch (e) {
+        // 忽略本地存储空间不足等异常
+      }
+    }
+
+    function _getCurrentAssistantSession() {
+      return ssAssistantSessions.find(s => s.id === ssAssistantCurrentSessionId) || null;
+    }
+
+    function startNewScriptAssistantSession(notify = true) {
+      if (ssAssistantAbortController) {
+        stopScriptAssistantStream();
+      }
+      const id = `sess_${Date.now()}`;
+      const newSession = {
+        id,
+        title: "新策划对话",
+        presetId: ssAssistantActivePresetId || "travel_vlog",
+        messages: [],
+        updatedAt: Date.now(),
+      };
+      // 如果当前会话完全为空，直接复用避免产生一堆空会话
+      const cur = _getCurrentAssistantSession();
+      if (cur && cur.messages.length === 0) {
+        cur.presetId = ssAssistantActivePresetId || "travel_vlog";
+        cur.updatedAt = Date.now();
+        renderScriptAssistantSessionsSelect();
+        renderScriptAssistantMessages();
+        if (notify) showToast("已在全新对话中，可直接输入新选题");
+        return;
+      }
+      ssAssistantSessions.unshift(newSession);
+      if (ssAssistantSessions.length > SS_ASSISTANT_MAX_SESSIONS) {
+        ssAssistantSessions = ssAssistantSessions.slice(0, SS_ASSISTANT_MAX_SESSIONS);
+      }
+      ssAssistantCurrentSessionId = id;
+      _saveAssistantSessionsToStorage();
+      renderScriptAssistantSessionsSelect();
+      renderScriptAssistantMessages();
+      if (notify) showToast("已开启新对话（上下文已重置）");
+    }
+
+    // --- 自定义轻量下拉菜单控制 ---
+    function closeAllScriptDropdowns() {
+      document.querySelectorAll(".ss-dropdown.open").forEach(el => el.classList.remove("open"));
+    }
+
+    function toggleScriptDropdown(dropdownId, event) {
+      if (event) event.stopPropagation();
+      const target = document.getElementById(dropdownId);
+      if (!target) return;
+      const willOpen = !target.classList.contains("open");
+      closeAllScriptDropdowns();
+      if (willOpen) target.classList.add("open");
+    }
+
+    document.addEventListener("click", () => closeAllScriptDropdowns());
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeAllScriptDropdowns();
+    });
+
+    function switchScriptAssistantSession(sessionId) {
+      closeAllScriptDropdowns();
+      if (!sessionId) return;
+      if (ssAssistantAbortController) stopScriptAssistantStream();
+      const target = ssAssistantSessions.find(s => s.id === sessionId);
+      if (!target) return;
+      ssAssistantCurrentSessionId = target.id;
+      if (target.presetId && ssAssistantPresets.some(p => p.id === target.presetId)) {
+        ssAssistantActivePresetId = target.presetId;
+        renderScriptAssistantPresetDropdown();
+      }
+      renderScriptAssistantSessionsSelect();
+      renderScriptAssistantMessages();
+    }
+
+    function renderScriptAssistantSessionsSelect() {
+      const labelEl = document.getElementById("ssSessionDropdownLabel");
+      const menuEl = document.getElementById("ssSessionDropdownMenu");
+      if (!labelEl || !menuEl) return;
+      const current = _getCurrentAssistantSession();
+      if (current) {
+        const cnt = current.messages ? Math.floor(current.messages.length / 2) : 0;
+        labelEl.textContent = cnt > 0 ? `${current.title} (${cnt}轮)` : current.title;
+      } else {
+        labelEl.textContent = "新策划对话";
+      }
+      menuEl.innerHTML = ssAssistantSessions.map(s => {
+        const count = s.messages ? Math.floor(s.messages.length / 2) : 0;
+        const active = s.id === ssAssistantCurrentSessionId;
+        return `
+          <button type="button" class="ss-dropdown-item ${active ? "active" : ""}"
+            onclick="switchScriptAssistantSession('${escHtml(s.id)}')">
+            <div class="ss-dropdown-item-main">
+              <div class="ss-dropdown-item-title">${escHtml(s.title)}</div>
+              <div class="ss-dropdown-item-desc">${count > 0 ? `共 ${count} 轮对话` : "空白新对话"}</div>
+            </div>
+            ${active ? '<span class="ss-dropdown-check">✓</span>' : ""}
+          </button>
+        `;
+      }).join("");
+    }
+
+    function renderScriptAssistantPresetDropdown() {
+      const labelEl = document.getElementById("ssPresetDropdownLabel");
+      const menuEl = document.getElementById("ssPresetDropdownMenu");
+      if (!labelEl || !menuEl) return;
+      const activePreset = ssAssistantPresets.find(p => p.id === ssAssistantActivePresetId) || ssAssistantPresets[0];
+      if (activePreset) {
+        labelEl.textContent = activePreset.name + (activePreset.builtin ? "" : " · 自定义");
+      }
+      menuEl.innerHTML = ssAssistantPresets.map(p => {
+        const active = p.id === ssAssistantActivePresetId;
+        const badge = p.builtin ? "" : " <span style='color:var(--accent);font-size:10.5px;'>自定义</span>";
+        return `
+          <button type="button" class="ss-dropdown-item ${active ? "active" : ""}"
+            onclick="selectScriptAssistantPreset('${escHtml(p.id)}')">
+            <div class="ss-dropdown-item-main">
+              <div class="ss-dropdown-item-title">${escHtml(p.name)}${badge}</div>
+              ${p.description ? `<div class="ss-dropdown-item-desc">${escHtml(p.description)}</div>` : ""}
+            </div>
+            ${active ? '<span class="ss-dropdown-check">✓</span>' : ""}
+          </button>
+        `;
+      }).join("") + `
+        <div style="border-top:1px solid var(--border); margin:3px 0;"></div>
+        <button type="button" class="ss-dropdown-item"
+          onclick="closeAllScriptDropdowns(); openSettingsModal('prompts');">
+          <div class="ss-dropdown-item-main">
+            <div class="ss-dropdown-item-title" style="color:var(--ink-muted); font-weight:400; font-size:12px;">在系统设置中管理预设 →</div>
+          </div>
+        </button>
+      `;
+    }
+
+    async function loadScriptAssistantPresets() {
+      try {
+        const res = await fetch("/api/script/assistant/presets");
+        if (!res.ok) return;
+        ssAssistantPresets = await res.json();
+        if (!ssAssistantPresets.some(p => p.id === ssAssistantActivePresetId) && ssAssistantPresets.length) {
+          ssAssistantActivePresetId = ssAssistantPresets[0].id;
+        }
+        renderScriptAssistantPresetDropdown();
+      } catch (e) {
+        // 静默忽略，不阻塞主界面
+      }
+    }
+
+    function selectScriptAssistantPreset(presetId) {
+      closeAllScriptDropdowns();
+      if (!presetId || presetId === ssAssistantActivePresetId) return;
+      ssAssistantActivePresetId = presetId;
+      const cur = _getCurrentAssistantSession();
+      if (cur) {
+        cur.presetId = ssAssistantActivePresetId;
+        _saveAssistantSessionsToStorage();
+      }
+      renderScriptAssistantPresetDropdown();
+      const preset = ssAssistantPresets.find(p => p.id === ssAssistantActivePresetId);
+      if (preset) {
+        showToast(`已切换角色预设：${preset.name}`);
+      }
+    }
+
+    // --- 统一设置中心「提示词预设」分区逻辑 ---
+    async function loadSettingsPromptsPane() {
+      await loadScriptAssistantPresets();
+      renderScriptPresetModalList();
+      const active = ssAssistantPresets.find(p => p.id === ssAssistantActivePresetId) || ssAssistantPresets[0];
+      if (active) selectScriptPresetForEdit(active.id);
+      loadStudioMasterPrompt();
+    }
+
+    function switchSettingsPromptSubTab(sub = "assistant") {
+      const isStudio = sub === "studio";
+      const subA = document.getElementById("settingsPromptSubAssistant");
+      const subS = document.getElementById("settingsPromptSubStudio");
+      const btnA = document.getElementById("promptSubTabAssistant");
+      const btnS = document.getElementById("promptSubTabStudio");
+      if (subA) subA.style.display = isStudio ? "none" : "block";
+      if (subS) subS.style.display = isStudio ? "block" : "none";
+      if (btnA) {
+        btnA.style.borderColor = isStudio ? "transparent" : "var(--accent)";
+        btnA.style.color = isStudio ? "var(--ink-muted)" : "var(--ink)";
+      }
+      if (btnS) {
+        btnS.style.borderColor = isStudio ? "var(--accent)" : "transparent";
+        btnS.style.color = isStudio ? "var(--ink)" : "var(--ink-muted)";
+      }
+      if (isStudio) loadStudioMasterPrompt();
+    }
+
+    async function loadStudioMasterPrompt() {
+      const editor = document.getElementById("studioPromptEditor");
+      const badge = document.getElementById("studioPromptBadge");
+      if (!editor) return;
+      try {
+        const res = await fetch("/api/script/studio-prompt");
+        if (!res.ok) return;
+        const data = await res.json();
+        editor.value = data.content || "";
+        if (badge) {
+          badge.textContent = data.is_custom ? "已自定义" : "出厂默认";
+          badge.style.color = data.is_custom ? "var(--accent)" : "var(--ink-muted)";
+        }
+      } catch (e) {
+        // 静默忽略
+      }
+    }
+
+    async function saveStudioMasterPrompt() {
+      const editor = document.getElementById("studioPromptEditor");
+      if (!editor) return;
+      const content = editor.value.trim();
+      if (content.length < 20) return showToast("提示词内容过短，请至少输入 20 个字符");
+      try {
+        const res = await fetch("/api/script/studio-prompt", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ content }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "保存失败");
+        await loadStudioMasterPrompt();
+        showToast("已保存实拍手册主提示词，下次生成即生效");
+      } catch (e) {
+        showToast(e.message || "保存失败");
+      }
+    }
+
+    async function resetStudioMasterPrompt() {
+      const ok = await showConfirmDialog(
+        "恢复出厂默认提示词",
+        "确定将「一键生成实拍手册」的导演级主提示词恢复为出厂默认版本吗？"
+      );
+      if (!ok) return;
+      try {
+        const res = await fetch("/api/script/studio-prompt", { method: "DELETE" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "恢复失败");
+        await loadStudioMasterPrompt();
+        showToast("已恢复出厂默认实拍手册主提示词");
+      } catch (e) {
+        showToast(e.message || "恢复失败");
+      }
+    }
+
+    function renderScriptPresetModalList(selectedId = "") {
+      const list = document.getElementById("ssPresetModalList");
+      if (!list) return;
+      const curId = selectedId || document.getElementById("ssPresetEditId").value;
+      list.innerHTML = ssAssistantPresets.map(p => {
+        const activeStyle = p.id === curId
+          ? "border-color:var(--accent); background:color-mix(in srgb, var(--accent) 10%, var(--surface));"
+          : "";
+        return `
+          <button type="button" class="style-option" style="padding:8px 10px; ${activeStyle}"
+            onclick="selectScriptPresetForEdit('${escHtml(p.id)}')">
+            <div class="style-option-name" style="font-size:12.5px;">${escHtml(p.name)}${p.builtin ? "" : " <span style='color:var(--accent);font-size:11px;'>自定义</span>"}</div>
+            <div class="style-option-desc" style="font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escHtml(p.description || "无简介")}</div>
+          </button>
+        `;
+      }).join("");
+    }
+
+    function selectScriptPresetForEdit(presetId) {
+      const p = ssAssistantPresets.find(item => item.id === presetId);
+      if (!p) return;
+      document.getElementById("ssPresetEditId").value = p.id;
+      document.getElementById("ssPresetEditName").value = p.name || "";
+      document.getElementById("ssPresetEditDesc").value = p.description || "";
+      document.getElementById("ssPresetEditPrompt").value = p.system_prompt || "";
+      const delBtn = document.getElementById("ssPresetDeleteBtn");
+      if (delBtn) {
+        delBtn.style.display = "inline-flex";
+        delBtn.textContent = p.builtin ? "恢复默认提示词" : "删除预设";
+      }
+      renderScriptPresetModalList(p.id);
+    }
+
+    function createNewScriptPresetDraft() {
+      document.getElementById("ssPresetEditId").value = "";
+      document.getElementById("ssPresetEditName").value = "";
+      document.getElementById("ssPresetEditDesc").value = "";
+      document.getElementById("ssPresetEditPrompt").value = "";
+      const delBtn = document.getElementById("ssPresetDeleteBtn");
+      if (delBtn) delBtn.style.display = "none";
+      renderScriptPresetModalList("__new__");
+      document.getElementById("ssPresetEditName").focus();
+    }
+
+    async function saveCurrentScriptPreset() {
+      const id = document.getElementById("ssPresetEditId").value.trim();
+      const name = document.getElementById("ssPresetEditName").value.trim();
+      const description = document.getElementById("ssPresetEditDesc").value.trim();
+      const system_prompt = document.getElementById("ssPresetEditPrompt").value.trim();
+      if (!name) return showToast("请填写预设名称");
+      if (system_prompt.length < 5) return showToast("系统提示词内容过短，请至少输入 5 个字符");
+
+      try {
+        const res = await fetch("/api/script/assistant/presets", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id, name, description, system_prompt }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "保存预设失败");
+        ssAssistantPresets = data.presets || [];
+        ssAssistantActivePresetId = data.preset.id;
+        await loadScriptAssistantPresets();
+        selectScriptPresetForEdit(data.preset.id);
+        showToast(`已保存预设「${data.preset.name}」`);
+      } catch (e) {
+        showToast(e.message || "保存预设失败");
+      }
+    }
+
+    async function deleteCurrentScriptPreset() {
+      const id = document.getElementById("ssPresetEditId").value.trim();
+      if (!id) return;
+      const p = ssAssistantPresets.find(item => item.id === id);
+      const isBuiltin = p ? p.builtin : false;
+      const ok = await showConfirmDialog(
+        isBuiltin ? "恢复内置预设" : "删除自定义预设",
+        isBuiltin
+          ? `确定将内置预设「${p.name}」恢复为出厂默认提示词吗？`
+          : `确定删除自定义预设「${p ? p.name : id}」吗？此操作不可撤销。`
+      );
+      if (!ok) return;
+
+      try {
+        const res = await fetch(`/api/script/assistant/presets/${encodeURIComponent(id)}`, {
+          method: "DELETE",
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "操作失败");
+        ssAssistantPresets = data.presets || [];
+        await loadScriptAssistantPresets();
+        const next = ssAssistantPresets.find(item => item.id === id) || ssAssistantPresets[0];
+        if (next) selectScriptPresetForEdit(next.id);
+        showToast(data.action === "reset" ? "已恢复出厂默认提示词" : "已删除自定义预设");
+      } catch (e) {
+        showToast(e.message || "删除预设失败");
+      }
+    }
+
+    // --- 解析 framemind_draft 结构化草案 ---
+    function _extractAssistantDraft(rawText) {
+      const regex = /```framemind_draft\s*([\s\S]*?)```/i;
+      const match = rawText.match(regex);
+      if (!match) {
+        return { cleanText: rawText, draft: null };
+      }
+      const cleanText = rawText.replace(regex, "").trim();
+      try {
+        const parsed = JSON.parse(match[1].trim());
+        if (parsed && typeof parsed === "object") {
+          return { cleanText, draft: parsed };
+        }
+      } catch (e) {
+        // 流式输出尚未闭合或 JSON 不合法时暂不渲染预览卡
+      }
+      return { cleanText, draft: null };
+    }
+
+    function _renderDraftCardHtml(draft, draftKey) {
+      const locs = Array.isArray(draft.locations) ? draft.locations : [];
+      const prod = draft.production && typeof draft.production === "object" ? draft.production : {};
+      const gearText = Array.isArray(prod.gear) && prod.gear.length ? prod.gear.join(", ") : "默认器材";
+      const crewText = SS_CREW_LABELS[prod.crew_mode] || "单人自拍";
+      const locHtml = locs.map((l, idx) => {
+        const tod = SS_TOD_LABELS[l.time_of_day] || "任意时段";
+        return `
+          <div class="ss-draft-loc-item">
+            <b>${idx + 1}. ${escHtml(l.name || "未命名地点")}</b>
+            <span style="color:var(--accent); margin-left:6px;">${escHtml(tod)}</span>
+            <span style="color:var(--ink-muted); margin-left:6px;">权重 ${l.duration_weight || 1.0}</span>
+            ${l.must_shoot_notes ? `<div style="color:var(--ink-muted); margin-top:2px;">必拍：${escHtml(l.must_shoot_notes)}</div>` : ""}
+          </div>
+        `;
+      }).join("");
+
+      return `
+        <div class="ss-draft-card">
+          <div class="ss-draft-card-title">
+            <span>拟回填拍摄方案</span>
+            <span style="font-size:11.5px; font-weight:400; color:var(--ink-muted);">${draft.target_duration_sec || 180} 秒 · ${escHtml(crewText)}</span>
+          </div>
+          <div style="margin-bottom:4px; color:var(--ink);"><b>主题：</b>${escHtml(draft.topic || "未命名主题")}</div>
+          <div style="font-size:11.5px; color:var(--ink-muted); margin-bottom:6px;"><b>器材：</b>${escHtml(gearText)}</div>
+          <div class="ss-draft-loc-list">${locHtml}</div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" class="primary-btn" style="padding:5px 11px; font-size:12px;"
+              onclick="applyAssistantDraftToForm('${draftKey}', 'replace')">覆盖填入左侧表单</button>
+            <button type="button" class="ghost-btn" style="padding:5px 10px; font-size:12px;"
+              onclick="applyAssistantDraftToForm('${draftKey}', 'append')">仅追加新地点</button>
+          </div>
+        </div>
+      `;
+    }
+
+    function _flashField(el) {
+      if (!el) return;
+      el.classList.remove("ss-field-flash");
+      void el.offsetWidth;
+      el.classList.add("ss-field-flash");
+    }
+
+    function applyAssistantDraftToForm(draftKey, mode = "replace") {
+      const draft = ssAssistantDraftRegistry[draftKey];
+      if (!draft) return showToast("未找到可回填的方案数据");
+
+      const container = document.getElementById("ssLocationsContainer");
+      const locs = Array.isArray(draft.locations) ? draft.locations : [];
+
+      if (mode === "append") {
+        const existingNames = new Set(
+          Array.from(container.querySelectorAll(".ss-loc-name"))
+            .map(el => el.value.trim())
+            .filter(Boolean)
+        );
+        let added = 0;
+        locs.forEach(l => {
+          const name = String(l.name || "").trim();
+          if (!name || existingNames.has(name)) return;
+          addScriptLocationRow({
+            name,
+            time_of_day: l.time_of_day || "any",
+            duration_weight: l.duration_weight || 1.0,
+            must_shoot_notes: l.must_shoot_notes || "",
+          });
+          added += 1;
+        });
+        _flashField(container);
+        showToast(added > 0 ? `已追加 ${added} 个新地点到左侧白名单` : "草案中的地点均已在左侧白名单中");
+        return;
+      }
+
+      // 覆盖填入模式
+      if (draft.topic) {
+        const el = document.getElementById("ssTopicInput");
+        el.value = draft.topic;
+        _flashField(el);
+      }
+      if (draft.target_duration_sec) {
+        const el = document.getElementById("ssDurationInput");
+        el.value = String(draft.target_duration_sec);
+        _flashField(el);
+      }
+      if (locs.length) {
+        container.innerHTML = "";
+        locs.forEach(l => {
+          addScriptLocationRow({
+            name: l.name || "",
+            time_of_day: l.time_of_day || "any",
+            duration_weight: l.duration_weight || 1.0,
+            must_shoot_notes: l.must_shoot_notes || "",
+          });
+        });
+        _flashField(container);
+      }
+      const prod = draft.production && typeof draft.production === "object" ? draft.production : {};
+      if (prod.crew_mode && SS_CREW_LABELS[prod.crew_mode]) {
+        const el = document.getElementById("ssCrewSelect");
+        el.value = prod.crew_mode;
+        _flashField(el);
+      }
+      if (Array.isArray(prod.gear) && prod.gear.length) {
+        const el = document.getElementById("ssGearInput");
+        el.value = prod.gear.join(", ");
+        _flashField(el);
+      }
+      if (typeof prod.on_camera_talking === "boolean") {
+        document.getElementById("ssTalkingCheck").checked = prod.on_camera_talking;
+      }
+      if (typeof prod.weather_forecast === "string") {
+        document.getElementById("ssWeatherInput").value = prod.weather_forecast;
+      }
+      if (Array.isArray(prod.forbidden_elements)) {
+        document.getElementById("ssForbiddenInput").value = prod.forbidden_elements.join(", ");
+      }
+      if (typeof updateScriptAdvancedSummary === "function") {
+        updateScriptAdvancedSummary();
+      }
+      showToast("已将策划方案一键填入左侧表单，微调后即可生成实拍手册");
+    }
+
+    function renderScriptAssistantMessages() {
+      const box = document.getElementById("ssAssistantMessages");
+      const warn = document.getElementById("ssAssistantContextWarn");
+      if (!box) return;
+      const session = _getCurrentAssistantSession();
+      const msgs = session ? session.messages : [];
+
+      if (warn) {
+        warn.style.display = msgs.length >= 20 ? "block" : "none";
+      }
+
+      if (!msgs.length) {
+        box.innerHTML = `
+          <div style="font-size:12.5px; color:var(--ink-muted); line-height:1.7;">
+            👋 告诉我你接下来想去哪旅游、或想拍什么题材。我会通过 1~2 轮简短沟通帮你收敛机位、光影时段与必拍元素，确认后可<b>一键回填左侧表单</b>。
+          </div>
+          <div style="display:flex; flex-direction:column; gap:6px; margin-top:4px;">
+            <button type="button" class="ss-quick-chip" onclick="useScriptAssistantQuickPrompt('下周末想去京都玩 2 天，一个人带 Pocket 3，想拍 3 分钟治愈系 Vlog，帮我规划几个不拥挤的机位')">
+              ✈️ 周末城市 Vlog 规划（单人 + Pocket 3）
+            </button>
+            <button type="button" class="ss-quick-chip" onclick="useScriptAssistantQuickPrompt('我想拍一期成都本地老巷子美食探店，大概 2 分钟，需要真人出镜口播，帮我策划拍摄点位和必拍特写')">
+              🍜 探店 / 美食拍摄筹备（含口播与特写）
+            </button>
+            <button type="button" class="ss-quick-chip" onclick="useScriptAssistantQuickPrompt('周末准备去郊外徒步拍日落，双人互拍，有手机和微单，帮我规划拍摄时段和必拍空镜')">
+              ⛰️ 户外轻装日落拍摄（双人互拍）
+            </button>
+          </div>
+        `;
+        return;
+      }
+
+      ssAssistantDraftRegistry = {};
+      box.innerHTML = msgs.map((m, idx) => {
+        if (m.role === "user") {
+          return `
+            <div class="ss-msg ss-msg-user">
+              <div class="ss-bubble">${escHtml(m.content).replace(/\n/g, "<br/>")}</div>
+            </div>
+          `;
+        }
+        const { cleanText, draft } = _extractAssistantDraft(m.content || "");
+        const rendered = cleanText ? renderMarkdownToHtml(cleanText) : "<span style='color:var(--ink-muted);'>思考中…</span>";
+        let draftHtml = "";
+        if (draft) {
+          const key = `draft_${idx}`;
+          ssAssistantDraftRegistry[key] = draft;
+          draftHtml = _renderDraftCardHtml(draft, key);
+        }
+        return `
+          <div class="ss-msg ss-msg-assistant">
+            <div class="ss-bubble">${rendered}</div>
+            ${draftHtml}
+          </div>
+        `;
+      }).join("");
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function useScriptAssistantQuickPrompt(text) {
+      const input = document.getElementById("ssAssistantInput");
+      if (!input) return;
+      input.value = text;
+      sendScriptAssistantMessage();
+    }
+
+    function handleScriptAssistantKeydown(event) {
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        sendScriptAssistantMessage();
+      }
+    }
+
+    function _collectWorkspaceContextSnapshot() {
+      const selVal = document.getElementById("ssCreatorSelect")?.value || "";
+      const creatorName = (selVal === "__custom__"
+        ? (document.getElementById("ssCreatorInput")?.value || "")
+        : selVal).trim();
+      const bible = (document.getElementById("ssBibleInput")?.value || "").trim();
+      const topic = (document.getElementById("ssTopicInput")?.value || "").trim();
+      const targetDuration = parseInt(document.getElementById("ssDurationInput")?.value || "180", 10) || 180;
+      const locations = Array.from(document.querySelectorAll("#ssLocationsContainer .ss-loc-row"))
+        .map(row => ({ name: row.querySelector(".ss-loc-name")?.value.trim() || "" }))
+        .filter(l => l.name);
+      return {
+        creator_name: creatorName,
+        style_bible_markdown: bible,
+        topic,
+        target_duration_sec: targetDuration,
+        locations,
+      };
+    }
+
+    function stopScriptAssistantStream() {
+      if (ssAssistantAbortController) {
+        ssAssistantAbortController.abort();
+        ssAssistantAbortController = null;
+      }
+      const sendBtn = document.getElementById("ssAssistantSendBtn");
+      const stopBtn = document.getElementById("ssAssistantStopBtn");
+      if (sendBtn) sendBtn.disabled = false;
+      if (stopBtn) stopBtn.style.display = "none";
+      const status = document.getElementById("ssAssistantStatus");
+      if (status) status.textContent = "已停止生成";
+    }
+
+    async function sendScriptAssistantMessage() {
+      const input = document.getElementById("ssAssistantInput");
+      if (!input) return;
+      const text = input.value.trim();
+      if (!text) return;
+
+      if (typeof ensureLlmConfigured === "function") {
+        const ready = await ensureLlmConfigured("使用「AI 拍摄策划助手」对话前，请先配置大模型 API Key。");
+        if (!ready) return;
+      }
+
+      const session = _getCurrentAssistantSession();
+      if (!session) {
+        startNewScriptAssistantSession(false);
+      }
+      const curSession = _getCurrentAssistantSession();
+      if (curSession.messages.length === 0) {
+        curSession.title = text.slice(0, 14) + (text.length > 14 ? "…" : "");
+      }
+      curSession.messages.push({ role: "user", content: text });
+      const assistantMsg = { role: "assistant", content: "" };
+      curSession.messages.push(assistantMsg);
+      curSession.updatedAt = Date.now();
+      input.value = "";
+
+      renderScriptAssistantSessionsSelect();
+      renderScriptAssistantMessages();
+
+      const sendBtn = document.getElementById("ssAssistantSendBtn");
+      const stopBtn = document.getElementById("ssAssistantStopBtn");
+      const status = document.getElementById("ssAssistantStatus");
+      if (sendBtn) sendBtn.disabled = true;
+      if (stopBtn) stopBtn.style.display = "inline-flex";
+      if (status) status.textContent = "正在思考策划建议…";
+
+      ssAssistantAbortController = new AbortController();
+      const includeCtx = Boolean(document.getElementById("ssAssistantContextCheck")?.checked);
+
+      try {
+        const res = await fetch("/api/script/assistant/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: ssAssistantAbortController.signal,
+          body: JSON.stringify({
+            preset_id: ssAssistantActivePresetId,
+            messages: curSession.messages.slice(0, -1),
+            include_workspace_context: includeCtx,
+            workspace_context: includeCtx ? _collectWorkspaceContextSnapshot() : {},
+          }),
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.detail || `请求失败（HTTP ${res.status}）`);
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let buffer = "";
+        let eventName = "";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split("\n");
+          buffer = lines.pop() || "";
+
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line) {
+              eventName = "";
+              continue;
+            }
+            if (line.startsWith("event:")) {
+              eventName = line.slice(6).trim();
+            } else if (line.startsWith("data:")) {
+              const payloadStr = line.slice(5).trim();
+              try {
+                const payload = JSON.parse(payloadStr);
+                if (eventName === "delta" && payload.content) {
+                  assistantMsg.content += payload.content;
+                  renderScriptAssistantMessages();
+                } else if (eventName === "error") {
+                  throw new Error(payload.message || "对话出错");
+                }
+              } catch (parseErr) {
+                if (eventName === "error") throw parseErr;
+              }
+            }
+          }
+        }
+        _saveAssistantSessionsToStorage();
+        if (status) status.textContent = "确认方案后可一键回填左侧表单";
+      } catch (e) {
+        if (e.name !== "AbortError") {
+          assistantMsg.content = assistantMsg.content || `⚠️ ${e.message || "请求失败"}`;
+          renderScriptAssistantMessages();
+          showToast(e.message || "策划助手请求失败");
+          if (status) status.textContent = "请求异常，请检查设置后重试";
+        }
+      } finally {
+        ssAssistantAbortController = null;
+        if (sendBtn) sendBtn.disabled = false;
+        if (stopBtn) stopBtn.style.display = "none";
       }
     }
 

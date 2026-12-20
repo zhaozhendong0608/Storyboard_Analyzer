@@ -211,6 +211,21 @@
 - [x] **顶部历史实拍脚本栏增加最大高度滚动限制**
   - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`
   - **目标**：为 `#ssHistoryList` 增加 `max-height: 112px; overflow-y: auto;`，避免历史脚本增多后把主表单挤出首屏。
+- [x] **右侧栏升级为「AI 拍摄策划助手（Copilot）」对话面板（含新对话与会话管理）**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`、`src/storyboard_analyzer/web/static/js/script_studio.js`
+  - **目标**：复用 Step 5 右侧 `<aside class="rail">` 空置区域，新增固定高度的对话交互面板（含消息区、输入框、快捷灵感胶囊如「周末城市 Vlog / 探店美食 / 单人户外」），原「实拍防翻车机制」折叠收纳为顶部轻提示；顶部常驻「角色预设下拉切换」「管理预设」「`+ 新对话`」与轻量历史会话切回，单次对话过长（如超 10 轮）时给出防遗忘/防上下文污染的温和提醒；未配置大模型 API Key 时复用 `ensureLlmConfigured()` 优雅引导，不阻塞左侧手动填表与零 API 协作流程。
+- [x] **双层系统提示词模板与统一预设管理（业务角色层 + 协议输出层解耦）**
+  - **涉及文件**：`src/storyboard_analyzer/web/server.py`、`src/storyboard_analyzer/prompts/`、`src/storyboard_analyzer/web/static/index.html`、`src/storyboard_analyzer/web/static/js/script_studio.js`
+  - **目标**：内置 3~4 套高频采编角色预设（如「旅行 Vlog 采编」「探店/美食编导」「知识口播策划」「自由灵感助手」），并提供弹窗支持用户新增/编辑/删除自定义系统提示词并持久化保存；后端将**业务角色层**（用户可编辑）与**协议输出层**（系统内置锁死、强制 JSON 草案格式）严格解耦，确保用户自定义提示词时不会破坏结构化回填能力。
+- [x] **新增脚本策划对话流式接口与工作区上下文感知（Context Awareness）**
+  - **涉及文件**：`src/storyboard_analyzer/web/server.py`、`src/storyboard_analyzer/prompts/`
+  - **目标**：新增流式对话接口（如 `POST /api/script/assistant/chat`），复用现有 LLM 配置；支持可选自动注入左侧已选博主的《风格圣经》摘要与当前表单已填内容作为只读上下文，让助手结合目标博主审美与已有地点给出 1~2 轮精准采编建议，并在方案成型时于回复末尾输出可解析的结构化 JSON 草案块。
+- [x] **结构化「拟回填方案预览卡」与一键回填左侧表单（覆盖 / 追加）**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/js/script_studio.js`、`src/storyboard_analyzer/web/static/index.html`
+  - **目标**：前端解析助手输出的结构化 JSON 草案后，在对话气泡下方渲染简洁的「拍摄方案预览卡」，提供「覆盖填入表单」与「仅追加新地点」按钮（绝不静默覆盖用户手填内容）；点击后自动填充主题、目标时长、地点白名单（调用 `addScriptLocationRow()`）、人数/器材及折叠区可选约束，并对更新字段做轻微高亮提示，用户微调后即可直接生成实拍手册。
+- [x] **系统提示词预设统一收口至「设置 → 提示词预设」并接入实拍手册主提示词**
+  - **涉及文件**：`src/storyboard_analyzer/script_studio.py`、`src/storyboard_analyzer/web/routes/script_studio.py`、`src/storyboard_analyzer/web/static/index.html`、`src/storyboard_analyzer/web/static/js/app.js`、`src/storyboard_analyzer/web/static/js/script_studio.js`
+  - **目标**：在 `#settings` 新增第 3 分区「提示词预设」，集中管理「AI 策划助手多角色预设」与「实拍手册导演级主提示词（`script_studio.md`）」（均支持自定义持久化与一键恢复出厂默认）；精简 Step 5 冗余弹窗，将右侧历史会话与角色预设下拉框升级为双主题自定义下拉菜单组件。
 
 ---
 
