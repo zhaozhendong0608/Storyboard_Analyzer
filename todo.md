@@ -243,3 +243,26 @@
 - [x] **修正 Pane 2 空态提示文案方位**
   - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`
   - **目标**：将“右侧点击任意已保存的分集”修正为“上方「本项目分集与版本记录」中点击任意分集”。
+
+---
+
+## Step 6（剧情工坊）AI 编剧助手与剧集大纲升级
+
+- [x] **1. 项目级「剧集圣经 / 人物关系 / 分集大纲」数据结构与后端持久化**
+  - **涉及文件**：`src/storyboard_analyzer/drama_studio.py`、`src/storyboard_analyzer/web/routes/drama_studio.py`
+  - **目标**：在剧情项目元数据中扩展结构化字段——**剧集圣经**（题材风格、时代与环境背景、核心冲突与创作禁区）、**出镜人物表**（姓名、主角/配角定位、性格与深层缺陷、说话风格、阵营立场、人物关系网）以及**全剧分集大纲列表**（集号、标题、单集目标时长、核心剧情、出场人物、结尾悬念钩子），兼容旧项目平滑读取并提供更新接口。
+- [x] **2. 双层编剧系统提示词与多角色预设（业务编剧层 + 协议输出层解耦）**
+  - **涉及文件**：`src/storyboard_analyzer/drama_studio.py`、`src/storyboard_analyzer/web/routes/drama_studio.py`
+  - **目标**：内置 4 套剧情编剧人格预设（如「总编剧·反向深挖大纲」「人物与关系架构师」「爽点与反转策划」「台词医生」），默认强化**反向深度追问机制**（主动围绕人物动机、关系立场、环境约束、戏剧冲突与节奏漏洞多维追问）；后端将业务角色层与协议输出层严格解耦，方案收敛时在回复末尾输出标准结构化 JSON 草案。
+- [x] **3. 新增剧情工坊 AI 编剧流式对话接口与上下文感知（Context Awareness）**
+  - **涉及文件**：`src/storyboard_analyzer/web/routes/drama_studio.py`、`src/storyboard_analyzer/drama_studio.py`
+  - **目标**：新增流式接口 `POST /api/drama/assistant/chat`，自动注入当前剧情项目的世界观设定、出镜人物、已有分集大纲及 `memory_archive.json` 全剧记忆摘要作为只读上下文，支持多轮共创大纲、单集扩写与设定补全。
+- [x] **4. Step 6 页面接入「AI 编剧助手（Copilot）」对话面板与会话管理**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`、`src/storyboard_analyzer/web/static/js/drama_studio.js`
+  - **目标**：参考 Step 5「AI 拍摄策划助手」双主题视觉与交互范式，在 Step 6 接入固定高度的 AI 编剧对话面板（支持编剧角色下拉切换、`+ 新对话`、本地历史会话切回、快捷灵感胶囊及「反向追问我」快捷按钮）；未配置大模型 API Key 时复用 `ensureLlmConfigured()` 引导。
+- [x] **5. 「剧集大纲与人物预览卡」一键回填 + 每集时长设置与智能拆分分镜联动**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`、`src/storyboard_analyzer/web/static/js/drama_studio.js`、`src/storyboard_analyzer/drama_studio.py`
+  - **目标**：解析 AI 编剧输出的结构化 JSON 草案并渲染「拟回填预览卡」，支持「覆盖填入」或「增量追加」到项目设定与分集大纲；在 Pane 1 提供可视化的出镜人物卡片与分集大纲列表（每集可独立设定目标时长），点击任意分集「一键带入拆解分镜」即可自动填充集号、目标时长、出场人物与剧情梗概，并在生成分镜时将人物性格/立场/关系与环境约束注入导演 Prompt。
+- [x] **6. 统一设置中心（编剧角色预设管理）与帮助手册同步收口**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`、`src/storyboard_analyzer/web/static/js/app.js`、`src/storyboard_analyzer/web/static/guide.html`、`README.md`
+  - **目标**：在「设置 → 提示词预设」中新增「AI 编剧助手角色」管理分区（支持自定义持久化与一键恢复出厂默认），并同步更新帮助手册与 `README.md`。

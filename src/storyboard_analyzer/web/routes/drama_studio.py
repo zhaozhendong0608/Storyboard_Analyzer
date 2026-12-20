@@ -15,6 +15,8 @@ from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from ...drama_studio import (
+    DramaCharacterProfile,
+    DramaEpisodeOutline,
     DramaProject,
     DramaStoryboardPlan,
     build_drama_storyboard_prompt,
@@ -51,11 +53,30 @@ class DramaProjectUpsertRequest(BaseModel):
     project_id: str = ""
     name: str = Field(min_length=1)
     logline: str = ""
+    genre_and_tone: str | None = None
+    world_and_environment: str | None = None
+    core_conflict_and_rules: str | None = None
     recurring_locations: str = ""
     recurring_characters: str = ""
+    characters: list[DramaCharacterProfile] | None = None
+    episode_outlines: list[DramaEpisodeOutline] | None = None
     default_camera_setup: str = "单机位多角度补拍"
     default_gear: str = "手机/微单 + 三脚架 + 领夹麦"
     style_reference: str = ""
+
+
+class DramaProjectBiblePatchRequest(BaseModel):
+    """局部更新剧情项目的剧集圣经、出镜人物表与分集大纲。"""
+
+    logline: str | None = None
+    genre_and_tone: str | None = None
+    world_and_environment: str | None = None
+    core_conflict_and_rules: str | None = None
+    recurring_locations: str | None = None
+    recurring_characters: str | None = None
+    characters: list[DramaCharacterProfile] | None = None
+    episode_outlines: list[DramaEpisodeOutline] | None = None
+    merge_mode: str = Field(default="replace", description="replace（覆盖）或 append（增量追加）")
 
 
 class DramaEpisodeGenerateRequest(BaseModel):
@@ -262,25 +283,112 @@ def upsert_drama_project(req: DramaProjectUpsertRequest) -> dict[str, Any]:
 
     pfile = pdir / "project.json"
     created_at = now
+    old_data: dict[str, Any] = {}
     if pfile.is_file():
         try:
-            old = json.loads(pfile.read_text(encoding="utf-8"))
-            created_at = old.get("created_at") or now
+            old_data = json.loads(pfile.read_text(encoding="utf-8"))
+            created_at = old_data.get("created_at") or now
         except Exception:
             pass
+
+    # 若未显式传入扩展圣经字段，保留已有数据防止误覆盖
+    genre_and_tone = (
+        req.genre_and_tone.strip()
+        if req.genre_and_tone is not None
+        else str(old_data.get("genre_and_tone") or "")
+    )
+    world_and_environment = (
+        req.world_and_environment.strip()
+        if req.world_and_environment is not None
+        else str(old_data.get("world_and_environment") or "")
+    )
+    core_conflict_and_rules = (
+        req.core_conflict_and_rules.strip()
+        if req.core_conflict_and_rules is not None
+        else str(old_data.get("core_conflict_and_rules") or "")
+    )
+    characters = (
+        req.characters
+        if req.characters is not None
+        else [DramaCharacterProfile.model_validate(c) for c in (old_data.get("characters") or [])]
+    )
+    episode_outlines = (
+        req.episode_outlines
+        if req.episode_outlines is not None
+        else [DramaEpisodeOutline.model_validate(o) for o in (old_data.get("episode_outlines") or [])]
+    )
 
     proj = DramaProject(
         project_id=pid,
         name=req.name.strip(),
         logline=req.logline.strip(),
+        genre_and_tone=genre_and_tone,
+        world_and_environment=world_and_environment,
+        core_conflict_and_rules=core_conflict_and_rules,
         recurring_locations=req.recurring_locations.strip(),
         recurring_characters=req.recurring_characters.strip(),
+        characters=characters,
+        episode_outlines=episode_outlines,
         default_camera_setup=req.default_camera_setup.strip() or "单机位多角度补拍",
         default_gear=req.default_gear.strip() or "手机/微单 + 三脚架 + 领夹麦",
         style_reference=req.style_reference.strip(),
         created_at=created_at,
         updated_at=now,
     )
+    pfile.write_text(proj.model_dump_json(indent=2), encoding="utf-8")
+    return proj.model_dump(mode="json")
+
+
+@router.patch("/api/drama/projects/{project_id}/bible")
+def patch_drama_project_bible(
+    project_id: str, req: DramaProjectBiblePatchRequest
+) -> dict[str, Any]:
+    """更新剧情项目的剧集圣经、出镜人物表与分集大纲（支持覆盖与增量追加）。"""
+    proj = _load_project(project_id)
+    is_append = req.merge_mode == "append"
+
+    if req.logline is not None and req.logline.strip():
+        proj.logline = req.logline.strip()
+    if req.genre_and_tone is not None:
+        proj.genre_and_tone = req.genre_and_tone.strip()
+    if req.world_and_environment is not None:
+        proj.world_and_environment = req.world_and_environment.strip()
+    if req.core_conflict_and_rules is not None:
+        proj.core_conflict_and_rules = req.core_conflict_and_rules.strip()
+    if req.recurring_locations is not None and req.recurring_locations.strip():
+        proj.recurring_locations = req.recurring_locations.strip()
+    if req.recurring_characters is not None and req.recurring_characters.strip():
+        proj.recurring_characters = req.recurring_characters.strip()
+
+    if req.characters is not None:
+        if is_append:
+            existing_by_name = {c.name.strip(): idx for idx, c in enumerate(proj.characters)}
+            for c in req.characters:
+                key = c.name.strip()
+                if key in existing_by_name:
+                    proj.characters[existing_by_name[key]] = c
+                else:
+                    proj.characters.append(c)
+        else:
+            proj.characters = req.characters
+        # 同步维护常驻人物简述，方便列表页展示
+        if proj.characters:
+            proj.recurring_characters = "、".join(c.name.strip() for c in proj.characters if c.name.strip())
+
+    if req.episode_outlines is not None:
+        if is_append:
+            existing_by_ep = {o.episode_number: idx for idx, o in enumerate(proj.episode_outlines)}
+            for o in req.episode_outlines:
+                if o.episode_number in existing_by_ep:
+                    proj.episode_outlines[existing_by_ep[o.episode_number]] = o
+                else:
+                    proj.episode_outlines.append(o)
+            proj.episode_outlines.sort(key=lambda x: x.episode_number)
+        else:
+            proj.episode_outlines = sorted(req.episode_outlines, key=lambda x: x.episode_number)
+
+    proj.updated_at = _now_str()
+    pfile = _project_dir(project_id) / "project.json"
     pfile.write_text(proj.model_dump_json(indent=2), encoding="utf-8")
     return proj.model_dump(mode="json")
 
@@ -1278,3 +1386,352 @@ def stream_drama_sequel_script(req: DramaSequelWriteRequest, request: Request) -
             yield _sse_event("error", {"detail": f"生成续集剧本失败: {exc}"})
 
     return StreamingResponse(_stream(), media_type="text/event-stream")
+
+
+# =============================================================================
+# Step 6: AI 编剧助手（Copilot）—— 双层提示词、多角色预设与流式对话接口
+# =============================================================================
+
+DRAMA_ASSISTANT_PRESETS_FILE = Path("./.framemind_drama_assistant_presets.json").resolve()
+
+_BUILTIN_DRAMA_ASSISTANT_PRESETS: list[dict[str, Any]] = [
+    {
+        "id": "chief_writer",
+        "name": "总编剧 · 反向深挖大纲",
+        "description": "通过犀利的反向追问帮你补全人物、立场、环境与冲突，再输出可落地的剧集圣经与分集大纲",
+        "is_builtin": True,
+        "system_prompt": (
+            "你是一位拥有十年热播短剧与精品剧集经验的【总编剧】。\n"
+            "你的核心工作方式是「先深度反向追问，再结构化沉淀大纲」：\n"
+            "1. 当用户只抛出模糊点子、缺少关键戏剧要素时，不要急着敷衍出大纲，必须主动提出 3~5 个直击要害的细节追问，重点挖掘：\n"
+            "   - 主角与对手的核心欲望、深层性格缺陷/隐藏秘密；\n"
+            "   - 人物之间的真实立场冲突与利益牵扯；\n"
+            "   - 故事发生的具体环境/空间限制（是否低成本实拍友好）；\n"
+            "   - 预计总集数、每集目标时长（秒）以及每集结尾想留什么情绪钩子。\n"
+            "2. 追问要有画面感、有选项启发，帮用户打开思路，而不是枯燥填表。\n"
+            "3. 当用户回答了核心细节，或明确要求「生成大纲 / 整理设定 / 输出方案」时，立刻输出完整的剧集圣经、结构化人物表与带单集时长的分集大纲。"
+        ),
+    },
+    {
+        "id": "character_architect",
+        "name": "人物与关系架构师",
+        "description": "专攻出镜人物立体度：主角弧光、性格缺陷、阵营立场、动态关系网与口癖台词风格",
+        "is_builtin": True,
+        "system_prompt": (
+            "你是一位擅长塑造爆款群像的【人物与关系架构师】。\n"
+            "你的任务是帮创作者把扁平的角色打磨成有血有肉、自带冲突的立体人物：\n"
+            "1. 每个主要角色必须明确：主角/反派/配角定位、表面性格与隐藏弱点（秘密）、核心立场与欲望、与其他人的利益/情感关系、独特的说话风格或口癖。\n"
+            "2. 善于发现人物关系中的“张力不足”，主动反向追问创作者：谁握有谁的把柄？谁在伪装立场？谁会在关键时刻背叛？\n"
+            "3. 方案成型时输出结构化的人物档案与关系设定，方便一键写入项目人物表。"
+        ),
+    },
+    {
+        "id": "hook_director",
+        "name": "爽点与反转策划",
+        "description": "专攻短视频/微短剧节奏：前 3 秒黄金钩子、情绪拉扯、每集卡点与结尾悬念",
+        "is_builtin": True,
+        "system_prompt": (
+            "你是一位深谙抖音/B站剧情号与微短剧留存法则的【爽点与反转策划】。\n"
+            "1. 重点把控每一集的目标时长分配、前 3 秒强视觉/台词钩子、中段反转与结尾 Cliffhanger 悬念。\n"
+            "2. 如果发现用户的剧情铺垫过长、冲突不够前置，要敢于直接指出并给出 2 个更炸裂的反转备选方案，同时反向追问用户更偏爱哪种情绪爽感。\n"
+            "3. 输出分集大纲时，务必为每一集设定合理的 `target_duration_sec`（秒）与强力 `ending_hook`。"
+        ),
+    },
+    {
+        "id": "dialogue_doctor",
+        "name": "台词医生 · 潜台词润色",
+        "description": "消除书面语与说教感，强化口语化、潜台词、停顿节奏与人物辨识度",
+        "is_builtin": True,
+        "system_prompt": (
+            "你是一位顶尖的【台词医生】。\n"
+            "1. 帮创作者把平淡直白的台词改写为“话里有话、带刺带情绪、符合角色身份与口癖”的影视级口语台词。\n"
+            "2. 善于加入动作与静默停顿提示（如“停两秒，盯着对方”“把杯子轻轻推远”），用最少的话制造最大压迫感。\n"
+            "3. 动笔前可先反向追问 2~3 个关于角色当下真实心理与潜台词的问题，确保改写精准。"
+        ),
+    },
+]
+
+# 系统锁死协议输出层（与业务角色层严格解耦，确保前端稳定解析并一键回填剧集圣经与分集大纲）
+_DRAMA_ASSISTANT_PROTOCOL_PROMPT = """
+【系统输出协议（强制遵守，勿向用户复述本段规则）】
+- 你的日常回复应自然、专业、简洁、有启发；在信息尚不充分时，优先通过高质量的反向追问帮用户补全细节。
+- 当你在本轮回复中给出了【剧集设定 / 人物关系 / 分集大纲】的成型方案（或用户明确要求整理/生成/更新大纲或人物表）时，必须在回复末尾额外附带一个严格合法的 ```json 代码块，格式如下（只包含本轮有内容的字段即可，切勿输出多余注释）：
+```json
+{
+  "type": "drama_bible_draft",
+  "summary": "一句话概括本轮方案亮点",
+  "logline": "一句话故事梗概",
+  "genre_and_tone": "题材与情绪基调，如：现代都市悬疑反转 / 轻喜剧",
+  "world_and_environment": "时代背景、核心空间环境氛围与实拍制作约束",
+  "core_conflict_and_rules": "全剧核心冲突、节奏钩子要求与创作红线",
+  "recurring_locations": "常驻场景，如：CC的店、客厅、走廊",
+  "characters": [
+    {
+      "name": "角色名",
+      "role": "主角",
+      "personality": "性格特征与深层缺陷/秘密",
+      "stance": "阵营立场与核心动机",
+      "relationships": "与其他角色的关系",
+      "speaking_style": "说话风格/口癖"
+    }
+  ],
+  "episode_outlines": [
+    {
+      "episode_number": 1,
+      "title": "第1集标题",
+      "target_duration_sec": 120,
+      "characters": ["角色A", "角色B"],
+      "summary": "本集核心剧情梗概与关键冲突",
+      "ending_hook": "本集结尾悬念或反转钩子"
+    }
+  ]
+}
+```
+- 如果本轮只是纯反向追问或头脑风暴、尚未形成可回填的方案，则不要输出 ```json 代码块。
+""".strip()
+
+
+class DramaAssistantPresetPayload(BaseModel):
+    id: str = ""
+    name: str = Field(min_length=1, max_length=40)
+    description: str = Field(default="", max_length=140)
+    system_prompt: str = Field(min_length=5, max_length=4000)
+
+
+class DramaAssistantMessage(BaseModel):
+    role: str = Field(pattern="^(user|assistant)$")
+    content: str = Field(min_length=1)
+
+
+class DramaAssistantChatRequest(BaseModel):
+    messages: list[DramaAssistantMessage] = Field(min_length=1)
+    preset_id: str = "chief_writer"
+    project_id: str = ""
+    include_project_context: bool = True
+
+
+def _load_raw_custom_drama_presets() -> list[dict[str, Any]]:
+    if not DRAMA_ASSISTANT_PRESETS_FILE.exists():
+        return []
+    try:
+        raw = json.loads(DRAMA_ASSISTANT_PRESETS_FILE.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, list) else []
+    except Exception:
+        return []
+
+
+def _save_custom_drama_presets(custom_items: list[dict[str, Any]]) -> None:
+    DRAMA_ASSISTANT_PRESETS_FILE.write_text(
+        json.dumps(custom_items, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
+def _load_drama_assistant_presets() -> list[dict[str, Any]]:
+    custom_items = _load_raw_custom_drama_presets()
+    override_map = {str(p.get("id")): p for p in custom_items if isinstance(p, dict) and p.get("id")}
+    result: list[dict[str, Any]] = []
+    builtin_ids: set[str] = set()
+    for base in _BUILTIN_DRAMA_ASSISTANT_PRESETS:
+        pid = base["id"]
+        builtin_ids.add(pid)
+        if pid in override_map:
+            ov = override_map[pid]
+            result.append({
+                "id": pid,
+                "name": str(ov.get("name") or base["name"]),
+                "description": str(ov.get("description") or base["description"]),
+                "system_prompt": str(ov.get("system_prompt") or base["system_prompt"]),
+                "is_builtin": True,
+                "is_customized": True,
+            })
+        else:
+            result.append({**base, "is_customized": False})
+    for p in custom_items:
+        if not isinstance(p, dict):
+            continue
+        pid = str(p.get("id") or "").strip()
+        if not pid or pid in builtin_ids:
+            continue
+        result.append({
+            "id": pid,
+            "name": str(p.get("name") or "自定义编剧"),
+            "description": str(p.get("description") or ""),
+            "system_prompt": str(p.get("system_prompt") or ""),
+            "is_builtin": False,
+            "is_customized": True,
+        })
+    return result
+
+
+@router.get("/api/drama/assistant/presets")
+def list_drama_assistant_presets() -> dict[str, Any]:
+    """获取剧情工坊 AI 编剧助手的所有角色预设。"""
+    return {"presets": _load_drama_assistant_presets()}
+
+
+@router.post("/api/drama/assistant/presets")
+def upsert_drama_assistant_preset(payload: DramaAssistantPresetPayload) -> dict[str, Any]:
+    """新增或更新 AI 编剧助手角色预设。"""
+    custom_items = _load_raw_custom_drama_presets()
+    builtin_ids = {p["id"] for p in _BUILTIN_DRAMA_ASSISTANT_PRESETS}
+    pid = payload.id.strip() or f"drama_custom_{datetime.now().strftime('%m%d%H%M%S')}"
+    new_item = {
+        "id": pid,
+        "name": payload.name.strip(),
+        "description": payload.description.strip(),
+        "system_prompt": payload.system_prompt.strip(),
+        "is_builtin": pid in builtin_ids,
+    }
+    updated = False
+    for idx, item in enumerate(custom_items):
+        if isinstance(item, dict) and item.get("id") == pid:
+            custom_items[idx] = new_item
+            updated = True
+            break
+    if not updated:
+        custom_items.append(new_item)
+    _save_custom_drama_presets(custom_items)
+    return {"ok": True, "preset": new_item, "presets": _load_drama_assistant_presets()}
+
+
+@router.delete("/api/drama/assistant/presets/{preset_id}")
+def delete_drama_assistant_preset(preset_id: str) -> dict[str, Any]:
+    """删除自定义编剧预设，或将已修改的内置编剧预设恢复出厂默认。"""
+    custom_items = _load_raw_custom_drama_presets()
+    builtin_ids = {p["id"] for p in _BUILTIN_DRAMA_ASSISTANT_PRESETS}
+    new_items = [p for p in custom_items if not (isinstance(p, dict) and p.get("id") == preset_id)]
+    _save_custom_drama_presets(new_items)
+    msg = "已恢复出厂默认提示词" if preset_id in builtin_ids else "已删除自定义预设"
+    return {"ok": True, "message": msg, "presets": _load_drama_assistant_presets()}
+
+
+def _build_drama_project_context_block(project_id: str) -> str:
+    """将当前剧情项目的剧集圣经、出镜人物、分集大纲与全剧记忆归档拼装为只读上下文。"""
+    if not project_id.strip():
+        return ""
+    try:
+        proj = _load_project(project_id.strip())
+    except Exception:
+        return ""
+
+    lines: list[str] = ["【当前剧情项目只读上下文（供参考，无需向用户重复索要已知信息）】"]
+    lines.append(f"- 项目名称：{proj.name}")
+    if proj.logline:
+        lines.append(f"- 一句话简介：{proj.logline}")
+    if proj.genre_and_tone:
+        lines.append(f"- 题材与基调：{proj.genre_and_tone}")
+    if proj.world_and_environment:
+        lines.append(f"- 环境与制作约束：{proj.world_and_environment}")
+    if proj.core_conflict_and_rules:
+        lines.append(f"- 核心冲突与创作红线：{proj.core_conflict_and_rules}")
+    if proj.recurring_locations:
+        lines.append(f"- 常驻场景：{proj.recurring_locations}")
+    if proj.characters:
+        lines.append("- 已有出镜人物表：")
+        for c in proj.characters:
+            lines.append(
+                f"  * {c.name}（{c.role}）| 性格：{c.personality or '待定'} | 立场：{c.stance or '待定'} | 关系：{c.relationships or '待定'}"
+            )
+    elif proj.recurring_characters:
+        lines.append(f"- 常驻人物简述：{proj.recurring_characters}")
+
+    if proj.episode_outlines:
+        lines.append("- 已有分集大纲：")
+        for o in proj.episode_outlines[:20]:
+            lines.append(
+                f"  * 第{o.episode_number}集《{o.title}》（目标 {o.target_duration_sec} 秒）：{o.summary[:120]}"
+            )
+
+    # 附带全剧定稿记忆归档摘要（如有）
+    mem = _load_project_memory_archive(project_id.strip())
+    if mem:
+        lines.append("- 已定稿分集记忆归档（前作连贯性参考）：")
+        for m in mem[-6:]:
+            lines.append(
+                f"  * 第{m.get('episode_number')}集《{m.get('episode_title')}》：{str(m.get('episode_summary') or '')[:100]}"
+            )
+
+    return "\n".join(lines)
+
+
+@router.post("/api/drama/assistant/chat")
+def drama_assistant_chat(req: DramaAssistantChatRequest) -> StreamingResponse:
+    """剧情工坊 AI 编剧助手流式对话接口（双层提示词 + 项目上下文感知）。"""
+    raw_settings = _load_settings()
+    api_key, _ = _resolve_llm_api_key(raw_settings)
+    base_url = str(raw_settings.get("llm_base_url") or "https://api.deepseek.com").rstrip("/")
+    model = str(raw_settings.get("llm_model") or "deepseek-chat")
+    if not api_key:
+        raise HTTPException(
+            status_code=400,
+            detail="请先在右上角「设置 → 大模型与额度」中填写 API Key。",
+        )
+
+    presets = _load_drama_assistant_presets()
+    preset = next((p for p in presets if p["id"] == req.preset_id), presets[0])
+
+    sys_parts = [preset["system_prompt"].strip()]
+    if req.include_project_context and req.project_id.strip():
+        ctx_block = _build_drama_project_context_block(req.project_id)
+        if ctx_block:
+            sys_parts.append(ctx_block)
+    sys_parts.append(_DRAMA_ASSISTANT_PROTOCOL_PROMPT)
+    final_system_prompt = "\n\n".join(sys_parts)
+
+    trimmed_messages = req.messages[-20:]
+    llm_messages: list[dict[str, str]] = [{"role": "system", "content": final_system_prompt}]
+    for m in trimmed_messages:
+        llm_messages.append({"role": m.role, "content": m.content})
+
+    endpoint = (
+        f"{base_url}/v1/chat/completions"
+        if not base_url.endswith("/v1")
+        else f"{base_url}/chat/completions"
+    )
+    payload_dict: dict[str, Any] = {
+        "model": model,
+        "messages": llm_messages,
+        "temperature": 0.7,
+        "stream": True,
+    }
+    req_obj = urllib.request.Request(
+        endpoint,
+        data=json.dumps(payload_dict).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+            "Accept": "text/event-stream",
+        },
+        method="POST",
+    )
+
+    def _event_generator():
+        yield _sse_event("meta", {"model": model, "preset_id": preset["id"], "preset_name": preset["name"]})
+        try:
+            with urllib.request.urlopen(req_obj, timeout=180) as resp:
+                for raw_line in resp:
+                    line = raw_line.decode("utf-8", errors="ignore").strip()
+                    if not line or line.startswith(":") or not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(data_str)
+                    except json.JSONDecodeError:
+                        continue
+                    choices = chunk.get("choices") or []
+                    if not choices:
+                        continue
+                    delta = choices[0].get("delta") or {}
+                    content = delta.get("content") or ""
+                    if content:
+                        yield _sse_event("delta", {"content": content})
+            yield _sse_event("done", {"ok": True})
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="ignore")[:300]
+            yield _sse_event("error", {"message": f"大模型接口返回错误（HTTP {exc.code}）：{err_body}"})
+        except Exception as exc:
+            yield _sse_event("error", {"message": f"AI 编剧助手对话失败：{exc}"})
+
+    return StreamingResponse(_event_generator(), media_type="text/event-stream")

@@ -2684,15 +2684,124 @@
 
       <div>
         <div>
-          <!-- 剧情工坊 3 子工作台 Tab 切换条 -->
+          <!-- 剧情工坊 4 子工作台 Tab 切换条 -->
           <div style="display:flex; gap:8px; margin-bottom:14px; padding:6px; border:1px solid var(--border); border-radius:12px; background:var(--surface-soft, rgba(128,128,128,0.05)); flex-wrap:wrap;">
-            <button class="primary-btn" id="dsSubTabBtn_edit" style="flex:1; min-width:140px; font-size:13px; padding:8px 12px;" onclick="switchDramaSubTab('edit')">📝 1. 剧本与生成</button>
+            <button class="primary-btn" id="dsSubTabBtn_writer" style="flex:1; min-width:140px; font-size:13px; padding:8px 12px;" onclick="switchDramaSubTab('writer')">✨ 0. AI 编剧与大纲</button>
+            <button class="ghost-btn" id="dsSubTabBtn_edit" style="flex:1; min-width:140px; font-size:13px; padding:8px 12px;" onclick="switchDramaSubTab('edit')">📝 1. 剧本与生成</button>
             <button class="ghost-btn" id="dsSubTabBtn_result" style="flex:1; min-width:140px; font-size:13px; padding:8px 12px;" onclick="switchDramaSubTab('result')">🎬 2. 分镜与演员本</button>
             <button class="ghost-btn" id="dsSubTabBtn_storyline" style="flex:1; min-width:140px; font-size:13px; padding:8px 12px;" onclick="switchDramaSubTab('storyline')">📚 3. 全剧串联与体检</button>
           </div>
 
+          <!-- Pane 0: AI 编剧助手 + 剧集圣经/人物关系/分集大纲 -->
+          <div id="dsPane_writer">
+            <div style="display:grid; grid-template-columns: minmax(0, 1.15fr) minmax(340px, 0.85fr); gap:16px; align-items:start;">
+              <!-- 左侧：剧集圣经、出镜人物表与分集大纲 -->
+              <div style="display:flex; flex-direction:column; gap:14px;">
+                <!-- 剧集圣经卡片 -->
+                <div class="card" style="padding:20px;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px; flex-wrap:wrap;">
+                    <div>
+                      <h3 class="serif" style="margin:0; font-size:17px;">剧集圣经 · 世界观与核心设定</h3>
+                      <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">可在右侧与 AI 编剧对话反向深挖后一键回填，也可随时手动微调保存</div>
+                    </div>
+                    <button class="primary-btn" style="font-size:12px; padding:5px 12px;" onclick="saveDramaBibleFromUI()">保存设定</button>
+                  </div>
+                  <div style="display:flex; flex-direction:column; gap:10px;">
+                    <div>
+                      <label class="field-label" for="dsBibleGenre">题材与情绪基调</label>
+                      <input id="dsBibleGenre" class="text-input" type="text" placeholder="如：现代都市悬疑反转 / 低成本强冲突轻喜剧" />
+                    </div>
+                    <div>
+                      <label class="field-label" for="dsBibleWorld">环境背景与实拍约束</label>
+                      <textarea id="dsBibleWorld" class="text-input" rows="2" placeholder="如：主场景仅限一间老茶馆与走廊，3位演员，无特效，靠台词与道具制造压迫感"></textarea>
+                    </div>
+                    <div>
+                      <label class="field-label" for="dsBibleConflict">全剧核心冲突、节奏法则与创作红线</label>
+                      <textarea id="dsBibleConflict" class="text-input" rows="2" placeholder="如：前3秒必须抛冲突；每集结尾留强悬念；主角绝不圣母"></textarea>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 出镜人物表卡片 -->
+                <div class="card" style="padding:20px;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px;">
+                    <h3 class="serif" style="margin:0; font-size:17px;">出镜人物表（主角 / 性格 / 立场 / 关系）</h3>
+                    <button class="ghost-btn" style="font-size:12px; padding:4px 10px;" onclick="addDramaCharacterRow()">+ 新增人物</button>
+                  </div>
+                  <div id="dsBibleCharactersList" style="display:flex; flex-direction:column; gap:10px;">
+                    <div style="font-size:12px; color:var(--ink-muted);">暂无结构化人物设定。可在右侧与 AI 编剧共创并一键回填，或点击「+ 新增人物」。</div>
+                  </div>
+                </div>
+
+                <!-- 分集大纲卡片（支持每集独立设置时长 + 一键带入拆解分镜） -->
+                <div class="card" style="padding:20px;">
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:12px;">
+                    <div>
+                      <h3 class="serif" style="margin:0; font-size:17px;">全剧分集大纲（支持单集时长设置与一键拆镜）</h3>
+                      <div style="font-size:12px; color:var(--ink-muted); margin-top:2px;">调整每集目标时长后，点击「带入拆解分镜」即可智能带入剧本与生成页</div>
+                    </div>
+                    <button class="ghost-btn" style="font-size:12px; padding:4px 10px;" onclick="addDramaOutlineRow()">+ 新增一集</button>
+                  </div>
+                  <div id="dsBibleOutlinesList" style="display:flex; flex-direction:column; gap:10px;">
+                    <div style="font-size:12px; color:var(--ink-muted);">暂无分集大纲。可在右侧让 AI 编剧反向追问并生成分集大纲。</div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- 右侧：AI 编剧助手（Copilot，复用 Step 5 双主题卡片与自定义下拉菜单） -->
+              <div class="ss-assistant-card" style="position:sticky; top:68px; height:calc(100vh - 120px); min-height:540px;">
+                <div class="ss-assistant-header">
+                  <div style="display:flex; align-items:center; gap:6px; min-width:0;">
+                    <span style="font-size:13.5px; font-weight:600; color:var(--ink); white-space:nowrap;">AI 编剧助手</span>
+                  </div>
+                  <div style="display:flex; align-items:center; gap:6px;">
+                    <button class="ghost-btn" style="font-size:11.5px; padding:3px 8px; white-space:nowrap;"
+                      onclick="openDramaWriterPresetsInSettings()" title="在设置中心管理 AI 编剧角色提示词">管理角色</button>
+                    <button class="ghost-btn" style="font-size:11.5px; padding:3px 8px; white-space:nowrap;"
+                      onclick="startNewDramaWriterSession()" title="清空上下文，开启新剧讨论">+ 新对话</button>
+                  </div>
+                </div>
+
+                <div class="ss-assistant-controls">
+                  <div style="display:flex; gap:6px; align-items:center;">
+                    <div class="ss-dropdown" id="dsWriterPresetDropdown" style="flex:1;">
+                      <button type="button" class="ss-dropdown-trigger"
+                        onclick="toggleDramaWriterDropdown(event)" title="选择编剧角色系统提示词">
+                        <span class="ss-dropdown-label" id="dsWriterPresetDropdownLabel">总编剧 · 反向深挖大纲</span>
+                        <span class="ss-dropdown-chevron" aria-hidden="true">▾</span>
+                      </button>
+                      <div class="ss-dropdown-menu" id="dsWriterPresetDropdownMenu"></div>
+                    </div>
+                  </div>
+                  <label class="checkbox-label" style="font-size:11.5px; color:var(--ink-muted);">
+                    <input type="checkbox" id="dsWriterIncludeCtx" checked />
+                    自动感知当前项目设定与全剧记忆
+                  </label>
+                </div>
+
+                <div id="dsWriterMessages" class="ss-assistant-messages">
+                  <div class="ss-msg assistant">
+                    你好！我是你的 <strong>AI 编剧助手</strong>。<br>
+                    你可以直接丢给我一个模糊的故事点子，我会先<strong>反向追问你关键细节</strong>（主角动机、人物性格与立场、环境限制、每集时长与反转钩子），聊透后一键生成可回填的「剧集圣经 + 人物表 + 分集大纲」！
+                  </div>
+                </div>
+
+                <div class="ss-assistant-chips" style="padding:6px 12px 4px; display:flex; flex-wrap:wrap; gap:6px; border-top:1px solid var(--border);">
+                  <button class="ghost-btn" style="font-size:11px; padding:3px 8px;" onclick="sendDramaWriterQuickPrompt('我有一个新剧点子，先别急着写大纲，请你作为总编剧反向追问我最关键的 5 个细节（人物、性格、立场、环境、每集时长与冲突）。')">🎯 先反向追问我</button>
+                  <button class="ghost-btn" style="font-size:11px; padding:3px 8px;" onclick="sendDramaWriterQuickPrompt('请基于我们目前的设定，帮我完善出镜人物表（主角、配角、性格缺陷、立场关系与说话风格），并输出可回填的方案卡片。')">🎭 完善人物关系</button>
+                  <button class="ghost-btn" style="font-size:11px; padding:3px 8px;" onclick="sendDramaWriterQuickPrompt('请帮我拆解全剧分集大纲，为每一集设定合适的目标时长（秒）、出场人物、核心冲突和结尾悬念钩子，并输出可回填的方案卡片。')">🎬 生成分集大纲</button>
+                </div>
+
+                <div class="ss-assistant-composer" style="padding:10px 12px; border-top:1px solid var(--border); display:flex; gap:8px; align-items:flex-end;">
+                  <textarea id="dsWriterInput" class="text-input" rows="2" style="flex:1; font-size:12.5px;" placeholder="输入你的故事灵感、回答编剧的追问，或要求生成大纲（Enter 发送，Shift+Enter 换行）..." onkeydown="handleDramaWriterKeydown(event)"></textarea>
+                  <button id="dsWriterSendBtn" class="primary-btn" style="padding:0 14px; height:38px; white-space:nowrap;" onclick="sendDramaWriterMessage()">发送</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <!-- Pane 1: Episode Editor Card -->
-          <div id="dsPane_edit">
+          <div id="dsPane_edit" style="display:none;">
           <div class="card" style="padding:26px;">
             <div
               style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:10px;">
@@ -2986,16 +3095,19 @@
               <div>
                 <div style="font-size:16px; font-weight:600; color:var(--ink);">系统提示词预设管理</div>
                 <div style="font-size:12.5px; color:var(--ink-muted); margin-top:2px;">
-                  统一管理「AI 拍摄策划助手」的多角色预设与「一键生成实拍手册」的导演级主提示词。
+                  统一管理「AI 拍摄策划助手」「实拍手册主提示词」与「AI 编剧助手」的多角色系统提示词。
                 </div>
               </div>
-              <div style="display:flex; gap:6px; background:var(--bg); padding:3px; border:1px solid var(--border); border-radius:8px;">
+              <div style="display:flex; gap:6px; background:var(--bg); padding:3px; border:1px solid var(--border); border-radius:8px; flex-wrap:wrap;">
                 <button type="button" id="promptSubTabAssistant" class="ghost-btn"
                   style="padding:5px 12px; font-size:12px; border-color:var(--accent); color:var(--ink);"
                   onclick="switchSettingsPromptSubTab('assistant')">AI 策划助手角色</button>
                 <button type="button" id="promptSubTabStudio" class="ghost-btn"
                   style="padding:5px 12px; font-size:12px; border-color:transparent;"
                   onclick="switchSettingsPromptSubTab('studio')">实拍手册主提示词</button>
+                <button type="button" id="promptSubTabDramaWriter" class="ghost-btn"
+                  style="padding:5px 12px; font-size:12px; border-color:transparent;"
+                  onclick="switchSettingsPromptSubTab('drama_writer')">AI 编剧助手角色</button>
               </div>
             </div>
 
@@ -3054,6 +3166,44 @@
                   onclick="resetStudioMasterPrompt()">恢复出厂默认</button>
                 <button type="button" class="primary-btn" style="padding:7px 18px; font-size:13px;"
                   onclick="saveStudioMasterPrompt()">保存实拍手册提示词</button>
+              </div>
+            </div>
+
+            <!-- 子区 C：剧情工坊 AI 编剧助手多角色预设 -->
+            <div id="settingsPromptSubDramaWriter" style="display:none;">
+              <div style="font-size:12px; color:var(--ink-muted); margin-bottom:14px; padding:9px 12px; border-radius:7px; background:var(--bg); border:1px solid var(--border);">
+                底层「剧集圣经 / 人物表 / 分集大纲」JSON 回填协议已由系统锁定，你只需专注编写编剧业务角色与反向追问风格，不会影响 Step 6「一键回填项目」功能。
+              </div>
+              <div style="display:grid; grid-template-columns: 220px minmax(0, 1fr); gap:16px;">
+                <div style="display:flex; flex-direction:column; gap:8px; border-right:1px solid var(--border); padding-right:14px; max-height:460px; overflow-y:auto;">
+                  <button type="button" class="primary-btn" style="width:100%; padding:7px 10px; font-size:12.5px;"
+                    onclick="createNewDramaWriterPresetDraft()">+ 新建自定义编剧</button>
+                  <div id="dsWriterPresetSettingsList" style="display:flex; flex-direction:column; gap:6px;"></div>
+                </div>
+                <div style="display:flex; flex-direction:column; gap:12px;">
+                  <input id="dsWriterPresetEditId" type="hidden" />
+                  <div>
+                    <label class="field-label" for="dsWriterPresetEditName">编剧角色名称 *</label>
+                    <input id="dsWriterPresetEditName" class="text-input" type="text" placeholder="如：悬疑短剧总编剧" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="dsWriterPresetEditDesc">一句话说明（可选）</label>
+                    <input id="dsWriterPresetEditDesc" class="text-input" type="text" placeholder="说明该编剧擅长的题材、反向追问重点或叙事风格" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="dsWriterPresetEditPrompt">业务编剧系统提示词（System Prompt）*</label>
+                    <textarea id="dsWriterPresetEditPrompt" class="text-input" rows="9"
+                      style="font-size:13px; line-height:1.6;"
+                      placeholder="定义 AI 编剧的角色定位、反向追问维度与大纲创作风格…"></textarea>
+                  </div>
+                  <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding-top:6px;">
+                    <button type="button" id="dsWriterPresetDeleteBtn" class="ghost-btn"
+                      style="font-size:12px; color:var(--danger); border-color:var(--danger);"
+                      onclick="deleteCurrentDramaWriterPreset()">恢复出厂默认</button>
+                    <button type="button" class="primary-btn" style="padding:7px 18px; font-size:13px;"
+                      onclick="saveCurrentDramaWriterPreset()">保存编剧预设</button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>

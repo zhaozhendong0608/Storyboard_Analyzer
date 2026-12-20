@@ -20,11 +20,11 @@ function _dsEsc(s) {
     .replace(/"/g, "&quot;");
 }
 
-let currentDramaSubTab = "edit";
+let currentDramaSubTab = "writer";
 
 function switchDramaSubTab(tab) {
-  const valid = ["edit", "result", "storyline"];
-  currentDramaSubTab = valid.includes(tab) ? tab : "edit";
+  const valid = ["writer", "edit", "result", "storyline"];
+  currentDramaSubTab = valid.includes(tab) ? tab : "writer";
   valid.forEach((name) => {
     const pane = document.getElementById(`dsPane_${name}`);
     const btn = document.getElementById(`dsSubTabBtn_${name}`);
@@ -38,7 +38,7 @@ function switchDramaSubTab(tab) {
 
 async function initDramaStudioView() {
   switchDramaSubTab(currentDramaSubTab);
-  await loadDramaProjects();
+  await Promise.all([loadDramaProjects(), loadDramaWriterPresets()]);
 }
 
 async function loadDramaProjects(selectId = "") {
@@ -104,6 +104,7 @@ async function selectDramaProject(projectId) {
   if (proj.default_camera_setup) metaParts.push(`机位：${proj.default_camera_setup}`);
   document.getElementById("dsActiveProjectMeta").textContent = metaParts.join(" ｜ ");
 
+  renderDramaBiblePanel(proj);
   await loadDramaEpisodes();
   await loadDramaStoryline();
 }
@@ -1901,5 +1902,610 @@ async function exportDramaToObsidian(docType = "director") {
     showToast(`已导入 Obsidian（${isActor ? "演员版" : "导演版"}）：${data.path}`);
   } catch (err) {
     showToast("导入 Obsidian 失败: " + err.message);
+  }
+}
+
+// =============================================================================
+// Step 6: 剧集圣经 / 出镜人物表 / 分集大纲 + AI 编剧助手（Copilot）
+// =============================================================================
+
+let dramaBibleCharacters = [];
+let dramaBibleOutlines = [];
+let dramaWriterPresets = [];
+let activeDramaWriterPresetId = "chief_writer";
+let dramaWriterMessages = [];
+let dramaWriterStreaming = false;
+let dramaWriterDraftCache = {};
+
+function renderDramaBiblePanel(proj) {
+  if (!proj) return;
+  const genreEl = document.getElementById("dsBibleGenre");
+  const worldEl = document.getElementById("dsBibleWorld");
+  const conflictEl = document.getElementById("dsBibleConflict");
+  if (genreEl) genreEl.value = proj.genre_and_tone || "";
+  if (worldEl) worldEl.value = proj.world_and_environment || "";
+  if (conflictEl) conflictEl.value = proj.core_conflict_and_rules || "";
+
+  dramaBibleCharacters = Array.isArray(proj.characters)
+    ? proj.characters.map((c) => ({ ...c }))
+    : [];
+  dramaBibleOutlines = Array.isArray(proj.episode_outlines)
+    ? proj.episode_outlines.map((o) => ({
+        ...o,
+        characters: Array.isArray(o.characters) ? [...o.characters] : [],
+      }))
+    : [];
+
+  renderDramaBibleCharacters();
+  renderDramaBibleOutlines();
+}
+
+function renderDramaBibleCharacters() {
+  const box = document.getElementById("dsBibleCharactersList");
+  if (!box) return;
+  if (!dramaBibleCharacters.length) {
+    box.innerHTML =
+      '<div style="font-size:12px; color:var(--ink-muted);">暂无结构化人物设定。可在右侧与 AI 编剧共创并一键回填，或点击「+ 新增人物」。</div>';
+    return;
+  }
+  box.innerHTML = dramaBibleCharacters
+    .map(
+      (c, idx) => `
+    <div style="border:1px solid var(--border); border-radius:8px; padding:12px; background:var(--surface-soft, transparent);">
+      <div style="display:flex; gap:8px; align-items:center; margin-bottom:8px; flex-wrap:wrap;">
+        <input class="text-input" style="flex:1; min-width:110px; font-weight:600;" placeholder="角色姓名" value="${_dsEsc(c.name)}" onchange="updateDramaCharField(${idx}, 'name', this.value)" />
+        <input class="text-input" style="width:110px;" placeholder="定位（主角/反派）" value="${_dsEsc(c.role)}" onchange="updateDramaCharField(${idx}, 'role', this.value)" />
+        <button class="ghost-btn" style="font-size:11px; padding:4px 8px; color:var(--danger, #dc2626);" onclick="removeDramaCharacterRow(${idx})">删除</button>
+      </div>
+      <div class="form-grid-2" style="gap:8px; margin-bottom:8px;">
+        <input class="text-input" style="font-size:12px;" placeholder="性格与深层缺陷/秘密" value="${_dsEsc(c.personality)}" onchange="updateDramaCharField(${idx}, 'personality', this.value)" />
+        <input class="text-input" style="font-size:12px;" placeholder="阵营立场与核心动机" value="${_dsEsc(c.stance)}" onchange="updateDramaCharField(${idx}, 'stance', this.value)" />
+      </div>
+      <div class="form-grid-2" style="gap:8px;">
+        <input class="text-input" style="font-size:12px;" placeholder="与其他角色的关系" value="${_dsEsc(c.relationships)}" onchange="updateDramaCharField(${idx}, 'relationships', this.value)" />
+        <input class="text-input" style="font-size:12px;" placeholder="说话风格 / 口癖（可选）" value="${_dsEsc(c.speaking_style)}" onchange="updateDramaCharField(${idx}, 'speaking_style', this.value)" />
+      </div>
+    </div>`
+    )
+    .join("");
+}
+
+function updateDramaCharField(idx, field, val) {
+  if (!dramaBibleCharacters[idx]) return;
+  dramaBibleCharacters[idx][field] = val;
+}
+
+function addDramaCharacterRow() {
+  dramaBibleCharacters.push({
+    name: "",
+    role: dramaBibleCharacters.length === 0 ? "主角" : "关键配角",
+    personality: "",
+    stance: "",
+    relationships: "",
+    speaking_style: "",
+  });
+  renderDramaBibleCharacters();
+}
+
+function removeDramaCharacterRow(idx) {
+  dramaBibleCharacters.splice(idx, 1);
+  renderDramaBibleCharacters();
+}
+
+function renderDramaBibleOutlines() {
+  const box = document.getElementById("dsBibleOutlinesList");
+  if (!box) return;
+  if (!dramaBibleOutlines.length) {
+    box.innerHTML =
+      '<div style="font-size:12px; color:var(--ink-muted);">暂无分集大纲。可在右侧让 AI 编剧反向追问并生成分集大纲，或点击「+ 新增一集」。</div>';
+    return;
+  }
+  box.innerHTML = dramaBibleOutlines
+    .map(
+      (o, idx) => `
+    <div style="border:1px solid var(--border); border-radius:8px; padding:12px; background:var(--surface-soft, transparent);">
+      <div style="display:flex; gap:8px; align-items:center; margin-bottom:8px; flex-wrap:wrap;">
+        <span style="font-size:12px; font-weight:700; color:var(--accent);">第</span>
+        <input class="text-input" type="number" min="1" style="width:58px; padding:4px 6px; font-size:12px;" value="${o.episode_number || idx + 1}" onchange="updateDramaOutlineField(${idx}, 'episode_number', Number(this.value) || 1)" />
+        <span style="font-size:12px; font-weight:700; color:var(--accent);">集</span>
+        <input class="text-input" style="flex:1; min-width:140px; font-weight:600;" placeholder="本集标题" value="${_dsEsc(o.title)}" onchange="updateDramaOutlineField(${idx}, 'title', this.value)" />
+        <div style="display:flex; align-items:center; gap:4px;">
+          <span style="font-size:11.5px; color:var(--ink-muted);">时长(秒)</span>
+          <input class="text-input" type="number" min="15" max="1800" style="width:72px; padding:4px 6px; font-size:12px;" value="${o.target_duration_sec || 120}" onchange="updateDramaOutlineField(${idx}, 'target_duration_sec', Number(this.value) || 120)" />
+        </div>
+        <button class="primary-btn" style="font-size:11.5px; padding:4px 10px; white-space:nowrap;" onclick="applyDramaOutlineToEditor(${idx})">⚡ 带入拆解分镜</button>
+        <button class="ghost-btn" style="font-size:11px; padding:4px 8px; color:var(--danger, #dc2626);" onclick="removeDramaOutlineRow(${idx})">删除</button>
+      </div>
+      <div style="margin-bottom:6px;">
+        <input class="text-input" style="font-size:12px;" placeholder="出场人物（用逗号分隔，如：主角A, 反派B）" value="${_dsEsc((o.characters || []).join("、"))}" onchange="updateDramaOutlineChars(${idx}, this.value)" />
+      </div>
+      <div style="margin-bottom:6px;">
+        <textarea class="text-input" rows="2" style="font-size:12px;" placeholder="本集核心剧情梗概与冲突节点" onchange="updateDramaOutlineField(${idx}, 'summary', this.value)">${_dsEsc(o.summary)}</textarea>
+      </div>
+      <div>
+        <input class="text-input" style="font-size:12px;" placeholder="本集结尾悬念/反转钩子" value="${_dsEsc(o.ending_hook)}" onchange="updateDramaOutlineField(${idx}, 'ending_hook', this.value)" />
+      </div>
+    </div>`
+    )
+    .join("");
+}
+
+function updateDramaOutlineField(idx, field, val) {
+  if (!dramaBibleOutlines[idx]) return;
+  dramaBibleOutlines[idx][field] = val;
+}
+
+function updateDramaOutlineChars(idx, rawStr) {
+  if (!dramaBibleOutlines[idx]) return;
+  dramaBibleOutlines[idx].characters = String(rawStr || "")
+    .split(/[、,，\s]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function addDramaOutlineRow() {
+  const nextEp =
+    dramaBibleOutlines.length > 0
+      ? Math.max(...dramaBibleOutlines.map((o) => Number(o.episode_number) || 0)) + 1
+      : 1;
+  dramaBibleOutlines.push({
+    episode_number: nextEp,
+    title: `第${nextEp}集`,
+    target_duration_sec: 120,
+    characters: [],
+    summary: "",
+    ending_hook: "",
+  });
+  renderDramaBibleOutlines();
+}
+
+function removeDramaOutlineRow(idx) {
+  dramaBibleOutlines.splice(idx, 1);
+  renderDramaBibleOutlines();
+}
+
+async function saveDramaBibleFromUI() {
+  if (!activeDramaProjectId) {
+    showToast("请先选择或新建一个剧情项目");
+    return;
+  }
+  const cleanChars = dramaBibleCharacters.filter((c) => (c.name || "").trim());
+  const cleanOutlines = dramaBibleOutlines
+    .filter((o) => (o.title || "").trim() || (o.summary || "").trim())
+    .map((o, i) => ({
+      episode_number: Number(o.episode_number) || i + 1,
+      title: (o.title || `第${i + 1}集`).trim(),
+      target_duration_sec: Math.max(15, Number(o.target_duration_sec) || 120),
+      characters: Array.isArray(o.characters) ? o.characters : [],
+      summary: (o.summary || "").trim(),
+      ending_hook: (o.ending_hook || "").trim(),
+    }));
+
+  const payload = {
+    genre_and_tone: (document.getElementById("dsBibleGenre")?.value || "").trim(),
+    world_and_environment: (document.getElementById("dsBibleWorld")?.value || "").trim(),
+    core_conflict_and_rules: (document.getElementById("dsBibleConflict")?.value || "").trim(),
+    characters: cleanChars,
+    episode_outlines: cleanOutlines,
+    merge_mode: "replace",
+  };
+  try {
+    const res = await fetch(`/api/drama/projects/${encodeURIComponent(activeDramaProjectId)}/bible`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "保存失败");
+    const idx = dramaProjects.findIndex((p) => p.project_id === activeDramaProjectId);
+    if (idx >= 0) dramaProjects[idx] = { ...dramaProjects[idx], ...data };
+    renderDramaBiblePanel(data);
+    showToast("剧集圣经、人物表与分集大纲已保存！");
+  } catch (err) {
+    showToast("保存剧集设定失败: " + err.message);
+  }
+}
+
+function applyDramaOutlineToEditor(idx) {
+  const o = dramaBibleOutlines[idx];
+  if (!o) return;
+  const epNumEl = document.getElementById("dsEpNumber");
+  const epTitleEl = document.getElementById("dsEpTitle");
+  const epDurEl = document.getElementById("dsEpDuration");
+  const rawEl = document.getElementById("dsRawScript");
+
+  if (epNumEl) epNumEl.value = o.episode_number || idx + 1;
+  if (epTitleEl) epTitleEl.value = o.title || `第${o.episode_number || idx + 1}集`;
+  if (epDurEl) epDurEl.value = o.target_duration_sec || 120;
+
+  const lines = [
+    `《${o.title || "未命名分集"}》（目标时长：${o.target_duration_sec || 120}秒）`,
+  ];
+  if (o.characters && o.characters.length) {
+    lines.push(`【出场人物】${o.characters.join("、")}`);
+  }
+  lines.push("");
+  lines.push("【本集核心剧情与冲突】");
+  lines.push(o.summary || "（请补充本集具体对话与动作细节）");
+  if (o.ending_hook) {
+    lines.push("");
+    lines.push(`【结尾悬念钩子】${o.ending_hook}`);
+  }
+  if (rawEl) rawEl.value = lines.join("\n");
+
+  switchDramaSubTab("edit");
+  showToast(`已将第 ${o.episode_number || idx + 1} 集大纲（${o.target_duration_sec || 120}秒）带入剧本与生成页！`);
+}
+
+async function loadDramaWriterPresets() {
+  try {
+    const res = await fetch("/api/drama/assistant/presets");
+    const data = await res.json();
+    dramaWriterPresets = data.presets || [];
+    if (dramaWriterPresets.length && !dramaWriterPresets.some((p) => p.id === activeDramaWriterPresetId)) {
+      activeDramaWriterPresetId = dramaWriterPresets[0].id;
+    }
+    renderDramaWriterPresetDropdown();
+  } catch (err) {
+    console.warn("加载 AI 编剧预设失败:", err);
+  }
+}
+
+function renderDramaWriterPresetDropdown() {
+  const labelEl = document.getElementById("dsWriterPresetDropdownLabel");
+  const menuEl = document.getElementById("dsWriterPresetDropdownMenu");
+  if (!menuEl) return;
+  const active = dramaWriterPresets.find((p) => p.id === activeDramaWriterPresetId) || dramaWriterPresets[0];
+  if (labelEl && active) {
+    labelEl.textContent = active.name;
+  }
+  menuEl.innerHTML = dramaWriterPresets
+    .map((p) => {
+      const isCur = p.id === (active ? active.id : "");
+      return `<button type="button" class="ss-dropdown-item${isCur ? " active" : ""}" onclick="selectDramaWriterPreset('${_dsEsc(p.id)}')">
+        <span class="ss-dropdown-item-title">${_dsEsc(p.name)}</span>
+        ${p.description ? `<span class="ss-dropdown-item-desc">${_dsEsc(p.description)}</span>` : ""}
+      </button>`;
+    })
+    .join("");
+}
+
+function toggleDramaWriterDropdown(e) {
+  if (e) e.stopPropagation();
+  const dd = document.getElementById("dsWriterPresetDropdown");
+  if (!dd) return;
+  const isOpen = dd.classList.contains("open");
+  document.querySelectorAll(".ss-dropdown.open").forEach((el) => el.classList.remove("open"));
+  if (!isOpen) dd.classList.add("open");
+}
+
+function selectDramaWriterPreset(presetId) {
+  activeDramaWriterPresetId = presetId;
+  renderDramaWriterPresetDropdown();
+  const dd = document.getElementById("dsWriterPresetDropdown");
+  if (dd) dd.classList.remove("open");
+  const preset = dramaWriterPresets.find((p) => p.id === presetId);
+  if (preset) {
+    showToast(`已切换编剧角色：${preset.name}`);
+  }
+}
+
+function openDramaWriterPresetsInSettings() {
+  if (typeof openSettingsModal === "function") {
+    openSettingsModal("prompts");
+  }
+  setTimeout(() => {
+    if (typeof switchSettingsPromptSubTab === "function") {
+      switchSettingsPromptSubTab("drama_writer");
+    }
+  }, 60);
+}
+
+async function loadDramaWriterPresetsForSettings() {
+  await loadDramaWriterPresets();
+  renderDramaWriterPresetSettingsList();
+  if (dramaWriterPresets.length) {
+    const curId = document.getElementById("dsWriterPresetEditId")?.value;
+    const target = dramaWriterPresets.find((p) => p.id === curId) || dramaWriterPresets[0];
+    selectDramaWriterPresetForEdit(target.id);
+  }
+}
+
+function renderDramaWriterPresetSettingsList() {
+  const listEl = document.getElementById("dsWriterPresetSettingsList");
+  if (!listEl) return;
+  const curId = document.getElementById("dsWriterPresetEditId")?.value || "";
+  listEl.innerHTML = dramaWriterPresets
+    .map((p) => {
+      const isCur = p.id === curId;
+      const badge = p.is_builtin ? (p.is_customized ? "已定制" : "内置") : "自定义";
+      return `<button type="button" class="ghost-btn"
+        style="width:100%; text-align:left; padding:8px 10px; font-size:12px; display:flex; justify-content:space-between; align-items:center; gap:6px; ${
+          isCur ? "border-color:var(--accent); background:var(--surface-soft, rgba(180,140,80,0.08)); color:var(--ink); font-weight:600;" : ""
+        }"
+        onclick="selectDramaWriterPresetForEdit('${_dsEsc(p.id)}')">
+        <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${_dsEsc(p.name)}</span>
+        <span style="font-size:10.5px; color:var(--ink-muted); flex-shrink:0;">${badge}</span>
+      </button>`;
+    })
+    .join("");
+}
+
+function selectDramaWriterPresetForEdit(presetId) {
+  const p = dramaWriterPresets.find((x) => x.id === presetId);
+  if (!p) return;
+  const idEl = document.getElementById("dsWriterPresetEditId");
+  const nameEl = document.getElementById("dsWriterPresetEditName");
+  const descEl = document.getElementById("dsWriterPresetEditDesc");
+  const promptEl = document.getElementById("dsWriterPresetEditPrompt");
+  const delBtn = document.getElementById("dsWriterPresetDeleteBtn");
+  if (idEl) idEl.value = p.id;
+  if (nameEl) nameEl.value = p.name || "";
+  if (descEl) descEl.value = p.description || "";
+  if (promptEl) promptEl.value = p.system_prompt || "";
+  if (delBtn) {
+    delBtn.style.display = p.is_builtin && !p.is_customized ? "none" : "inline-flex";
+    delBtn.textContent = p.is_builtin ? "恢复出厂默认" : "删除预设";
+  }
+  renderDramaWriterPresetSettingsList();
+}
+
+function createNewDramaWriterPresetDraft() {
+  const idEl = document.getElementById("dsWriterPresetEditId");
+  const nameEl = document.getElementById("dsWriterPresetEditName");
+  const descEl = document.getElementById("dsWriterPresetEditDesc");
+  const promptEl = document.getElementById("dsWriterPresetEditPrompt");
+  const delBtn = document.getElementById("dsWriterPresetDeleteBtn");
+  if (idEl) idEl.value = "";
+  if (nameEl) nameEl.value = "";
+  if (descEl) descEl.value = "";
+  if (promptEl) promptEl.value = "";
+  if (delBtn) delBtn.style.display = "none";
+  renderDramaWriterPresetSettingsList();
+  if (nameEl) nameEl.focus();
+}
+
+async function saveCurrentDramaWriterPreset() {
+  const id = (document.getElementById("dsWriterPresetEditId")?.value || "").trim();
+  const name = (document.getElementById("dsWriterPresetEditName")?.value || "").trim();
+  const description = (document.getElementById("dsWriterPresetEditDesc")?.value || "").trim();
+  const system_prompt = (document.getElementById("dsWriterPresetEditPrompt")?.value || "").trim();
+  if (!name || system_prompt.length < 5) {
+    showToast("请填写编剧角色名称与至少 5 字的系统提示词");
+    return;
+  }
+  try {
+    const res = await fetch("/api/drama/assistant/presets", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id, name, description, system_prompt }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "保存失败");
+    dramaWriterPresets = data.presets || [];
+    renderDramaWriterPresetDropdown();
+    if (data.preset?.id) {
+      selectDramaWriterPresetForEdit(data.preset.id);
+    }
+    showToast("AI 编剧角色提示词已保存！");
+  } catch (err) {
+    showToast("保存编剧预设失败: " + err.message);
+  }
+}
+
+async function deleteCurrentDramaWriterPreset() {
+  const id = (document.getElementById("dsWriterPresetEditId")?.value || "").trim();
+  if (!id) return;
+  try {
+    const res = await fetch(`/api/drama/assistant/presets/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "操作失败");
+    dramaWriterPresets = data.presets || [];
+    renderDramaWriterPresetDropdown();
+    if (dramaWriterPresets.length) {
+      const target = dramaWriterPresets.find((p) => p.id === id) || dramaWriterPresets[0];
+      selectDramaWriterPresetForEdit(target.id);
+    }
+    showToast(data.message || "已更新");
+  } catch (err) {
+    showToast("操作失败: " + err.message);
+  }
+}
+
+function startNewDramaWriterSession() {
+  dramaWriterMessages = [];
+  dramaWriterDraftCache = {};
+  const box = document.getElementById("dsWriterMessages");
+  if (box) {
+    box.innerHTML = `<div class="ss-msg assistant">
+      已开启新对话！你可以直接告诉我你的故事灵感，我会先<strong>反向追问你关键细节</strong>（主角动机、人物性格与立场、环境限制、每集时长与反转钩子），聊透后一键生成可回填的「剧集圣经 + 人物表 + 分集大纲」。
+    </div>`;
+  }
+}
+
+function handleDramaWriterKeydown(e) {
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    sendDramaWriterMessage();
+  }
+}
+
+function sendDramaWriterQuickPrompt(text) {
+  const inp = document.getElementById("dsWriterInput");
+  if (inp) inp.value = text;
+  sendDramaWriterMessage();
+}
+
+function _extractDramaDraftFromText(text) {
+  const matches = [...String(text || "").matchAll(/```json\s*([\s\S]*?)```/gi)];
+  for (let i = matches.length - 1; i >= 0; i--) {
+    try {
+      const parsed = JSON.parse(matches[i][1].trim());
+      if (
+        parsed &&
+        typeof parsed === "object" &&
+        (parsed.type === "drama_bible_draft" ||
+          parsed.characters ||
+          parsed.episode_outlines ||
+          parsed.genre_and_tone)
+      ) {
+        return parsed;
+      }
+    } catch (_) {
+      // 忽略尚未闭合的流式 JSON
+    }
+  }
+  return null;
+}
+
+function _renderDramaDraftCardHtml(draftId, draft) {
+  const charCount = Array.isArray(draft.characters) ? draft.characters.length : 0;
+  const epCount = Array.isArray(draft.episode_outlines) ? draft.episode_outlines.length : 0;
+  const parts = [];
+  if (draft.genre_and_tone) parts.push(`题材：${_dsEsc(draft.genre_and_tone)}`);
+  if (charCount) parts.push(`人物：${charCount} 位`);
+  if (epCount) parts.push(`分集大纲：${epCount} 集`);
+  return `
+    <div style="margin-top:10px; padding:10px 12px; border:1px solid var(--accent); border-radius:8px; background:var(--surface);">
+      <div style="font-size:12px; font-weight:700; color:var(--accent); margin-bottom:4px;">📋 剧集大纲与人物拟回填方案</div>
+      ${draft.summary ? `<div style="font-size:12px; color:var(--ink); margin-bottom:6px;">${_dsEsc(draft.summary)}</div>` : ""}
+      <div style="font-size:11.5px; color:var(--ink-muted); margin-bottom:8px;">${parts.join(" ｜ ") || "包含剧集设定更新"}</div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="primary-btn" style="font-size:11.5px; padding:4px 10px;" onclick="applyDramaDraftToProject('${draftId}', 'replace')">覆盖填入项目</button>
+        <button class="ghost-btn" style="font-size:11.5px; padding:4px 10px;" onclick="applyDramaDraftToProject('${draftId}', 'append')">增量追加</button>
+      </div>
+    </div>`;
+}
+
+async function applyDramaDraftToProject(draftId, mergeMode) {
+  const draft = dramaWriterDraftCache[draftId];
+  if (!draft) return;
+  if (!activeDramaProjectId) {
+    showToast("请先在顶部选择或新建一个剧情项目，再回填大纲");
+    return;
+  }
+  const payload = {
+    logline: draft.logline ?? null,
+    genre_and_tone: draft.genre_and_tone ?? null,
+    world_and_environment: draft.world_and_environment ?? null,
+    core_conflict_and_rules: draft.core_conflict_and_rules ?? null,
+    recurring_locations: draft.recurring_locations ?? null,
+    characters: Array.isArray(draft.characters) ? draft.characters : null,
+    episode_outlines: Array.isArray(draft.episode_outlines) ? draft.episode_outlines : null,
+    merge_mode: mergeMode || "replace",
+  };
+  try {
+    const res = await fetch(`/api/drama/projects/${encodeURIComponent(activeDramaProjectId)}/bible`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "回填失败");
+    const idx = dramaProjects.findIndex((p) => p.project_id === activeDramaProjectId);
+    if (idx >= 0) dramaProjects[idx] = { ...dramaProjects[idx], ...data };
+    renderDramaBiblePanel(data);
+    showToast(mergeMode === "append" ? "已增量追加到当前项目设定与分集大纲！" : "已覆盖填入当前项目设定与分集大纲！");
+  } catch (err) {
+    showToast("回填项目失败: " + err.message);
+  }
+}
+
+async function sendDramaWriterMessage() {
+  if (dramaWriterStreaming) return;
+  if (typeof ensureLlmConfigured === "function" && !(await ensureLlmConfigured())) {
+    return;
+  }
+  const inp = document.getElementById("dsWriterInput");
+  const box = document.getElementById("dsWriterMessages");
+  const sendBtn = document.getElementById("dsWriterSendBtn");
+  const text = (inp?.value || "").trim();
+  if (!text) return;
+
+  dramaWriterMessages.push({ role: "user", content: text });
+  if (inp) inp.value = "";
+
+  const userEl = document.createElement("div");
+  userEl.className = "ss-msg user";
+  userEl.textContent = text;
+  box.appendChild(userEl);
+
+  const aiEl = document.createElement("div");
+  aiEl.className = "ss-msg assistant";
+  aiEl.innerHTML = '<span style="color:var(--ink-muted);">AI 编剧正在思考...</span>';
+  box.appendChild(aiEl);
+  box.scrollTop = box.scrollHeight;
+
+  dramaWriterStreaming = true;
+  if (sendBtn) sendBtn.disabled = true;
+
+  let fullReply = "";
+  try {
+    const presetId = activeDramaWriterPresetId || "chief_writer";
+    const includeCtx = document.getElementById("dsWriterIncludeCtx")?.checked !== false;
+    const res = await fetch("/api/drama/assistant/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messages: dramaWriterMessages,
+        preset_id: presetId,
+        project_id: activeDramaProjectId || "",
+        include_project_context: includeCtx,
+      }),
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.detail || `HTTP ${res.status}`);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parts = buffer.split("\n\n");
+      buffer = parts.pop() || "";
+      for (const part of parts) {
+        const lines = part.split("\n");
+        let evt = "message";
+        let dataStr = "";
+        for (const l of lines) {
+          if (l.startsWith("event:")) evt = l.slice(6).trim();
+          else if (l.startsWith("data:")) dataStr += l.slice(5).trim();
+        }
+        if (!dataStr) continue;
+        try {
+          const obj = JSON.parse(dataStr);
+          if (evt === "delta" && obj.content) {
+            fullReply += obj.content;
+            // 隐藏原始 JSON 块，保持对话区清爽
+            const cleanDisplay = fullReply.replace(/```json[\s\S]*?(```|$)/gi, "").trim();
+            aiEl.innerHTML = _dsEsc(cleanDisplay || "正在整理结构化大纲方案...").replace(/\n/g, "<br>");
+            box.scrollTop = box.scrollHeight;
+          } else if (evt === "error") {
+            throw new Error(obj.message || "对话出错");
+          }
+        } catch (parseErr) {
+          if (evt === "error") throw parseErr;
+        }
+      }
+    }
+
+    dramaWriterMessages.push({ role: "assistant", content: fullReply });
+    const draft = _extractDramaDraftFromText(fullReply);
+    if (draft) {
+      const draftId = `draft_${Date.now()}`;
+      dramaWriterDraftCache[draftId] = draft;
+      aiEl.insertAdjacentHTML("beforeend", _renderDramaDraftCardHtml(draftId, draft));
+      box.scrollTop = box.scrollHeight;
+    }
+  } catch (err) {
+    aiEl.innerHTML = `<span style="color:var(--danger, #dc2626);">请求失败：${_dsEsc(err.message)}</span>`;
+  } finally {
+    dramaWriterStreaming = false;
+    if (sendBtn) sendBtn.disabled = false;
   }
 }

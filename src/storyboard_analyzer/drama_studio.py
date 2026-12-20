@@ -15,17 +15,54 @@ from .script_studio import (
 )
 
 
+class DramaCharacterProfile(BaseModel):
+    """剧集出镜人物档案（性格、立场、关系与说话风格）。"""
+
+    name: str = Field(min_length=1, description="角色姓名")
+    role: str = Field(default="配角", description="角色定位，如 主角 / 反派 / 关键配角")
+    personality: str = Field(default="", description="性格特征、深层缺陷或隐藏秘密")
+    stance: str = Field(default="", description="阵营立场与核心动机")
+    relationships: str = Field(default="", description="与其他主要角色的关系网")
+    speaking_style: str = Field(default="", description="说话风格、口癖或潜台词习惯")
+
+
+class DramaEpisodeOutline(BaseModel):
+    """全剧分集大纲卡片（支持每集独立设置目标时长与悬念钩子）。"""
+
+    episode_number: int = Field(ge=1, description="集号（从 1 开始）")
+    title: str = Field(min_length=1, description="本集标题")
+    target_duration_sec: int = Field(ge=15, default=120, description="本集目标时长（秒）")
+    characters: list[str] = Field(default_factory=list, description="本集出场人物名单")
+    summary: str = Field(default="", description="本集核心剧情梗概与关键冲突节点")
+    ending_hook: str = Field(default="", description="本集结尾悬念/反转钩子")
+
+
 class DramaProject(BaseModel):
-    """A drama series / short-film project container for multi-episode development."""
+    """多集剧情/短剧项目容器，承载剧集圣经、人物关系与分集大纲。"""
 
     project_id: str = Field(min_length=1)
     name: str = Field(min_length=1, description="项目/系列名称，如：CC的店")
     logline: str = Field(default="", description="系列一句话设定或背景简介")
+    genre_and_tone: str = Field(
+        default="", description="题材类型与情绪基调，如：现代都市悬疑反转 / 轻喜剧"
+    )
+    world_and_environment: str = Field(
+        default="", description="时代背景、空间环境氛围与实拍制作约束"
+    )
+    core_conflict_and_rules: str = Field(
+        default="", description="全剧核心冲突、节奏钩子要求与创作红线/禁区"
+    )
     recurring_locations: str = Field(
         default="", description="常驻场景设定，如：CC 的店里，一张桌子，三把椅子"
     )
     recurring_characters: str = Field(
-        default="", description="常驻人物与关系，如：CC、前婆婆、小姑子、前夫"
+        default="", description="常驻人物与关系简述，如：CC、前婆婆、小姑子、前夫"
+    )
+    characters: list[DramaCharacterProfile] = Field(
+        default_factory=list, description="结构化出镜人物表（含主角/性格/立场/关系）"
+    )
+    episode_outlines: list[DramaEpisodeOutline] = Field(
+        default_factory=list, description="全剧分集大纲列表（含每集独立时长设置）"
     )
     default_camera_setup: str = Field(
         default="单机位多角度补拍", description="默认机位方案"
@@ -198,6 +235,29 @@ def build_drama_storyboard_prompt(
         ],
     }
 
+    # 组装结构化剧集圣经与出镜人物档案（如有）
+    bible_lines: list[str] = []
+    if project.genre_and_tone.strip():
+        bible_lines.append(f"- 题材与基调：{project.genre_and_tone.strip()}")
+    if project.world_and_environment.strip():
+        bible_lines.append(f"- 环境与制作约束：{project.world_and_environment.strip()}")
+    if project.core_conflict_and_rules.strip():
+        bible_lines.append(f"- 核心冲突与创作禁区：{project.core_conflict_and_rules.strip()}")
+    if project.characters:
+        bible_lines.append("- 结构化出镜人物档案（分镜调度与表演提示必须贴合人物性格、立场与说话风格）：")
+        for c in project.characters:
+            parts = [f"【{c.name}（{c.role or '配角'}）】"]
+            if c.personality:
+                parts.append(f"性格：{c.personality}")
+            if c.stance:
+                parts.append(f"立场/动机：{c.stance}")
+            if c.relationships:
+                parts.append(f"关系：{c.relationships}")
+            if c.speaking_style:
+                parts.append(f"台词风格：{c.speaking_style}")
+            bible_lines.append("  * " + "；".join(parts))
+    bible_block = ("\n".join(bible_lines) + "\n") if bible_lines else ""
+
     user_prompt = (
         f"【项目档案】\n"
         f"- 所属系列：{project.name}\n"
@@ -205,6 +265,7 @@ def build_drama_storyboard_prompt(
         f"- 目标时长：约 {target_duration_sec} 秒\n"
         f"- 常驻场景：{project.recurring_locations or '以剧本为准'}\n"
         f"- 常驻人物：{project.recurring_characters or '以剧本为准'}\n"
+        f"{bible_block}"
         f"- 机位方案：{camera_setup or project.default_camera_setup}\n"
         f"- 可用器材：{gear or project.default_gear}\n"
         f"- 风格参考：{project.style_reference or '克制写实、强情绪张力、节奏紧凑'}\n"

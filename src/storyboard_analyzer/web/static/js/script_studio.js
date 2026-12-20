@@ -830,22 +830,33 @@
     }
 
     function switchSettingsPromptSubTab(sub = "assistant") {
-      const isStudio = sub === "studio";
-      const subA = document.getElementById("settingsPromptSubAssistant");
-      const subS = document.getElementById("settingsPromptSubStudio");
-      const btnA = document.getElementById("promptSubTabAssistant");
-      const btnS = document.getElementById("promptSubTabStudio");
-      if (subA) subA.style.display = isStudio ? "none" : "block";
-      if (subS) subS.style.display = isStudio ? "block" : "none";
-      if (btnA) {
-        btnA.style.borderColor = isStudio ? "transparent" : "var(--accent)";
-        btnA.style.color = isStudio ? "var(--ink-muted)" : "var(--ink)";
+      const target = ["assistant", "studio", "drama_writer"].includes(sub) ? sub : "assistant";
+      const panels = {
+        assistant: {
+          pane: document.getElementById("settingsPromptSubAssistant"),
+          btn: document.getElementById("promptSubTabAssistant"),
+        },
+        studio: {
+          pane: document.getElementById("settingsPromptSubStudio"),
+          btn: document.getElementById("promptSubTabStudio"),
+        },
+        drama_writer: {
+          pane: document.getElementById("settingsPromptSubDramaWriter"),
+          btn: document.getElementById("promptSubTabDramaWriter"),
+        },
+      };
+      Object.entries(panels).forEach(([key, item]) => {
+        const active = key === target;
+        if (item.pane) item.pane.style.display = active ? "block" : "none";
+        if (item.btn) {
+          item.btn.style.borderColor = active ? "var(--accent)" : "transparent";
+          item.btn.style.color = active ? "var(--ink)" : "var(--ink-muted)";
+        }
+      });
+      if (target === "studio") loadStudioMasterPrompt();
+      if (target === "drama_writer" && typeof loadDramaWriterPresetsForSettings === "function") {
+        loadDramaWriterPresetsForSettings();
       }
-      if (btnS) {
-        btnS.style.borderColor = isStudio ? "var(--accent)" : "transparent";
-        btnS.style.color = isStudio ? "var(--ink)" : "var(--ink-muted)";
-      }
-      if (isStudio) loadStudioMasterPrompt();
     }
 
     async function loadStudioMasterPrompt() {
