@@ -309,6 +309,26 @@
       }
     }
 
+    /** 实时更新 Step 5 可选拍摄约束的折叠摘要 */
+    function updateScriptAdvancedSummary() {
+      const el = document.getElementById("ssAdvancedSummaryText");
+      if (!el) return;
+      const weather = (document.getElementById("ssWeatherInput")?.value || "").trim();
+      const forbidden = (document.getElementById("ssForbiddenInput")?.value || "").trim();
+      const talking = Boolean(document.getElementById("ssTalkingCheck")?.checked);
+      const parts = [talking ? "真人出镜口播" : "纯旁白 + 空镜"];
+      if (weather) parts.push(`天气：${weather}`);
+      if (forbidden) parts.push("已设禁止项");
+      el.textContent = `可选拍摄约束（${parts.join(" · ")}）`;
+    }
+
+    ["ssWeatherInput", "ssForbiddenInput", "ssTalkingCheck"].forEach(id => {
+      const node = document.getElementById(id);
+      if (!node) return;
+      node.addEventListener("input", updateScriptAdvancedSummary);
+      node.addEventListener("change", updateScriptAdvancedSummary);
+    });
+
     async function runScriptStudioStream() {
       const btn = document.getElementById("ssGenerateBtn");
       const stopBtn = document.getElementById("ssStopBtn");
@@ -321,6 +341,10 @@
         return;
       }
 
+      if (typeof ensureLlmConfigured === "function" && !(await ensureLlmConfigured())) {
+        return;
+      }
+
       if (ssAbortController) ssAbortController.abort();
       ssAbortController = new AbortController();
 
@@ -328,11 +352,13 @@
       btn.textContent = "生成中...";
       if (stopBtn) stopBtn.style.display = "inline-flex";
       statusEl.textContent = "正在连接大模型流式生成导演级实拍脚本...";
-      document.getElementById("ssResultBox").style.display = "block";
+      const resultBox = document.getElementById("ssResultBox");
+      resultBox.style.display = "block";
       document.getElementById("ssResultTitle").textContent = `正在生成：${payload.topic}`;
       document.getElementById("ssValidationBanner").innerHTML = "";
       const bodyEl = document.getElementById("ssResultBody");
       bodyEl.innerHTML = `<pre style="white-space:pre-wrap; font-size:12px; color:var(--ink-muted);">等待模型响应...</pre>`;
+      resultBox.scrollIntoView({ behavior: "smooth", block: "start" });
 
       let rawBuffer = "";
       let reasoningChars = 0;

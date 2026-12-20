@@ -123,3 +123,108 @@
 - [x] **同步更新帮助手册（`guide.html`）中的设置中心说明**
   - **涉及文件**：`src/storyboard_analyzer/web/static/guide.html`
   - **目标**：更新帮助手册中关于「模型设置」和「Obsidian 路径配置」的指引文案，与新版统一「设置」中心保持一致。
+
+---
+
+## Step 1（导入素材）视觉与交互细节优化
+
+- [x] **本地文件与链接输入的互斥防呆及清除功能**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`、`src/storyboard_analyzer/web/static/js/app.js`
+  - **目标**：选中本地视频后在拖拽区展示高亮选中态、文件名与文件大小，并提供一键「移除文件」按钮；在链接框输入内容时自动清除已选本地文件（反之亦然），彻底消除静默互斥。
+- [x] **链接输入框支持 `Enter` 回车直达预处理**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/js/app.js`
+  - **目标**：在 `#sourceInput` 粘贴视频链接或路径后按 `Enter` 键直接触发 `startPack()`，减少鼠标来回移动。
+- [x] **高级选项折叠摘要实时联动 + 控件圆角统一**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`、`src/storyboard_analyzer/web/static/js/app.js`
+  - **目标**：`<details class="advanced-options">` 的 `<summary>` 实时反映当前已修改的切镜灵敏度、归属博主、标签或跳过 Whisper 状态；统一内部 `<select>` 圆角（`6px`）与全局表单风格一致。
+- [x] **进度条微动效与键盘无障碍增强**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`、`src/storyboard_analyzer/web/static/js/app.js`
+  - **目标**：加厚进度条至 `4px` 并为运行中的进度条增加流动光效（shimmer），缓解耗时等待焦虑；为 `.dropzone` 补充 `role="button"`、`tabindex="0"` 及键盘回车/空格触发选择文件。
+
+---
+
+## Step 2（协作打包）视觉与交互细节优化
+
+- [x] **复制 Prompt 按钮「已打卡」状态留存**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`、`src/storyboard_analyzer/web/static/js/app.js`
+  - **目标**：点击复制 System Prompt、User Prompt 或分段 Part Prompt 后，按钮保留 `✓` 绿色已复制态（加载新素材包时自动重置），解决在 FrameMind 与 AI Studio 间切换窗口容易忘记进度的痛点。
+- [x] **Lightbox 大图预览升级为连续翻页画廊**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`、`src/storyboard_analyzer/web/static/js/app.js`
+  - **目标**：支持左右按钮及键盘 `← / →` 连续翻看拼图、支持 `Esc` 关闭，并在底部显示 `Grid 02 / 08` 页码。
+- [x] **补齐空态引导卡片、按钮禁用态与单一主 CTA 层次**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`、`src/storyboard_analyzer/web/static/js/app.js`
+  - **目标**：未加载素材包时在左侧展示引导卡片（直达「导入新视频」或「历史记录」），右侧无效操作按钮置灰禁用；弱化右上角「前往粘贴 JSON 结果」为次级按钮（或有包后再突出），消除同屏双主 CTA 冲突；长路径改为可点击复制的紧凑显示。
+- [x] **拼图卡片 Hover 质感与右侧操作步骤编号优化**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`
+  - **目标**：为 `.grid-frame` 增加悬停边框高亮与轻量缩放过渡；右侧操作按钮按真实动线加上清晰步骤编号（`① 打开访达 → ② 复制 System Prompt → ③ 复制 User Prompt → ④ 打开 AI Studio`）。
+
+---
+
+## Step 3（分镜报告）视觉与交互细节优化
+
+- [x] **报告加载/生成后自动折叠 JSON 输入面板**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`、`src/storyboard_analyzer/web/static/js/app.js`
+  - **目标**：报告渲染成功后自动将 `.render-input-panel` 折叠为一行轻量状态条（点击可随时展开重新粘贴/修改），消除首屏大输入框遮挡与双主 CTA 视觉冲突。
+- [x] **逐场分镜表增加关键词搜索与实时筛选计数**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`、`src/storyboard_analyzer/web/static/js/app.js`
+  - **目标**：在景别筛选旁新增关键词搜索框（匹配画面描述、台词听觉、转场、剪辑意图及镜号），并实时显示「显示 X / Y 镜」计数。
+- [x] **长分镜表表头吸顶（Sticky Header）**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`
+  - **目标**：为 `.shot-table thead th` 增加吸顶定位与背景底色，翻看上百镜分镜表时列标题始终可见。
+- [x] **JSON 粘贴区增加「清空」按钮与 `Cmd/Ctrl + Enter` 快捷键提交**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`、`src/storyboard_analyzer/web/static/js/app.js`
+  - **目标**：在 JSON 输入区右上角增加一键清空按钮，并支持在 `#jsonInput` 内按 `Cmd/Ctrl + Enter` 直接触发「校验并生成报告」。
+
+---
+
+## Step 4（深度蒸馏）视觉与交互细节优化
+
+- [x] **已选报告数实时徽标 + 清空全部防误混 + 选中行高亮**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`、`src/storyboard_analyzer/web/static/js/distill.js`
+  - **目标**：在报告列表标题旁实时展示 `已选 X 份` 徽标；「清空全部」按钮清空全局已选集合避免跨博主误混；为已勾选的报告行增加边框与微暖金底色高亮。
+- [x] **蒸馏启动与历史记录回显时自动平滑滚动到结果区**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/js/distill.js`
+  - **目标**：点击「开始深度蒸馏」或从右侧「历史蒸馏记录」回显某条笔记时，自动 `scrollIntoView` 定位到 `#distillResultBox`，消除“点击无反应”的错觉。
+- [x] **报告列表关键词搜索 + 补充要求框 `Enter` 直达蒸馏**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`、`src/storyboard_analyzer/web/static/js/distill.js`
+  - **目标**：在报告列表上方增加轻量搜索框快速过滤标题/博主/标签；在 `#customInstructionInput` 按 `Enter` 键直接触发 `runDistill()`。
+- [x] **文案与响应式栅格一致性清理**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`
+  - **目标**：将遗留的「模型设置」文案统一更新为「设置」；将内联 `1fr 2fr` 双列栅格替换为全局 `.form-grid-1-2` 实现窄屏自适应。
+- [x] **移除 Step 4 右侧冗余「配置大模型」按钮，改为按需拦截引导**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`、`src/storyboard_analyzer/web/static/js/app.js`、`src/storyboard_analyzer/web/static/js/distill.js`
+  - **目标**：移除 Step 4 侧边栏重复的模型配置按钮；复用 `ensureObsidianConfigured()` 模式新增 `ensureLlmConfigured()`，点击「开始深度蒸馏」时若未配置大模型 API Key，弹窗提示并一键直达「系统设置 → 大模型与额度」。
+
+---
+
+## Step 5（脚本创作）视觉与交互细节优化
+
+- [x] **移除右侧冗余「配置大模型」按钮并接入 `ensureLlmConfigured()` 拦截引导**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`、`src/storyboard_analyzer/web/static/js/script_studio.js`
+  - **目标**：移除 Step 5 侧边栏重复的模型配置按钮；点击「一键生成实拍手册」时若未配置大模型 API Key，弹窗提示并直达「系统设置 → 大模型与额度」。
+- [x] **可选拍摄约束（天气/禁止项/口播）折叠收纳 + 摘要实时联动**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`、`src/storyboard_analyzer/web/static/js/script_studio.js`
+  - **目标**：将天气预报、明确禁止项、是否真人出镜口播等可选约束收纳进 `<details class="advanced-options">`，压缩主表单纵向高度并实时更新折叠摘要。
+- [x] **流式生成启动时自动平滑滚动到结果区**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/js/script_studio.js`
+  - **目标**：点击「一键生成实拍手册」后自动展开并平滑滚动至 `#ssResultBox`，第一时间展示流式生成状态。
+- [x] **顶部历史实拍脚本栏增加最大高度滚动限制**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`
+  - **目标**：为 `#ssHistoryList` 增加 `max-height: 112px; overflow-y: auto;`，避免历史脚本增多后把主表单挤出首屏。
+
+---
+
+## Step 6（剧情工坊）视觉与交互细节优化
+
+- [x] **修复 Pane 2 吸顶导出栏被 60px 顶栏遮挡的问题**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`
+  - **目标**：将导演/演员双视图吸顶栏的 `top: 8px` 调整为 `top: 68px`，避免滚动长分镜表时上半截切换按钮被顶栏盖住。
+- [x] **剧情工坊 4 个 AI 入口统一接入 `ensureLlmConfigured()` 按需拦截**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/js/drama_studio.js`
+  - **目标**：在「一键生成导演分镜」「AI 写续集」「AI 串联体检」「AI 修复此集」前复用 `ensureLlmConfigured()`，未配置大模型 API Key 时弹窗提示并一键直达「系统设置 → 大模型与额度」。
+- [x] **分集版本栏改为弹性最大高度（`min-height: 72px; max-height: 196px`）**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`
+  - **目标**：新项目或少集项目不再出现近 200px 空白，多集时仍保持滚轮滑动。
+- [x] **修正 Pane 2 空态提示文案方位**
+  - **涉及文件**：`src/storyboard_analyzer/web/static/index.html`
+  - **目标**：将“右侧点击任意已保存的分集”修正为“上方「本项目分集与版本记录」中点击任意分集”。

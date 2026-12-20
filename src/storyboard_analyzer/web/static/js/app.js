@@ -176,24 +176,114 @@
       });
     });
 
-    // Drag & Drop
+    // 拖拽上传与本地文件/链接互斥防呆
     const dropzone = document.getElementById("dropzone");
     const fileInput = document.getElementById("fileInput");
+    const sourceInput = document.getElementById("sourceInput");
+
+    /** 格式化本地文件大小为易读文本 */
+    function formatFileSize(bytes) {
+      if (!Number.isFinite(bytes) || bytes < 0) return "";
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+      return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+    }
+
+    /** 设置已选本地视频文件，并自动清空链接输入避免静默互斥 */
+    function setSelectedFile(file) {
+      selectedFile = file;
+      const titleEl = document.getElementById("dropzoneTitle");
+      const hintEl = document.getElementById("dropzoneHint");
+      const metaEl = document.getElementById("dropzoneFileMeta");
+      const sizeEl = document.getElementById("dropzoneFileSize");
+      if (titleEl) titleEl.textContent = `已选择：${file.name}`;
+      if (hintEl) hintEl.style.display = "none";
+      if (sizeEl) sizeEl.textContent = `大小：${formatFileSize(file.size)}`;
+      if (metaEl) metaEl.classList.add("visible");
+      dropzone.classList.add("has-file");
+      if (sourceInput && sourceInput.value.trim()) {
+        sourceInput.value = "";
+      }
+    }
+
+    /** 清除已选本地视频文件 */
+    function clearSelectedFile(e) {
+      if (e) e.stopPropagation();
+      selectedFile = null;
+      if (fileInput) fileInput.value = "";
+      const titleEl = document.getElementById("dropzoneTitle");
+      const hintEl = document.getElementById("dropzoneHint");
+      const metaEl = document.getElementById("dropzoneFileMeta");
+      if (titleEl) titleEl.textContent = "点击或拖拽本地视频到此处";
+      if (hintEl) hintEl.style.display = "";
+      if (metaEl) metaEl.classList.remove("visible");
+      dropzone.classList.remove("has-file");
+    }
+
     dropzone.addEventListener("dragover", e => { e.preventDefault(); dropzone.classList.add("dragover"); });
     dropzone.addEventListener("dragleave", () => dropzone.classList.remove("dragover"));
     dropzone.addEventListener("drop", e => {
       e.preventDefault();
       dropzone.classList.remove("dragover");
       if (e.dataTransfer.files.length) {
-        selectedFile = e.dataTransfer.files[0];
-        document.getElementById("dropzoneTitle").textContent = `已选择：${selectedFile.name}`;
+        setSelectedFile(e.dataTransfer.files[0]);
+      }
+    });
+    dropzone.addEventListener("keydown", e => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        fileInput.click();
       }
     });
     fileInput.addEventListener("change", () => {
       if (fileInput.files.length) {
-        selectedFile = fileInput.files[0];
-        document.getElementById("dropzoneTitle").textContent = `已选择：${selectedFile.name}`;
+        setSelectedFile(fileInput.files[0]);
       }
+    });
+
+    if (sourceInput) {
+      // 输入或粘贴链接时自动移除已选本地文件，保持单一明确来源
+      sourceInput.addEventListener("input", () => {
+        if (sourceInput.value.trim() && selectedFile) {
+          clearSelectedFile();
+        }
+      });
+      // 按 Enter 键直接开始预处理
+      sourceInput.addEventListener("keydown", e => {
+        if (e.key === "Enter" && !e.isComposing) {
+          e.preventDefault();
+          const btn = document.getElementById("startPackBtn");
+          if (btn && !btn.disabled) startPack();
+        }
+      });
+    }
+
+    /** 实时更新高级选项折叠栏摘要文案 */
+    function updateAdvancedSummary() {
+      const summaryEl = document.getElementById("advancedSummaryText");
+      if (!summaryEl) return;
+      const creator = (document.getElementById("packCreatorInput")?.value || "").trim();
+      const tags = (document.getElementById("packTagsInput")?.value || "").trim();
+      const sensitivity = document.getElementById("sceneSensitivity")?.value || "standard";
+      const skipWhisper = Boolean(document.getElementById("skipWhisper")?.checked);
+
+      const parts = [];
+      const sensMap = { loose: "宽松切镜", fine: "精细切镜" };
+      if (sensMap[sensitivity]) parts.push(sensMap[sensitivity]);
+      if (creator) parts.push(`博主：${creator}`);
+      if (tags) parts.push("已填标签");
+      if (skipWhisper) parts.push("跳过语音转写");
+
+      summaryEl.textContent = parts.length
+        ? `归档标签与高级选项（${parts.join(" · ")}）`
+        : "归档标签与高级选项（可选 · 默认标准切镜）";
+    }
+
+    ["packCreatorInput", "packTagsInput", "sceneSensitivity", "skipWhisper"].forEach(id => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener("input", updateAdvancedSummary);
+      el.addEventListener("change", updateAdvancedSummary);
     });
 
     async function startPack() {
@@ -213,6 +303,7 @@
       box.classList.add("visible");
       msg.textContent = "正在提交预处理任务...";
       fill.style.width = "10%";
+      fill.classList.add("running");
 
       try {
         const packCreator = (document.getElementById("packCreatorInput")?.value || "").trim();
@@ -247,6 +338,7 @@
         pollTask(data.task_id);
       } catch (err) {
         btn.disabled = false;
+        fill.classList.remove("running");
         msg.textContent = `出错：${err.message}`;
       }
     }
@@ -268,6 +360,7 @@
       const retryBtn = document.getElementById("retryTaskBtn");
       btn.disabled = true;
       box.classList.add("visible");
+      fill.classList.add("running");
       if (cancelBtn) cancelBtn.style.display = "inline-flex";
       if (retryBtn) retryBtn.style.display = "none";
 
@@ -282,6 +375,7 @@
             clearInterval(activeTaskPoll);
             activeTaskPoll = null;
             btn.disabled = false;
+            fill.classList.remove("running");
             if (cancelBtn) cancelBtn.style.display = "none";
             if (retryBtn) retryBtn.style.display = "none";
             showToast("预处理完成");
@@ -291,6 +385,7 @@
             clearInterval(activeTaskPoll);
             activeTaskPoll = null;
             btn.disabled = false;
+            fill.classList.remove("running");
             if (cancelBtn) cancelBtn.style.display = "none";
             if (retryBtn) retryBtn.style.display = "inline-flex";
             const prefix = t.status === "cancelled" ? "已取消" : (t.status === "interrupted" ? "已中断" : "处理失败");
@@ -331,24 +426,120 @@
       }
     }
 
+    let lightboxImages = [];
+    let lightboxIndex = 0;
+
+    /** 打开 Lightbox 大图预览并定位到指定索引 */
+    function openLightbox(index) {
+      if (!lightboxImages.length) return;
+      lightboxIndex = (index + lightboxImages.length) % lightboxImages.length;
+      const lb = document.getElementById("lightbox");
+      const img = document.getElementById("lightboxImg");
+      const counter = document.getElementById("lightboxCounter");
+      const prevBtn = document.getElementById("lightboxPrev");
+      const nextBtn = document.getElementById("lightboxNext");
+      if (img) img.src = lightboxImages[lightboxIndex];
+      if (counter) {
+        counter.textContent = `Grid ${String(lightboxIndex + 1).padStart(2, "0")} / ${String(lightboxImages.length).padStart(2, "0")}（← → 切换 · Esc 关闭）`;
+      }
+      const showNav = lightboxImages.length > 1;
+      if (prevBtn) prevBtn.style.display = showNav ? "inline-flex" : "none";
+      if (nextBtn) nextBtn.style.display = showNav ? "inline-flex" : "none";
+      if (lb) lb.classList.add("open");
+    }
+
+    /** 切换上一张/下一张拼图 */
+    function stepLightbox(delta) {
+      if (!lightboxImages.length) return;
+      openLightbox(lightboxIndex + delta);
+    }
+
+    /** 关闭 Lightbox 大图预览 */
+    function closeLightbox() {
+      const lb = document.getElementById("lightbox");
+      if (lb) lb.classList.remove("open");
+    }
+
+    document.addEventListener("keydown", e => {
+      const lb = document.getElementById("lightbox");
+      if (!lb || !lb.classList.contains("open")) return;
+      if (e.key === "Escape") {
+        closeLightbox();
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        stepLightbox(-1);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        stepLightbox(1);
+      }
+    });
+
+    /** 标记复制按钮为已打卡状态 */
+    function markButtonCopied(btn) {
+      if (!btn) return;
+      if (!btn.dataset.origText) btn.dataset.origText = btn.textContent;
+      btn.classList.add("copied");
+      btn.textContent = `✓ ${btn.dataset.origText}`;
+    }
+
+    /** 重置 Step 2 所有复制按钮的打卡状态 */
+    function resetPackCopyStates() {
+      document.querySelectorAll("#view-2 .ghost-btn.copied").forEach(btn => {
+        btn.classList.remove("copied");
+        if (btn.dataset.origText) btn.textContent = btn.dataset.origText;
+      });
+    }
+
+    /** 复制素材包 Prompt 并保留已打卡标记 */
+    function copyPackPrompt(field, btn, toastMsg) {
+      const text = currentPack?.[field];
+      if (!text) {
+        showToast("当前素材包暂无可复制的提示词");
+        return;
+      }
+      copyText(text, toastMsg);
+      markButtonCopied(btn);
+    }
+
     async function loadPack(packName) {
       const res = await fetch(`/api/packs/detail?pack=${encodeURIComponent(packName)}`);
       if (!res.ok) return;
       currentPack = await res.json();
+      resetPackCopyStates();
+
+      // 隐藏空态引导并启用右侧操作按钮
+      const emptyEl = document.getElementById("packEmptyState");
+      if (emptyEl) emptyEl.style.display = "none";
+      document.querySelectorAll("#view-2 [data-require-pack='1']").forEach(btn => {
+        btn.disabled = false;
+      });
+
       document.getElementById("packTitle").textContent = currentPack.title;
       const creatorLabel = currentPack.creator ? `@${currentPack.creator} · ` : "";
-      document.getElementById("packSubtitle").textContent = `${creatorLabel}${currentPack.grids.length} 张 3x3 故事板拼图 · ${currentPack.local_path}`;
+      const subtitleEl = document.getElementById("packSubtitle");
+      subtitleEl.innerHTML = "";
+      const infoSpan = document.createElement("span");
+      infoSpan.textContent = `${creatorLabel}${currentPack.grids.length} 张 3x3 故事板拼图`;
+      subtitleEl.appendChild(infoSpan);
+      if (currentPack.local_path) {
+        const pathBtn = document.createElement("button");
+        pathBtn.type = "button";
+        pathBtn.className = "pack-path-pill mono";
+        pathBtn.title = `点击复制路径：${currentPack.local_path}`;
+        pathBtn.innerHTML = `<span>${escapeHtml(currentPack.local_path)}</span>`;
+        pathBtn.onclick = () => copyText(currentPack.local_path, "已复制素材包本地路径");
+        subtitleEl.appendChild(pathBtn);
+      }
 
+      lightboxImages = Array.isArray(currentPack.grids) ? [...currentPack.grids] : [];
       const gallery = document.getElementById("galleryGrid");
       gallery.innerHTML = "";
+      const totalGrids = currentPack.grids.length;
       currentPack.grids.forEach((url, idx) => {
         const div = document.createElement("div");
         div.className = "grid-frame";
-        div.innerHTML = `<img src="${url}" alt="Grid ${idx + 1}" loading="lazy" /><div class="grid-caption mono">Grid ${String(idx + 1).padStart(2, "0")}</div>`;
-        div.onclick = () => {
-          document.getElementById("lightboxImg").src = url;
-          document.getElementById("lightbox").classList.add("open");
-        };
+        div.innerHTML = `<img src="${url}" alt="Grid ${idx + 1}" loading="lazy" /><div class="grid-caption mono"><span>Grid ${String(idx + 1).padStart(2, "0")} / ${String(totalGrids).padStart(2, "0")}</span><span>点击放大</span></div>`;
+        div.onclick = () => openLightbox(idx);
         gallery.appendChild(div);
       });
 
@@ -378,7 +569,10 @@
           const startStr = String(part.shot_start).padStart(3, "0");
           const endStr = String(part.shot_end).padStart(3, "0");
           btn.textContent = `复制 Part ${part.part_index} (#${startStr}-#${endStr} · ${part.grid_count}图)`;
-          btn.onclick = () => copyText(part.user_prompt, `已复制 Part ${part.part_index} User Prompt`);
+          btn.onclick = () => {
+            copyText(part.user_prompt, `已复制 Part ${part.part_index} User Prompt`);
+            markButtonCopied(btn);
+          };
           partsActions.appendChild(btn);
         });
       } else {
@@ -514,10 +708,47 @@
       }
     }
 
+    /** 折叠或展开 Step 3 的 JSON 粘贴面板 */
+    function toggleJsonPanel(collapsed) {
+      const panel = document.getElementById("renderInputPanel");
+      if (!panel) return;
+      panel.classList.toggle("collapsed", Boolean(collapsed));
+      if (!collapsed) {
+        const ta = document.getElementById("jsonInput");
+        if (ta) ta.focus();
+      }
+    }
+
+    /** 一键清空 JSON 输入框并聚焦 */
+    function clearJsonInput() {
+      const ta = document.getElementById("jsonInput");
+      if (!ta) return;
+      ta.value = "";
+      ta.focus();
+      const status = document.getElementById("renderStatus");
+      if (status) status.textContent = "";
+    }
+
+    // 支持在 JSON 输入框内按 Cmd/Ctrl + Enter 快捷校验生成报告
+    const jsonInputEl = document.getElementById("jsonInput");
+    if (jsonInputEl) {
+      jsonInputEl.addEventListener("keydown", e => {
+        if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+          e.preventDefault();
+          const btn = document.getElementById("renderBtn");
+          if (btn && !btn.disabled) renderReport();
+        }
+      });
+    }
+
     function displayReport(rep, coveragePct, needsContinuation = false, continuationPrompt = "") {
       currentReport = rep;
       currentContinuationPrompt = continuationPrompt || "";
       document.getElementById("reportContainer").style.display = "block";
+      // 报告渲染成功后自动折叠顶部 JSON 输入区，聚焦报告阅读
+      toggleJsonPanel(true);
+      const searchEl = document.getElementById("shotSearchInput");
+      if (searchEl) searchEl.value = "";
       const contBox = document.getElementById("continuationBox");
       if (needsContinuation && currentContinuationPrompt) {
         document.getElementById("continuationTitle").textContent =
@@ -970,8 +1201,37 @@
     function filterShots() {
       if (!currentReport) return;
       const val = document.getElementById("shotFilter").value;
-      const shots = val === "ALL" ? currentReport.shots : currentReport.shots.filter(s => s.shot_size === val);
-      document.getElementById("repShotsBody").innerHTML = shots.map(s => `
+      const kw = (document.getElementById("shotSearchInput")?.value || "").trim().toLowerCase();
+      const total = currentReport.shots.length;
+      const shots = currentReport.shots.filter(s => {
+        if (val !== "ALL" && s.shot_size !== val) return false;
+        if (!kw) return true;
+        const haystack = [
+          s.shot_id,
+          s.shot_size,
+          SHOT_SIZE_LABELS[s.shot_size] || "",
+          s.camera_movement,
+          s.visual_description,
+          s.on_screen_text,
+          s.dialogue_and_audio,
+          s.transition_in,
+          s.editing_intent,
+        ].join(" ").toLowerCase();
+        return haystack.includes(kw);
+      });
+
+      const countEl = document.getElementById("shotFilterCount");
+      if (countEl) {
+        countEl.textContent = shots.length === total ? `共 ${total} 镜` : `显示 ${shots.length} / ${total} 镜`;
+      }
+
+      const tbody = document.getElementById("repShotsBody");
+      if (!shots.length) {
+        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding:28px; color:var(--ink-muted);">没有匹配的分镜记录，可尝试调整关键词或切换景别筛选。</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = shots.map(s => `
         <tr>
           <td class="mono" style="color:var(--ink-muted);">${s.shot_id}</td>
           <td class="mono" style="white-space:nowrap;">${formatMs(s.start_ms)} – ${formatMs(s.end_ms)}</td>
@@ -1115,6 +1375,32 @@
         openSettingsModal("storage");
       }
       return null;
+    }
+
+    // 检查是否已配置大模型 API Key（或具备体验码额度）；未配置时弹窗引导直达「系统设置 → 大模型与额度」
+    async function ensureLlmConfigured() {
+      try {
+        const res = await fetch("/api/settings");
+        if (res.ok) {
+          const s = await res.json();
+          const hasQuota = typeof s.quota_remaining === "number" && s.quota_remaining > 0;
+          if (s.llm_api_key_configured || hasQuota) {
+            return true;
+          }
+        }
+      } catch (_) {
+        // 网络异常时不阻塞，交由后续接口兜底报错
+        return true;
+      }
+
+      const go = await showConfirmDialog(
+        "尚未配置大模型 API Key（如 DeepSeek / OpenAI 兼容接口）。\n\n是否立即前往「系统设置 → 大模型与额度」完成配置？",
+        { title: "请先配置大模型 API", okText: "前往设置", cancelText: "暂不配置" }
+      );
+      if (go) {
+        openSettingsModal("llm");
+      }
+      return false;
     }
 
     // 同步更新 Step 3 轻状态条上的 Obsidian 目录提示

@@ -797,6 +797,7 @@ function selectDramaSequelIdea(idx) {
 
 async function runDramaSequelWriteStream() {
   if (!activeDramaProjectId || !currentDramaEpisode) return;
+  if (typeof ensureLlmConfigured === "function" && !(await ensureLlmConfigured())) return;
   const btn = document.getElementById("dsWriteSequelBtn");
   const statusEl = document.getElementById("dsSequelStatus");
   const draftBox = document.getElementById("dsSequelDraftBox");
@@ -1115,6 +1116,7 @@ function stopDramaGeneration() {
 async function runDramaStreamGenerate() {
   const payload = _buildDramaRequestPayload();
   if (!payload) return;
+  if (typeof ensureLlmConfigured === "function" && !(await ensureLlmConfigured())) return;
 
   const btn = document.getElementById("dsGenerateBtn");
   const stopBtn = document.getElementById("dsStopBtn");
@@ -1499,6 +1501,7 @@ async function exportDramaStorylineSimple() {
 
 async function runDramaEpisodeRepair(filename, epLabel, epTitle) {
   if (!activeDramaProjectId || !filename) return;
+  if (typeof ensureLlmConfigured === "function" && !(await ensureLlmConfigured())) return;
   const hasAudit = Boolean((currentDramaAuditMarkdown || "").trim());
   const hint = await showPromptDialog(
     `即将基于「全剧记忆归档」${hasAudit ? "与「AI 串联体检报告」" : ""}定向修复 ${epLabel}《${epTitle}》。\n\n可输入你的额外修改要求（留空则按全剧连贯性自动修复）：`,
@@ -1781,6 +1784,7 @@ async function runDramaStorylineAudit() {
     showToast("请先选择一个剧集项目");
     return;
   }
+  if (typeof ensureLlmConfigured === "function" && !(await ensureLlmConfigured())) return;
   const btn = document.getElementById("dsStorylineAuditBtn");
   const box = document.getElementById("dsStorylineAuditBox");
   const bodyEl = document.getElementById("dsStorylineAuditBody");

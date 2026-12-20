@@ -12,6 +12,7 @@
     let selectedDistillFiles = new Set();
 
     function getFilteredDistillReports() {
+      const kw = (document.getElementById("distillReportSearch")?.value || "").trim().toLowerCase();
       return allDistillReports.filter(r => {
         const c = r.creator || "";
         const matchCreator =
@@ -19,7 +20,33 @@
           (activeDistillCreator === "__UNCLASSIFIED__" ? !c : c === activeDistillCreator);
         const matchTag =
           activeDistillTag === "ALL" || (Array.isArray(r.tags) && r.tags.includes(activeDistillTag));
-        return matchCreator && matchTag;
+        const matchKw = !kw || [r.title, c, ...(r.tags || [])].join(" ").toLowerCase().includes(kw);
+        return matchCreator && matchTag && matchKw;
+      });
+    }
+
+    /** 实时更新「已选 X 份」徽标 */
+    function updateDistillSelectedBadge() {
+      const badge = document.getElementById("distillSelectedBadge");
+      if (badge) badge.textContent = `已选 ${selectedDistillFiles.size} 份`;
+    }
+
+    /** 清空全局所有已选报告（避免跨博主筛选时误混） */
+    function clearAllDistillSelection() {
+      selectedDistillFiles.clear();
+      renderDistillFilterAndList();
+      updateDistillEstimate();
+    }
+
+    // 补充要求框按 Enter 直接开始深度蒸馏
+    const customInstEl = document.getElementById("customInstructionInput");
+    if (customInstEl) {
+      customInstEl.addEventListener("keydown", e => {
+        if (e.key === "Enter" && !e.isComposing) {
+          e.preventDefault();
+          const btn = document.getElementById("distillBtn");
+          if (btn && !btn.disabled) runDistill();
+        }
       });
     }
 
@@ -41,9 +68,13 @@
       renderDistillFilterAndList();
     }
 
-    function toggleDistillReportSelection(filename, checked) {
+    function toggleDistillReportSelection(filename, checked, checkboxEl) {
       if (checked) selectedDistillFiles.add(filename);
       else selectedDistillFiles.delete(filename);
+      if (checkboxEl && checkboxEl.closest(".distill-report-row")) {
+        checkboxEl.closest(".distill-report-row").classList.toggle("checked", Boolean(checked));
+      }
+      updateDistillSelectedBadge();
       updateDistillEstimate();
     }
 
@@ -121,8 +152,8 @@
         const creatorBadge = r.creator ? `<span class="meta-creator-badge">@${escHtml(r.creator)}</span>` : "";
         const tagBadges = (r.tags || []).map(t => `<span class="meta-tag-badge">#${escHtml(t)}</span>`).join("");
         return `
-          <label class="checkbox-label" style="padding:10px 12px; border:1px solid var(--border); border-radius:6px; background:var(--bg); color:var(--ink); flex-wrap:wrap; gap:6px 8px;">
-            <input type="checkbox" class="distill-report-cb" value="${escHtml(r.filename)}" ${isChecked ? "checked" : ""} onchange="toggleDistillReportSelection(decodeURIComponent('${encFile}'), this.checked)" />
+          <label class="checkbox-label distill-report-row ${isChecked ? "checked" : ""}">
+            <input type="checkbox" class="distill-report-cb" value="${escHtml(r.filename)}" ${isChecked ? "checked" : ""} onchange="toggleDistillReportSelection(decodeURIComponent('${encFile}'), this.checked, this)" />
             <span style="font-weight:500;">${escHtml(r.title)}</span>
             ${creatorBadge}
             ${tagBadges}
@@ -130,6 +161,7 @@
           </label>
         `;
       }).join("");
+      updateDistillSelectedBadge();
     }
 
     async function loadDistillReportList() {
@@ -181,6 +213,9 @@
         showToast("请至少勾选 1 份分镜报告");
         return;
       }
+      if (typeof ensureLlmConfigured === "function" && !(await ensureLlmConfigured())) {
+        return;
+      }
       const btn = document.getElementById("distillBtn");
       const status = document.getElementById("distillStatus");
       const resultBox = document.getElementById("distillResultBox");
@@ -189,6 +224,12 @@
       btn.disabled = true;
       status.style.color = "var(--ink-muted)";
       status.textContent = `正在连接大模型流式分析 ${checked.length} 份报告...`;
+      if (resultBox) {
+        resultBox.style.display = "block";
+        if (resultTitle) resultTitle.textContent = "正在流式蒸馏中…";
+        if (resultBody) resultBody.innerHTML = `<div style="color:var(--ink-muted); font-size:13px;">正在等待模型返回首字…</div>`;
+        resultBox.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
 
       currentDistillMarkdown = "";
       let activeModel = "";

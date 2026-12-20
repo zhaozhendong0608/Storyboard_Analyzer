@@ -355,6 +355,7 @@
     .form-grid-3,
     .form-grid-2-1-1,
     .form-grid-1-2,
+    .form-grid-3-1,
     .form-grid-ep {
       display: grid;
       gap: 12px;
@@ -364,6 +365,7 @@
     .form-grid-3 { grid-template-columns: 1fr 1fr 1fr; }
     .form-grid-2-1-1 { grid-template-columns: 2fr 1fr 1fr; }
     .form-grid-1-2 { grid-template-columns: 1fr 2fr; }
+    .form-grid-3-1 { grid-template-columns: 3fr 1fr; }
     .form-grid-ep { grid-template-columns: 90px 2fr 120px; }
 
     /* Step 1: Ingestion */
@@ -398,6 +400,46 @@
     .dropzone.dragover {
       background: var(--surface-hover);
       box-shadow: inset 0 0 0 2px var(--accent);
+    }
+
+    .dropzone.has-file {
+      background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+    }
+
+    .dropzone:focus-visible {
+      outline: none;
+      box-shadow: inset 0 0 0 2px var(--accent);
+    }
+
+    .dropzone-file-meta {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      margin-top: 8px;
+      font-size: 12px;
+      color: var(--ink-muted);
+    }
+
+    .dropzone-file-meta.visible {
+      display: inline-flex;
+    }
+
+    .dropzone-clear-btn {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: var(--ink-muted);
+      padding: 2px 8px;
+      border-radius: 5px;
+      font-size: 11.5px;
+      cursor: pointer;
+      transition: color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .dropzone-clear-btn:hover {
+      color: var(--danger);
+      border-color: var(--danger);
     }
 
     .dropzone-icon {
@@ -626,7 +668,8 @@
     }
 
     .progress-bar-track {
-      height: 2px;
+      height: 4px;
+      border-radius: 999px;
       background: var(--border);
       margin-top: 12px;
       overflow: hidden;
@@ -635,8 +678,21 @@
     .progress-bar-fill {
       height: 100%;
       width: 0%;
+      border-radius: 999px;
       background: var(--accent);
-      transition: width 0.3s ease;
+      transition: width 0.35s ease;
+      position: relative;
+    }
+
+    .progress-bar-fill.running {
+      background: linear-gradient(90deg, var(--accent) 0%, color-mix(in srgb, var(--accent) 55%, #ffffff) 50%, var(--accent) 100%);
+      background-size: 200% 100%;
+      animation: progressShimmer 1.6s linear infinite;
+    }
+
+    @keyframes progressShimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
     }
 
     /* Step 2: Pack Workbench */
@@ -656,9 +712,15 @@
     .grid-frame {
       border: 1px solid var(--border);
       background: var(--surface);
-      border-radius: 6px;
+      border-radius: 8px;
       overflow: hidden;
       cursor: zoom-in;
+      transition: border-color 0.18s ease, transform 0.18s ease;
+    }
+
+    .grid-frame:hover {
+      border-color: var(--accent);
+      transform: translateY(-2px);
     }
 
     .grid-frame img {
@@ -671,6 +733,76 @@
       font-size: 12px;
       color: var(--ink-muted);
       border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .pack-empty-state {
+      border: 1px dashed var(--border-strong);
+      background: var(--surface);
+      border-radius: 10px;
+      padding: 48px 28px;
+      text-align: center;
+    }
+
+    .pack-empty-title {
+      font-size: 16px;
+      font-weight: 500;
+      margin-bottom: 6px;
+    }
+
+    .pack-empty-desc {
+      font-size: 13px;
+      color: var(--ink-muted);
+      margin-bottom: 20px;
+    }
+
+    .pack-empty-actions {
+      display: inline-flex;
+      gap: 10px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+
+    .pack-path-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      max-width: 380px;
+      padding: 2px 8px;
+      margin-left: 6px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink-muted);
+      font-size: 11.5px;
+      cursor: pointer;
+      vertical-align: middle;
+      transition: border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .pack-path-pill:hover {
+      border-color: var(--accent);
+      color: var(--ink);
+    }
+
+    .pack-path-pill span {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .ghost-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+      pointer-events: none;
+    }
+
+    .ghost-btn.copied {
+      border-color: var(--ok);
+      color: var(--ok);
+      background: color-mix(in srgb, var(--ok) 8%, var(--surface));
     }
 
     .rail {
@@ -1023,9 +1155,53 @@
       margin-bottom: 6px;
     }
 
+    .render-input-panel.collapsed {
+      padding: 12px 18px;
+      margin-bottom: 24px;
+    }
+
+    .render-input-panel.collapsed .render-input-body {
+      display: none;
+    }
+
+    .render-collapsed-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 13px;
+      color: var(--ink-muted);
+    }
+
+    .render-input-panel.collapsed .render-collapsed-bar {
+      display: flex;
+    }
+
+    .distill-report-row {
+      padding: 10px 12px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--bg);
+      color: var(--ink);
+      flex-wrap: wrap;
+      gap: 6px 8px;
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .distill-report-row:hover {
+      border-color: var(--border-strong);
+    }
+
+    .distill-report-row.checked {
+      border-color: var(--accent);
+      background: color-mix(in srgb, var(--accent) 7%, var(--bg));
+    }
+
     .shot-table-wrap {
-      overflow-x: auto;
+      overflow: auto;
+      max-height: 74vh;
       border-top: 1px solid var(--border);
+      border-bottom: 1px solid var(--border);
     }
 
     table.shot-table {
@@ -1035,11 +1211,15 @@
     }
 
     .shot-table th {
+      position: sticky;
+      top: 0;
+      z-index: 5;
+      background: var(--bg);
       text-align: left;
       font-weight: 500;
       color: var(--ink-muted);
       padding: 12px 10px;
-      border-bottom: 1px solid var(--border);
+      border-bottom: 1px solid var(--border-strong);
       white-space: nowrap;
     }
 
@@ -1124,7 +1304,7 @@
       display: none;
       align-items: center;
       justify-content: center;
-      padding: 32px;
+      padding: 32px 72px;
       cursor: zoom-out;
     }
 
@@ -1134,9 +1314,52 @@
 
     .lightbox img {
       max-width: 100%;
-      max-height: 92vh;
+      max-height: 88vh;
       border: 1px solid var(--border);
-      border-radius: 4px;
+      border-radius: 6px;
+      cursor: default;
+    }
+
+    .lightbox-nav {
+      position: fixed;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 20px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+      z-index: 82;
+    }
+
+    .lightbox-nav:hover {
+      border-color: var(--accent);
+      background: var(--surface-hover);
+    }
+
+    .lightbox-nav.prev { left: 20px; }
+    .lightbox-nav.next { right: 20px; }
+
+    .lightbox-counter {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 5px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 12.5px;
+      z-index: 82;
+      pointer-events: none;
     }
 
     /* Toast */
@@ -1301,6 +1524,7 @@
       .form-grid-3,
       .form-grid-2-1-1,
       .form-grid-1-2,
+      .form-grid-3-1,
       .form-grid-ep {
         grid-template-columns: 1fr;
       }
@@ -1386,7 +1610,8 @@
         </p>
 
         <div class="ingest-card">
-          <div class="dropzone" id="dropzone" onclick="document.getElementById('fileInput').click()">
+          <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="点击或拖拽本地视频到此处"
+            onclick="document.getElementById('fileInput').click()">
             <input type="file" id="fileInput" accept="video/*" hidden />
             <div class="dropzone-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" fill="none" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
@@ -1396,13 +1621,17 @@
               </svg>
             </div>
             <div class="dropzone-title" id="dropzoneTitle">点击或拖拽本地视频到此处</div>
-            <div class="dropzone-hint">支持 MP4 / MOV / MKV，仅在本地处理</div>
+            <div class="dropzone-hint" id="dropzoneHint">支持 MP4 / MOV / MKV，仅在本地处理</div>
+            <div class="dropzone-file-meta" id="dropzoneFileMeta">
+              <span class="mono" id="dropzoneFileSize"></span>
+              <button type="button" class="dropzone-clear-btn" onclick="clearSelectedFile(event)">移除文件</button>
+            </div>
           </div>
 
           <div class="ingest-link-bar">
             <label class="ingest-link-label" for="sourceInput">链接 / 路径</label>
             <input id="sourceInput" class="text-input" type="text"
-              placeholder="粘贴 B站 / YouTube 网址，或本地视频绝对路径" />
+              placeholder="粘贴 B站 / YouTube 网址，或本地视频绝对路径（按 Enter 直接开始）" />
           </div>
         </div>
 
@@ -1430,7 +1659,7 @@
 
         <details class="advanced-options">
           <summary>
-            <span>归档标签与高级选项（可选 · 默认标准切镜）</span>
+            <span id="advancedSummaryText">归档标签与高级选项（可选 · 默认标准切镜）</span>
             <span class="adv-chevron" aria-hidden="true">▾</span>
           </summary>
           <div class="advanced-options-body">
@@ -1451,7 +1680,7 @@
               <label class="checkbox-label" style="gap: 8px;">
                 <span>切镜灵敏度</span>
                 <select id="sceneSensitivity"
-                  style="padding: 5px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--ink); font-size: 13px;">
+                  style="padding: 5px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--ink); font-size: 13px;">
                   <option value="standard" selected>标准（默认）</option>
                   <option value="loose">宽松（暗场/Vlog 防过切）</option>
                   <option value="fine">精细（抓口播跳切）</option>
@@ -1496,31 +1725,40 @@
           <h1 class="page-title serif" id="packTitle" style="margin-bottom:4px;">尚未选择素材包</h1>
           <div style="font-size:13px; color:var(--ink-muted);" id="packSubtitle">请先在第一步生成素材包，或从右上角「历史记录」加载已有素材包。</div>
         </div>
-        <button class="primary-btn" onclick="switchStep(3)">前往粘贴 JSON 结果</button>
+        <button class="ghost-btn" id="btnGoStep3" onclick="switchStep(3)" style="padding: 9px 18px; font-size: 13.5px;">前往粘贴 JSON 结果 →</button>
       </div>
 
       <div class="pack-layout">
         <div>
+          <div class="pack-empty-state" id="packEmptyState">
+            <div class="pack-empty-title">还没有加载素材包</div>
+            <div class="pack-empty-desc">先导入一支视频完成本地切镜与拼图，或直接从历史记录中打开已打包的素材。</div>
+            <div class="pack-empty-actions">
+              <button type="button" class="primary-btn" onclick="switchStep(1)">去导入新视频</button>
+              <button type="button" class="ghost-btn" onclick="openDrawer()" style="padding:10px 18px; font-size:14px;">从历史记录加载</button>
+            </div>
+          </div>
           <div class="gallery-grid" id="galleryGrid"></div>
         </div>
 
         <aside class="rail">
           <div>
-            <div class="rail-section-title">1. 原生压缩音频（16kHz MP3）</div>
+            <div class="rail-section-title">原生压缩音频（16kHz MP3）</div>
             <audio id="packAudio" controls style="display:none;"></audio>
             <div id="noAudioHint" style="font-size:12px; color:var(--ink-muted);">无音频文件</div>
           </div>
 
           <div>
-            <div class="rail-section-title">2. 复制提示词到 Google AI Studio</div>
+            <div class="rail-section-title">按步骤协作：拖入 Google AI Studio</div>
             <div class="rail-actions">
-              <button class="ghost-btn" onclick="copyText(currentPack?.system_prompt, '已复制 System Prompt')">复制 System
-                Prompt</button>
-              <button class="ghost-btn" onclick="copyText(currentPack?.user_prompt, '已复制 User Prompt')">复制 User
-                Prompt</button>
-              <button class="ghost-btn" onclick="openPackFolder()">在访达中打开素材文件夹</button>
-              <a class="primary-btn" href="https://aistudio.google.com" target="_blank" rel="noopener">打开 Google AI
-                Studio</a>
+              <button class="ghost-btn" id="btnOpenPackFolder" data-require-pack="1" disabled
+                onclick="openPackFolder()">① 在访达中打开素材文件夹</button>
+              <button class="ghost-btn" id="btnCopySysPrompt" data-require-pack="1" disabled
+                onclick="copyPackPrompt('system_prompt', this, '已复制 System Prompt')">② 复制 System Prompt</button>
+              <button class="ghost-btn" id="btnCopyUserPrompt" data-require-pack="1" disabled
+                onclick="copyPackPrompt('user_prompt', this, '已复制 User Prompt')">③ 复制 User Prompt</button>
+              <a class="primary-btn" href="https://aistudio.google.com" target="_blank" rel="noopener">④ 打开 Google AI
+                Studio ↗</a>
             </div>
           </div>
 
@@ -1534,7 +1772,7 @@
           </div>
 
           <div style="font-size:12px; color:var(--ink-muted); line-height:1.7;">
-            将左侧拼图与音频拖入 AI Studio 输入框，右侧 System instructions 粘贴 System Prompt，聊天框粘贴 User Prompt 并发送。
+            操作提示：将访达中的拼图与音频拖入 AI Studio 输入框，右侧 System instructions 粘贴 System Prompt，聊天框粘贴 User Prompt 并发送。
           </div>
         </aside>
       </div>
@@ -1547,19 +1785,30 @@
         粘贴 Google AI Studio 返回的 JSON（含代码块标记也可自动清洗），即时校验并导出为 Obsidian Markdown 笔记。
       </p>
 
-      <div class="render-input-panel">
-        <label class="field-label" for="jsonInput">粘贴 AI Studio 返回的 JSON 内容</label>
-        <textarea id="jsonInput" class="textarea-input mono" rows="7"
-          placeholder='{"schema_version": "1.0.0", ...}'></textarea>
-        <div class="render-controls" style="justify-content:space-between; align-items:center;">
-          <div style="display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--ink-muted); min-width:0;">
-            <span>Obsidian 目录：</span>
-            <span id="step3ObsidianHint" class="mono" style="color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:340px;">未配置</span>
-            <button class="ghost-btn" type="button" style="font-size:12px; padding:3px 10px;" onclick="openSettingsModal('storage')">去设置</button>
-          </div>
-          <button class="primary-btn" id="renderBtn" onclick="renderReport()">校验并生成报告</button>
+      <div class="render-input-panel" id="renderInputPanel">
+        <div class="render-collapsed-bar">
+          <span>✓ JSON 源数据已校验并渲染为下方分镜报告</span>
+          <button type="button" class="ghost-btn" style="padding:4px 12px; font-size:12px;"
+            onclick="toggleJsonPanel(false)">展开重新粘贴 / 修改</button>
         </div>
-        <div id="renderStatus" style="margin-top:10px; font-size:13px; color:var(--ink-muted);"></div>
+        <div class="render-input-body">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+            <label class="field-label" for="jsonInput" style="margin:0;">粘贴 AI Studio 返回的 JSON 内容</label>
+            <button type="button" class="ghost-btn" style="padding:2px 10px; font-size:12px;"
+              onclick="clearJsonInput()">清空</button>
+          </div>
+          <textarea id="jsonInput" class="textarea-input mono" rows="7"
+            placeholder='{"schema_version": "1.0.0", ...}（支持 Cmd/Ctrl + Enter 快捷校验）'></textarea>
+          <div class="render-controls" style="justify-content:space-between; align-items:center;">
+            <div style="display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--ink-muted); min-width:0;">
+              <span>Obsidian 目录：</span>
+              <span id="step3ObsidianHint" class="mono" style="color:var(--ink); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:340px;">未配置</span>
+              <button class="ghost-btn" type="button" style="font-size:12px; padding:3px 10px;" onclick="openSettingsModal('storage')">去设置</button>
+            </div>
+            <button class="primary-btn" id="renderBtn" onclick="renderReport()">校验并生成报告</button>
+          </div>
+          <div id="renderStatus" style="margin-top:10px; font-size:13px; color:var(--ink-muted);"></div>
+        </div>
       </div>
 
       <div id="reportContainer" style="display:none;">
@@ -1652,19 +1901,26 @@
 
         <div
           style="display:flex; justify-content:space-between; align-items:center; margin-top:44px; margin-bottom:18px; flex-wrap:wrap; gap:12px;">
-          <h3 class="section-heading serif" style="margin:0;">逐场分镜拆解明细</h3>
-          <select id="shotFilter" class="text-input" style="width:auto; padding:6px 12px; font-size:13px;"
-            onchange="filterShots()">
-            <option value="ALL">全部景别</option>
-            <option value="ECU">ECU 大特写</option>
-            <option value="CU">CU 特写</option>
-            <option value="MCU">MCU 中近景</option>
-            <option value="MS">MS 中景</option>
-            <option value="MLS">MLS 中全景</option>
-            <option value="LS">LS 全景</option>
-            <option value="ELS">ELS 远景</option>
-            <option value="GFX">GFX 图形动效</option>
-          </select>
+          <div style="display:flex; align-items:baseline; gap:12px;">
+            <h3 class="section-heading serif" style="margin:0;">逐场分镜拆解明细</h3>
+            <span id="shotFilterCount" class="mono" style="font-size:12px; color:var(--ink-muted);"></span>
+          </div>
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+            <input id="shotSearchInput" class="text-input" type="search" placeholder="搜索画面、台词、转场或剪辑意图..."
+              style="width:240px; padding:6px 12px; font-size:13px;" oninput="filterShots()" />
+            <select id="shotFilter" class="text-input" style="width:auto; padding:6px 12px; font-size:13px;"
+              onchange="filterShots()">
+              <option value="ALL">全部景别</option>
+              <option value="ECU">ECU 大特写</option>
+              <option value="CU">CU 特写</option>
+              <option value="MCU">MCU 中近景</option>
+              <option value="MS">MS 中景</option>
+              <option value="MLS">MLS 中全景</option>
+              <option value="LS">LS 全景</option>
+              <option value="ELS">ELS 远景</option>
+              <option value="GFX">GFX 图形动效</option>
+            </select>
+          </div>
         </div>
         <div class="shot-table-wrap">
           <table class="shot-table">
@@ -1700,12 +1956,18 @@
           <div class="render-input-panel" style="margin-bottom:28px;">
             <div
               style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:8px; flex-wrap:wrap;">
-              <span class="field-label" style="margin:0;">1. 选择要参与分析的分镜报告（可多选）</span>
-              <div style="display:flex; gap:6px; align-items:center;">
+              <div style="display:flex; align-items:center; gap:8px;">
+                <span class="field-label" style="margin:0;">1. 选择要参与分析的分镜报告（可多选）</span>
+                <span id="distillSelectedBadge" class="mono"
+                  style="font-size:11.5px; padding:2px 8px; border-radius:999px; border:1px solid var(--border); color:var(--accent);">已选 0 份</span>
+              </div>
+              <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                <input id="distillReportSearch" class="text-input" type="search" placeholder="搜索报告标题/博主..."
+                  style="width:170px; padding:4px 10px; font-size:12px;" oninput="renderDistillFilterAndList()" />
                 <button class="ghost-btn" style="padding:4px 10px; font-size:12px;"
                   onclick="selectAllFilteredDistill(true)">全选当前</button>
                 <button class="ghost-btn" style="padding:4px 10px; font-size:12px;"
-                  onclick="selectAllFilteredDistill(false)">清空</button>
+                  onclick="clearAllDistillSelection()">清空全部</button>
                 <button class="ghost-btn" style="padding:4px 10px; font-size:12px;"
                   onclick="loadDistillReportList()">刷新列表</button>
               </div>
@@ -1734,7 +1996,7 @@
               </button>
             </div>
 
-            <div style="display:grid; grid-template-columns: 1fr 2fr; gap:12px; margin-bottom:16px;">
+            <div class="form-grid-1-2" style="margin-bottom:16px;">
               <div>
                 <label class="field-label" for="creatorNameInput">博主名称（可选）</label>
                 <input id="creatorNameInput" class="text-input" type="text" placeholder="如：Johnny Harris" />
@@ -1742,13 +2004,12 @@
               <div>
                 <label class="field-label" for="customInstructionInput">补充要求（可选）</label>
                 <input id="customInstructionInput" class="text-input" type="text"
-                  placeholder="如：重点分析他的开篇 15 秒转场与 BGM 配合" />
+                  placeholder="如：重点分析他的开篇 15 秒转场与 BGM 配合（按 Enter 开始）" />
               </div>
             </div>
 
             <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap;">
-              <span id="distillStatus" style="font-size:13px; color:var(--ink-muted);">使用右上角「模型设置」中配置的大模型（默认
-                DeepSeek）</span>
+              <span id="distillStatus" style="font-size:13px; color:var(--ink-muted);">使用右上角「设置」中配置的大模型（默认 DeepSeek）</span>
               <button class="primary-btn" id="distillBtn" onclick="runDistill()">开始深度蒸馏</button>
             </div>
           </div>
@@ -1787,7 +2048,6 @@
               3. 勾选多位博主的报告，用「跨博主融合 SOP」提炼属于你自己的拍摄与剪辑手册。
             </div>
           </div>
-          <button class="ghost-btn" onclick="openSettingsModal()">配置 DeepSeek / 大模型 API</button>
         </aside>
       </div>
     </section>
@@ -1802,7 +2062,7 @@
           <span style="font-size:13px; font-weight:600; color:var(--ink);">历史实拍脚本（点击一键回显 / 导出 Excel）</span>
           <button class="ghost-btn" style="font-size:11px; padding:3px 10px;" onclick="loadScriptHistory()">刷新</button>
         </div>
-        <div id="ssHistoryList" style="display:flex; flex-wrap:wrap; gap:8px;">
+        <div id="ssHistoryList" style="display:flex; flex-wrap:wrap; gap:8px; max-height:112px; overflow-y:auto;">
           <div style="font-size:12px; color:var(--ink-muted);">加载中…</div>
         </div>
       </div>
@@ -1810,7 +2070,7 @@
       <div class="workspace-grid">
         <div>
           <div class="card" style="padding:28px;">
-            <div class="form-grid-2-1-1" style="gap:14px; margin-bottom:18px;">
+            <div class="form-grid-3-1" style="gap:14px; margin-bottom:14px;">
               <div>
                 <label class="field-label" for="ssTopicInput">本次拍摄主题 *</label>
                 <input id="ssTopicInput" class="text-input" type="text" placeholder="如：周末 48 小时首尔暴走 Vlog"
@@ -1820,13 +2080,18 @@
                 <label class="field-label" for="ssDurationInput">目标成片时长（秒）</label>
                 <input id="ssDurationInput" class="text-input" type="number" min="15" max="1800" value="180" />
               </div>
+            </div>
+
+            <div class="form-grid-2" style="gap:14px; margin-bottom:18px;">
               <div>
                 <label class="field-label" for="ssCreatorSelect">参考博主风格（自动联动报告与圣经）</label>
                 <select id="ssCreatorSelect" class="text-input" onchange="onScriptCreatorChange()">
                   <option value="__custom__">自定义 / 手动输入</option>
                 </select>
-                <input id="ssCreatorInput" class="text-input" type="text" placeholder="输入自定义博主名，如：影视飓风"
-                  style="margin-top:6px;" />
+              </div>
+              <div>
+                <label class="field-label" for="ssCreatorInput">自定义博主名（选“自定义”时填写）</label>
+                <input id="ssCreatorInput" class="text-input" type="text" placeholder="输入自定义博主名，如：影视飓风" />
               </div>
             </div>
 
@@ -1839,7 +2104,7 @@
               <div id="ssLocationsContainer" style="display:flex; flex-direction:column; gap:8px;"></div>
             </div>
 
-            <div class="form-grid-3" style="gap:14px; margin-bottom:18px;">
+            <div class="form-grid-2" style="gap:14px; margin-bottom:18px;">
               <div>
                 <label class="field-label" for="ssCrewSelect">拍摄人数模式</label>
                 <select id="ssCrewSelect" class="text-input">
@@ -1853,25 +2118,30 @@
                 <input id="ssGearInput" class="text-input" type="text" value="phone, pocket3, mic"
                   placeholder="phone, pocket3, camera, drone" />
               </div>
-              <div>
-                <label class="field-label" for="ssWeatherInput">已知天气预报（可选）</label>
-                <input id="ssWeatherInput" class="text-input" type="text" placeholder="如：晴转多云，傍晚微风（留空按最佳推荐）" />
-              </div>
             </div>
 
-            <div class="form-grid-2" style="gap:14px; margin-bottom:18px;">
-              <div>
-                <label class="field-label" for="ssForbiddenInput">明确禁止项（逗号分隔，可选）</label>
-                <input id="ssForbiddenInput" class="text-input" type="text" placeholder="如：航拍, 陌生人正脸特写" />
-              </div>
-              <div style="display:flex; align-items:flex-end; padding-bottom:6px;">
-                <label
-                  style="display:flex; align-items:center; gap:8px; font-size:13px; color:var(--ink); cursor:pointer;">
+            <details class="advanced-options" style="margin:0 0 18px;">
+              <summary>
+                <span id="ssAdvancedSummaryText">可选拍摄约束（真人出镜口播 · 默认天气与无禁止项）</span>
+                <span class="adv-chevron" aria-hidden="true">▾</span>
+              </summary>
+              <div class="advanced-options-body">
+                <div class="form-grid-2" style="gap:12px; margin-top:10px;">
+                  <div>
+                    <label class="field-label" for="ssWeatherInput">已知天气预报（可选）</label>
+                    <input id="ssWeatherInput" class="text-input" type="text" placeholder="如：晴转多云，傍晚微风（留空按最佳推荐）" />
+                  </div>
+                  <div>
+                    <label class="field-label" for="ssForbiddenInput">明确禁止项（逗号分隔，可选）</label>
+                    <input id="ssForbiddenInput" class="text-input" type="text" placeholder="如：航拍, 陌生人正脸特写" />
+                  </div>
+                </div>
+                <label class="checkbox-label" style="color:var(--ink);">
                   <input id="ssTalkingCheck" type="checkbox" checked />
                   需要真人出镜口播（取消则为纯旁白 + 空镜）
                 </label>
               </div>
-            </div>
+            </details>
 
             <div style="margin-bottom:18px;">
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
@@ -1939,7 +2209,6 @@
               3. <b>影视飓风级心法</b>：区分「必拍骨架 / 弹性补拍」，附带 5 秒必录声音清单、帧率与成对转场提醒。
             </div>
           </div>
-          <button class="ghost-btn" onclick="openSettingsModal()">配置 DeepSeek / 大模型 API</button>
         </aside>
       </div>
     </section>
@@ -2030,7 +2299,7 @@
             <button class="ghost-btn" style="font-size:12px; padding:4px 10px;" onclick="loadDramaEpisodes()">刷新</button>
           </div>
         </div>
-        <div id="dsEpisodeList" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(250px, 1fr)); align-content:start; gap:10px; height:196px; overflow-y:auto; padding-right:4px;">
+        <div id="dsEpisodeList" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(250px, 1fr)); align-content:start; gap:10px; min-height:72px; max-height:196px; overflow-y:auto; padding-right:4px;">
           <div style="font-size:12px; color:var(--ink-muted);">选择项目后显示分集记录</div>
         </div>
       </div>
@@ -2137,7 +2406,7 @@
           <!-- Pane 2: Rendered Drama Storyboard Result -->
           <div id="dsPane_result" style="display:none;">
           <div id="dsResultEmptyHint" class="card" style="padding:36px 24px; text-align:center; color:var(--ink-muted); font-size:13.5px;">
-            请先在左侧「📝 1. 剧本与生成」生成导演分镜，或在右侧点击任意已保存的分集查看。
+            请先在「📝 1. 剧本与生成」生成导演分镜，或在上方「本项目分集与版本记录」中点击任意已保存的分集查看。
           </div>
           <div id="dsResultBox" style="display:none;">
             <div
@@ -2149,9 +2418,9 @@
               </div>
             </div>
 
-            <!-- 导演 / 演员 双视图切换 + 双独立导出入口（吸顶固定） -->
+            <!-- 导演 / 演员 双视图切换 + 双独立导出入口（吸顶固定，避开 60px 顶栏） -->
             <div
-              style="position:sticky; top:8px; z-index:20; display:flex; flex-direction:column; gap:10px; padding:12px 14px; margin-bottom:16px; border:1px solid var(--border); border-radius:12px; background:var(--surface, #fff); box-shadow:0 4px 16px rgba(0,0,0,0.06);">
+              style="position:sticky; top:68px; z-index:20; display:flex; flex-direction:column; gap:10px; padding:12px 14px; margin-bottom:16px; border:1px solid var(--border); border-radius:12px; background:var(--surface, #fff); box-shadow:0 4px 16px rgba(0,0,0,0.06);">
               <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
                 <div style="display:flex; gap:8px; flex-wrap:wrap;">
                   <button class="primary-btn" id="dsTabDirector" style="font-size:13px; padding:6px 14px;"
@@ -2459,8 +2728,13 @@
   </div>
 
   <!-- Lightbox -->
-  <div class="lightbox" id="lightbox" onclick="this.classList.remove('open')">
-    <img id="lightboxImg" src="" alt="Storyboard Grid Preview" />
+  <div class="lightbox" id="lightbox" onclick="closeLightbox()">
+    <button type="button" class="lightbox-nav prev" id="lightboxPrev" aria-label="上一张"
+      onclick="event.stopPropagation(); stepLightbox(-1)">‹</button>
+    <img id="lightboxImg" src="" alt="Storyboard Grid Preview" onclick="event.stopPropagation()" />
+    <button type="button" class="lightbox-nav next" id="lightboxNext" aria-label="下一张"
+      onclick="event.stopPropagation(); stepLightbox(1)">›</button>
+    <div class="lightbox-counter mono" id="lightboxCounter"></div>
   </div>
 
   <!-- Enlarged Interactive Pacing Chart Modal -->
