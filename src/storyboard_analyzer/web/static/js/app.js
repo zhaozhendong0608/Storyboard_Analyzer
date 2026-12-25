@@ -1658,9 +1658,24 @@
 
     async function loadUserAuthBadge() {
       if (window.FMAuth) {
-        await FMAuth.refresh();
+        const st = await FMAuth.refresh();
         FMAuth.renderHeader("wsGlobalHeader", "workspace");
+        const banner = document.getElementById("wsCoCreateBanner");
+        if (banner && st.authenticated && st.user && !st.user.hide_workspace_invite) {
+          banner.style.display = "flex";
+        }
       }
+    }
+
+    async function dismissWorkspaceCoCreateBanner() {
+      const banner = document.getElementById("wsCoCreateBanner");
+      if (banner) banner.style.display = "none";
+      await fetch("/api/auth/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ hide_workspace_invite: true }),
+      }).catch(() => {});
     }
 
     document.addEventListener("DOMContentLoaded", () => {

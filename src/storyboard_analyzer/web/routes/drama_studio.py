@@ -1065,6 +1065,10 @@ def _record_invite_usage(
 
 @router.post("/api/drama/generate/stream")
 def generate_drama_stream_endpoint(req: DramaEpisodeGenerateRequest, request: Request) -> StreamingResponse:
+    import secrets
+    from .auth import release_for_ai_task, reserve_for_ai_task, settle_for_ai_task
+
+    _enforce_project_access(request, req.project_id)
     invite_code = _check_invite_quota(request)
     project = _load_project(req.project_id)
     prev_eps = _load_previous_episodes(req.project_id, req.previous_episode_files)
@@ -1079,6 +1083,9 @@ def generate_drama_stream_endpoint(req: DramaEpisodeGenerateRequest, request: Re
             status_code=400,
             detail="未配置大模型 API Key，请先点击右上角「模型设置」填写或使用零 API 复制 Prompt。",
         )
+
+    task_key = f"drama_gen:{req.project_id}:{secrets.token_hex(8)}"
+    credit_uid = reserve_for_ai_task(request, task_key, f"剧情分镜生成:{project.name}")
 
     sys_p, user_p = build_drama_storyboard_prompt(
         project=project,
@@ -1127,47 +1134,54 @@ def generate_drama_stream_endpoint(req: DramaEpisodeGenerateRequest, request: Re
         )
         full_chunks: list[str] = []
         usage_info: dict[str, Any] | None = None
+        settled = False
         try:
-            with urllib.request.urlopen(http_req, timeout=240) as resp:
-                for raw_line in resp:
-                    line = raw_line.decode("utf-8", errors="ignore").strip()
-                    if not line.startswith("data:"):
-                        continue
-                    data_str = line[5:].strip()
-                    if data_str == "[DONE]":
-                        break
-                    try:
-                        chunk = json.loads(data_str)
-                        if chunk.get("usage"):
-                            usage_info = chunk["usage"]
-                        delta = (chunk.get("choices") or [{}])[0].get("delta") or {}
-                        text = delta.get("content") or ""
-                        if text:
-                            full_chunks.append(text)
-                            yield _sse_event("chunk", {"text": text})
-                    except Exception:
-                        continue
-        except urllib.error.HTTPError as exc:
-            err_body = exc.read().decode("utf-8", errors="ignore")[:300]
-            yield _sse_event("error", {"detail": f"模型接口报错 ({exc.code}): {err_body}"})
-            return
-        except Exception as exc:
-            yield _sse_event("error", {"detail": f"流式生成中断: {exc}"})
-            return
+            try:
+                with urllib.request.urlopen(http_req, timeout=240) as resp:
+                    for raw_line in resp:
+                        line = raw_line.decode("utf-8", errors="ignore").strip()
+                        if not line.startswith("data:"):
+                            continue
+                        data_str = line[5:].strip()
+                        if data_str == "[DONE]":
+                            break
+                        try:
+                            chunk = json.loads(data_str)
+                            if chunk.get("usage"):
+                                usage_info = chunk["usage"]
+                            delta = (chunk.get("choices") or [{}])[0].get("delta") or {}
+                            text = delta.get("content") or ""
+                            if text:
+                                full_chunks.append(text)
+                                yield _sse_event("chunk", {"text": text})
+                        except Exception:
+                            continue
+            except urllib.error.HTTPError as exc:
+                err_body = exc.read().decode("utf-8", errors="ignore")[:300]
+                yield _sse_event("error", {"detail": f"模型接口报错 ({exc.code}): {err_body}"})
+                return
+            except Exception as exc:
+                yield _sse_event("error", {"detail": f"流式生成中断: {exc}"})
+                return
 
-        raw_out = "".join(full_chunks)
-        _record_invite_usage(invite_code, "drama_storyboard", model, usage_info, sys_p + user_p, raw_out)
-        try:
-            plan, warnings = parse_and_validate_drama_plan(raw_out)
-            md = render_drama_plan_markdown(plan, project.name, ep_lbl, warnings)
-            saved = _save_episode_version(project, req, plan, md)
-            saved["warnings"] = warnings
-            yield _sse_event("done", saved)
-        except Exception as exc:
-            yield _sse_event(
-                "error",
-                {"detail": f"生成完成但 JSON 校验失败: {exc}。可复制原始内容排查。"},
-            )
+            raw_out = "".join(full_chunks)
+            _record_invite_usage(invite_code, "drama_storyboard", model, usage_info, sys_p + user_p, raw_out)
+            try:
+                plan, warnings = parse_and_validate_drama_plan(raw_out)
+                md = render_drama_plan_markdown(plan, project.name, ep_lbl, warnings)
+                saved = _save_episode_version(project, req, plan, md)
+                saved["warnings"] = warnings
+                settle_for_ai_task(credit_uid, task_key, f"剧情分镜生成完成:{project.name}")
+                settled = True
+                yield _sse_event("done", saved)
+            except Exception as exc:
+                yield _sse_event(
+                    "error",
+                    {"detail": f"生成完成但 JSON 校验失败: {exc}。可复制原始内容排查。"},
+                )
+        finally:
+            if not settled:
+                release_for_ai_task(credit_uid, task_key, f"剧情分镜生成未完成退回:{project.name}")
 
     return StreamingResponse(_stream(), media_type="text/event-stream")
 

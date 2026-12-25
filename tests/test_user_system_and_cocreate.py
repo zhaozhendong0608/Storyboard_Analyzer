@@ -166,12 +166,16 @@ class TestUserSystemAndCoCreate(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.admin_user_action(ua["id"], "send_interview_invite", "重复邀请", admin)
 
-        # C06 & C07: Phase 2 default OFF; when ON, publish separate sanitized summary & withdraw cleanly
+        # C06 & C07: Phase 2 default OFF; when ON, publish separate sanitized summary (pending moderation!) & withdraw cleanly
         with self.assertRaises(PermissionError):
             self.store.list_public_ideas(ub["id"])
         self.store.update_config({"phase2_public_forum_enabled": True}, admin, "隔离测试开启二期")
         self.store.add_comment(idea["id"], ua["id"], "私密敏感追问内容")
         pub = self.store.publish_public_summary(idea["id"], ua["id"], "公开摘要标题", "脱敏后的公开需求描述")
+        # P1-19: pending moderation -> B cannot see until admin approves
+        with self.assertRaises(PermissionError):
+            self.store.get_idea(pub["id"], viewer_id=ub["id"], is_admin=False)
+        self.store.approve_public_idea(pub["id"], admin, "approved")
         b_pub = self.store.get_idea(pub["id"], viewer_id=ub["id"], is_admin=False)
         self.assertEqual(len(b_pub["comments"]), 0, "Private comments must never leak to public summary")
         self.store.toggle_vote(pub["id"], ub["id"])
@@ -183,6 +187,57 @@ class TestUserSystemAndCoCreate(unittest.TestCase):
         self.store.update_config({"phase2_public_forum_enabled": False}, admin, "恢复默认关闭")
         with self.assertRaises(PermissionError):
             self.store.list_public_ideas(ub["id"])
+
+    def test_P0_P1_regressions_6_cases(self) -> None:
+        from storyboard_analyzer.user_store import today_str
+
+        admin, _, _ = self.store.register_user("ops_reg", "AdminPass999!", agreed_terms=True, role="admin")
+        ua, _, _ = self.store.register_user("reg_a", "RegPassA123!", agreed_terms=True)
+        ub, _, _ = self.store.register_user("reg_b", "RegPassB123!", agreed_terms=True)
+
+        # Reg 1 (P0-05): Late settle for released task X must NOT steal task Y's reservation
+        self.store.reserve_credit(ua["id"], "task_x")
+        self.store.release_credit(ua["id"], "task_x")
+        self.store.reserve_credit(ua["id"], "task_y")
+        self.store.settle_credit(ua["id"], "task_x")  # late callback for X -> must be no-op!
+        res_y = self.store.release_credit(ua["id"], "task_y")
+        self.assertEqual(res_y["entitlement"]["free_remaining"], 3)
+        self.assertEqual(res_y["entitlement"]["free_used"], 0)
+        self.assertEqual(res_y["entitlement"]["free_reserved"], 0)
+
+        # Reg 2 (P0-06): Different users with identical task_key must not collide
+        self.store.reserve_credit(ua["id"], "same_key")
+        r_b = self.store.reserve_credit(ub["id"], "same_key")
+        self.assertTrue(r_b["reserved"])
+        self.assertEqual(r_b["entitlement"]["free_reserved"], 1)
+
+        # Reg 3 (P0-07): Invalid float config (1.5) must be rejected without corrupting DB
+        with self.assertRaises(ValueError):
+            self.store.update_config({"gift_vip_days": 1.5}, admin, "bad float")
+        self.assertEqual(self.store.get_config()["gift_vip_days"], 7)
+
+        # Reg 4 (P1-10): User follow-up comment re-enters pending_ideas queue
+        idea = self.store.create_idea(ua["id"], "跟进测试", "初始描述", "现场拍摄")
+        self.store.admin_respond_idea(idea["id"], "已采纳", "已收到", "", None, admin)
+        self.assertEqual(self.store.get_ops_overview()["pending_ideas"], 0)
+        self.store.add_comment(idea["id"], ua["id"], "我又补充了一个新场景")
+        self.assertEqual(self.store.get_ops_overview()["pending_ideas"], 1)
+
+        # Reg 5 (P0-08): Internal audit reason must NEVER appear in user invite notification
+        self.store.update_user_profile(ua["id"], allow_interview_invite=True)
+        self.store.admin_user_action(
+            ua["id"],
+            "send_interview_invite",
+            reason="INTERNAL_SECRET_TAG_XYZ",
+            operator=admin,
+            user_message="欢迎参与本周创作者访谈",
+        )
+        notifs = self.store.list_notifications(ua["id"])
+        self.assertTrue(all("INTERNAL_SECRET_TAG_XYZ" not in n["body"] for n in notifs))
+
+        # Reg 6 (P1-24): 1-day gift VIP expires today (not tomorrow)
+        u_after = self.store.admin_user_action(ub["id"], "gift_vip", "1天体验", admin, days=1)
+        self.assertEqual(u_after["entitlement"]["vip_until"], today_str())
 
 
 if __name__ == "__main__":

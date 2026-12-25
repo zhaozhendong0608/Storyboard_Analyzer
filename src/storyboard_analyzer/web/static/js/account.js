@@ -41,7 +41,7 @@
       ? notifications
           .map(
             (n) =>
-              `<p>${n.is_read ? "" : '<span class="chip tag" style="margin-right:6px">未读</span>'}<b>${esc(n.title)}</b><br/><span class="small">${esc(n.body)}</span> <span class="mini muted">${esc(n.created_at)}</span></p>`
+              `<p>${n.is_read ? "" : '<span class="chip tag" style="margin-right:6px">未读</span>'}<b>${esc(n.title)}</b><br/><span class="small">${esc(n.body)}</span> <span class="mini muted">${esc(n.created_at)}</span>${n.target_url ? ` <a class="link" href="${esc(n.target_url)}">查看详情 →</a>` : ""}</p>`
           )
           .join("")
       : `<p class="muted">团队更新你提出的需求进度或权益变动后，消息会出现在这里。</p>`;
@@ -61,7 +61,7 @@
           ? `<div class="spread"><h3>${tierLabel}</h3><span class="chip y">生效中</span></div><p class="small mt">有效期至 ${esc(ent.vip_until)}。剩余免费体验额度（${ent.free_remaining} 次）已保留。</p>`
           : `<div class="spread"><h3>免费体验额度</h3><span class="chip g">一次性发放</span></div><div class="mt"><strong style="font-size:32px">${ent.free_remaining}</strong> / ${ent.free_total} 次可用</div><div class="barline"><i style="width:${pct}%"></i></div><p class="small">仅在真实模型生成成功时扣次；查看样例、历史结果、群码与提建议均不扣次。</p>`
       }</div>` +
-      `<div class="panel"><h3>参与偏好</h3><label class="check"><input type="checkbox" ${u.allow_interview_invite ? "checked" : ""} onchange="ACC.toggleInterview(this.checked)" /><span>允许团队通过站内消息邀请我试用新功能或参加访谈</span></label><p class="mini muted mt">默认关闭，可随时撤回。与入群及 VIP 意向完全独立。</p></div>` +
+      `<div class="panel"><h3>参与偏好</h3><label class="check"><input type="checkbox" ${u.allow_interview_invite ? "checked" : ""} onchange="ACC.toggleInterview(this.checked, this)" /><span>允许团队通过站内消息邀请我试用新功能或参加访谈</span></label><p class="mini muted mt">默认关闭，可随时撤回。与入群及 VIP 意向完全独立。</p></div>` +
       `<div class="panel"><h3>VIP 计划</h3><p class="small mt">${
         ent.is_vip
           ? `当前为${tierLabel}，有效期至 ${esc(ent.vip_until)}。`
@@ -125,15 +125,26 @@
     FMAuth.showRecoveryModal(FMAuth.getState().user.username, data.recovery_code, false, false);
   }
 
-  async function toggleInterview(allow) {
-    await fetch("/api/auth/profile", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      credentials: "same-origin",
-      body: JSON.stringify({ allow_interview_invite: allow }),
-    });
-    await FMAuth.refresh();
-    FMAuth.snack(allow ? "已开启站内访谈/内测邀请" : "已撤回站内邀请授权");
+  async function toggleInterview(allow, checkboxEl) {
+    try {
+      const res = await fetch("/api/auth/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ allow_interview_invite: allow }),
+      });
+      if (!res.ok) {
+        if (checkboxEl) checkboxEl.checked = !allow;
+        const data = await res.json().catch(() => ({}));
+        FMAuth.snack(data.detail || "保存失败，请重新登录后重试");
+        return;
+      }
+      await FMAuth.refresh();
+      FMAuth.snack(allow ? "已开启站内访谈/内测邀请" : "已撤回站内邀请授权");
+    } catch (_) {
+      if (checkboxEl) checkboxEl.checked = !allow;
+      FMAuth.snack("网络异常，设置未保存");
+    }
   }
 
   function openVipIntent() {
@@ -150,24 +161,34 @@
 
   async function saveVipIntent(intent) {
     const reason = intent ? document.getElementById("vipReason").value : "";
-    await fetch("/api/auth/vip-intent", {
+    const res = await fetch("/api/auth/vip-intent", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "same-origin",
       body: JSON.stringify({ intent, reason }),
     });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      const errEl = document.getElementById("accErr");
+      if (errEl) errEl.textContent = data.detail || "保存失败，请重试";
+      return;
+    }
     modal().close();
     await init();
     FMAuth.snack(intent ? "已记录 VIP 意向（不产生费用）" : "已撤回 VIP 意向");
   }
 
   async function markAllRead() {
-    await fetch("/api/auth/notifications/read", {
+    const res = await fetch("/api/auth/notifications/read", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "same-origin",
       body: JSON.stringify({}),
     });
+    if (!res.ok) {
+      FMAuth.snack("标记已读失败，请重试");
+      return;
+    }
     await init();
     FMAuth.snack("已全部标为已读");
   }

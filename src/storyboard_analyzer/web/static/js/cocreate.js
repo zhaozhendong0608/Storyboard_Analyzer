@@ -32,6 +32,9 @@
     await loadOverview();
     if (window.location.hash === "#group") {
       openGroupQR();
+    } else {
+      const m = (window.location.hash || "").match(/^#idea-(\d+)$/);
+      if (m) openIdea(Number(m[1]));
     }
   }
 
@@ -232,8 +235,8 @@
         esc(g.name),
         `<p class="small">只讨论创作方法和产品需求。请勿在群内发送账号密码、恢复码、客户资料或未授权剧本。</p>` +
           `<div class="center mt"><img class="qr" src="${qrUrl}" alt="共创群二维码" /><p class="mini muted">展示有效期至 ${esc(g.expires_at)} · 手机可长按保存图片后在群应用内识别</p></div>` +
-          `<label class="check"><input type="checkbox" ${g.my_group_status === 2 ? "checked" : ""} onchange="CC.selfReportGroup(this.checked)" /><span>我已加入群聊（自愿标记，可随时取消）</span></label>` +
-          `<button class="link mt" id="qrInvalidBtn" onclick="CC.reportInvalidQR()">二维码失效？反馈给管理员</button>` +
+          `<label class="check"><input type="checkbox" ${g.my_group_status === 2 ? "checked" : ""} onchange="CC.selfReportGroup(this.checked, this)" /><span>我已加入群聊（自愿标记，可随时取消）</span></label>` +
+          `<button class="link mt" id="qrInvalidBtn" onclick="CC.reportInvalidQR(${g.version})">二维码失效？反馈给管理员</button>` +
           `<p class="mini muted mt">打开群码不会把账号资料发送到群里，系统不自动判断外部入群状态。</p>`
       );
     } else {
@@ -245,21 +248,35 @@
     }
   }
 
-  async function selfReportGroup(joined) {
-    await fetch("/api/cocreate/group/self-report", {
+  async function selfReportGroup(joined, checkboxEl) {
+    const res = await fetch("/api/cocreate/group/self-report", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "same-origin",
       body: JSON.stringify({ joined }),
     });
+    if (!res.ok) {
+      if (checkboxEl) checkboxEl.checked = !joined;
+      FMAuth.snack("保存失败，请重试");
+      return;
+    }
     await FMAuth.refresh();
     render();
     FMAuth.snack(joined ? "已自愿标记加入" : "已撤回入群标记");
   }
 
-  async function reportInvalidQR() {
+  async function reportInvalidQR(version) {
     const btn = document.getElementById("qrInvalidBtn");
-    await fetch("/api/cocreate/group/report-invalid", { method: "POST", credentials: "same-origin" });
+    const res = await fetch("/api/cocreate/group/report-invalid", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({ group_version: version }),
+    });
+    if (!res.ok) {
+      FMAuth.snack("反馈失败，请重试");
+      return;
+    }
     if (btn) {
       btn.textContent = "已反馈给管理员";
       btn.disabled = true;

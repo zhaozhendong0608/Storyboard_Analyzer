@@ -81,6 +81,28 @@ def require_admin_user(request: Request) -> dict[str, Any]:
     return user
 
 
+def reserve_for_ai_task(request: Request, task_key: str, reason: str) -> int | None:
+    """Reserve 1 credit if an authenticated user is making a real AI call. Returns user_id or None."""
+    user = get_current_user_optional(request)
+    if not user:
+        return None
+    try:
+        get_user_store().reserve_credit(user["id"], task_key, reason=reason)
+    except PermissionError as exc:
+        raise HTTPException(status_code=402, detail=str(exc))
+    return int(user["id"])
+
+
+def settle_for_ai_task(user_id: int | None, task_key: str, reason: str = "生成完成结算") -> None:
+    if user_id is not None:
+        get_user_store().settle_credit(user_id, task_key, reason=reason)
+
+
+def release_for_ai_task(user_id: int | None, task_key: str, reason: str = "任务失败或取消退回") -> None:
+    if user_id is not None:
+        get_user_store().release_credit(user_id, task_key, reason=reason)
+
+
 class RegisterRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=24)
     password: str = Field(..., min_length=8, max_length=128)

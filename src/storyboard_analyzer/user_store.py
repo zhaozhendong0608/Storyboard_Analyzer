@@ -215,7 +215,7 @@ class UserStore:
                     CREATE TABLE IF NOT EXISTS credit_ledger (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
                         user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-                        task_key TEXT NOT NULL UNIQUE,
+                        task_key TEXT NOT NULL,
                         action TEXT NOT NULL,
                         delta INTEGER NOT NULL,
                         balance_after INTEGER NOT NULL,
@@ -223,6 +223,20 @@ class UserStore:
                         created_at TEXT NOT NULL
                     );
                     CREATE INDEX IF NOT EXISTS idx_ledger_user ON credit_ledger(user_id);
+
+                    CREATE TABLE IF NOT EXISTS credit_reservations (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        task_key TEXT NOT NULL,
+                        entitlement_id INTEGER REFERENCES entitlements(id) ON DELETE SET NULL,
+                        tier TEXT NOT NULL DEFAULT 'free',
+                        status TEXT NOT NULL DEFAULT 'reserved',
+                        reason TEXT NOT NULL DEFAULT '',
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        UNIQUE(user_id, task_key)
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_resv_user_status ON credit_reservations(user_id, status);
 
                     CREATE TABLE IF NOT EXISTS resource_ownership (
                         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -350,6 +364,16 @@ class UserStore:
                     "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
                     ("001_initial_user_and_cocreate", ts),
                 )
+                # 002 migration: add last_handled_comment_id to cocreate_ideas if missing
+                cols = {r[1] for r in conn.execute("PRAGMA table_info(cocreate_ideas)").fetchall()}
+                if "last_handled_comment_id" not in cols:
+                    conn.execute(
+                        "ALTER TABLE cocreate_ideas ADD COLUMN last_handled_comment_id INTEGER NOT NULL DEFAULT 0"
+                    )
+                conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                    ("002_credit_reservations_and_handled_comment", ts),
+                )
                 for k, v in DEFAULT_CONFIG.items():
                     conn.execute(
                         "INSERT OR IGNORE INTO system_config (key, value, updated_at) VALUES (?, ?, ?)",
@@ -410,17 +434,49 @@ class UserStore:
         }
 
     def update_config(self, updates: dict[str, Any], operator: dict[str, Any], reason: str = "") -> dict[str, Any]:
-        allowed = set(DEFAULT_CONFIG.keys())
+        int_bounds = {
+            "free_credits": (0, 100),
+            "gift_vip_days": (1, 365),
+            "qr_max_bytes": (102400, 10 * 1024 * 1024),
+        }
+        bool_keys = {
+            "registration_enabled",
+            "cocreate_enabled",
+            "private_feedback_enabled",
+            "phase2_public_forum_enabled",
+        }
+        validated: dict[str, str] = {}
+        for k, v in updates.items():
+            if k in int_bounds:
+                if isinstance(v, bool) or isinstance(v, float):
+                    raise ValueError(f"配置项 {k} 必须为整数")
+                try:
+                    if isinstance(v, str) and not v.strip().lstrip("-").isdigit():
+                        raise ValueError()
+                    iv = int(v)
+                except Exception:
+                    raise ValueError(f"配置项 {k} 必须为合法整数")
+                lo, hi = int_bounds[k]
+                if iv < lo or iv > hi:
+                    raise ValueError(f"配置项 {k} 必须在 {lo} 到 {hi} 之间")
+                validated[k] = str(iv)
+            elif k in bool_keys:
+                if isinstance(v, bool):
+                    validated[k] = "true" if v else "false"
+                elif isinstance(v, str) and v.strip().lower() in ("true", "false"):
+                    validated[k] = v.strip().lower()
+                else:
+                    raise ValueError(f"配置项 {k} 必须为布尔值")
+            else:
+                raise ValueError(f"不支持的配置项: {k}")
+
         before = self.get_config()
         ts = now_iso()
         with self._lock:
             conn = self._connect()
             try:
                 conn.execute("BEGIN IMMEDIATE")
-                for k, v in updates.items():
-                    if k not in allowed:
-                        continue
-                    val_str = "true" if v is True else ("false" if v is False else str(v))
+                for k, val_str in validated.items():
                     conn.execute(
                         "INSERT INTO system_config (key, value, updated_at) VALUES (?, ?, ?) "
                         "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
@@ -848,8 +904,8 @@ class UserStore:
     # Transactional Credit Reservation / Settlement / Release
     # ------------------------------------------------------------------
     def reserve_credit(self, user_id: int, task_key: str, reason: str = "创作生成") -> dict[str, Any]:
-        """Atomically reserve 1 credit for a generation task (idempotent by task_key).
-        Active VIP users pass without deducting free_trial credits.
+        """Atomically reserve 1 credit bound to (user_id, task_key, entitlement_id).
+        Active VIP / Admin users record a non-deducting reservation for accurate activation tracking.
         """
         ts = now_iso()
         with self._lock:
@@ -861,19 +917,27 @@ class UserStore:
                     conn.execute("ROLLBACK")
                     raise PermissionError("账号不可用")
                 ent = self._entitlement_summary(conn, user_id)
-                if u["role"] == "admin" or ent.get("is_unlimited"):
-                    conn.execute("COMMIT")
-                    return {"reserved": False, "unlimited": True, "entitlement": ent}
-                if ent["is_vip"]:
-                    conn.execute("COMMIT")
-                    return {"reserved": False, "vip": True, "entitlement": ent}
-                # Idempotency check
                 existing = conn.execute(
-                    "SELECT * FROM credit_ledger WHERE task_key = ?", (f"reserve:{task_key}",)
+                    "SELECT * FROM credit_reservations WHERE user_id = ? AND task_key = ?",
+                    (user_id, task_key),
                 ).fetchone()
                 if existing:
                     conn.execute("COMMIT")
-                    return {"reserved": True, "idempotent": True, "entitlement": ent}
+                    return {
+                        "reserved": existing["status"] == "reserved",
+                        "idempotent": True,
+                        "status": existing["status"],
+                        "entitlement": ent,
+                    }
+                if u["role"] == "admin" or ent.get("is_unlimited") or ent["is_vip"]:
+                    tier = "admin" if (u["role"] == "admin" or ent.get("is_unlimited")) else ent["tier"]
+                    conn.execute(
+                        "INSERT INTO credit_reservations (user_id, task_key, entitlement_id, tier, status, reason, created_at, updated_at) "
+                        "VALUES (?, ?, NULL, ?, 'reserved', ?, ?, ?)",
+                        (user_id, task_key, tier, reason, ts, ts),
+                    )
+                    conn.execute("COMMIT")
+                    return {"reserved": False, "vip": ent["is_vip"], "unlimited": tier == "admin", "entitlement": ent}
                 if ent["free_remaining"] < 1:
                     conn.execute("ROLLBACK")
                     raise PermissionError("免费体验次数已用完，仍可查看历史结果或在共创空间反馈需求")
@@ -889,11 +953,16 @@ class UserStore:
                     "UPDATE entitlements SET reserved_credits = reserved_credits + 1, updated_at = ? WHERE id = ?",
                     (ts, row["id"]),
                 )
+                conn.execute(
+                    "INSERT INTO credit_reservations (user_id, task_key, entitlement_id, tier, status, reason, created_at, updated_at) "
+                    "VALUES (?, ?, ?, 'free', 'reserved', ?, ?, ?)",
+                    (user_id, task_key, row["id"], reason, ts, ts),
+                )
                 new_ent = self._entitlement_summary(conn, user_id)
                 conn.execute(
                     "INSERT INTO credit_ledger (user_id, task_key, action, delta, balance_after, reason, created_at) "
                     "VALUES (?, ?, 'reserve', -1, ?, ?, ?)",
-                    (user_id, f"reserve:{task_key}", new_ent["free_remaining"], reason, ts),
+                    (user_id, f"u{user_id}:reserve:{task_key}", new_ent["free_remaining"], reason, ts),
                 )
                 conn.execute("COMMIT")
                 return {"reserved": True, "vip": False, "entitlement": new_ent}
@@ -907,34 +976,41 @@ class UserStore:
                 conn.close()
 
     def settle_credit(self, user_id: int, task_key: str, reason: str = "生成完成结算") -> dict[str, Any]:
-        """Settle a previously reserved credit (idempotent)."""
+        """One-way state transition: reserved -> settled on the exact bound entitlement_id.
+        Late settle callbacks for already-released tasks are safely ignored (no-op).
+        """
         ts = now_iso()
         with self._lock:
             conn = self._connect()
             try:
                 conn.execute("BEGIN IMMEDIATE")
-                if conn.execute("SELECT 1 FROM credit_ledger WHERE task_key = ?", (f"settle:{task_key}",)).fetchone():
-                    ent = self._entitlement_summary(conn, user_id)
-                    conn.execute("COMMIT")
-                    return {"settled": True, "idempotent": True, "entitlement": ent}
-                if not conn.execute("SELECT 1 FROM credit_ledger WHERE task_key = ?", (f"reserve:{task_key}",)).fetchone():
+                resv = conn.execute(
+                    "SELECT * FROM credit_reservations WHERE user_id = ? AND task_key = ?",
+                    (user_id, task_key),
+                ).fetchone()
+                if not resv:
                     ent = self._entitlement_summary(conn, user_id)
                     conn.execute("COMMIT")
                     return {"settled": False, "entitlement": ent}
-                row = conn.execute(
-                    "SELECT * FROM entitlements WHERE user_id = ? AND kind = 'free_trial' AND reserved_credits >= 1 ORDER BY id ASC LIMIT 1",
-                    (user_id,),
-                ).fetchone()
-                if row:
+                if resv["status"] != "reserved":
+                    ent = self._entitlement_summary(conn, user_id)
+                    conn.execute("COMMIT")
+                    return {"settled": resv["status"] == "settled", "idempotent": True, "status": resv["status"], "entitlement": ent}
+                conn.execute(
+                    "UPDATE credit_reservations SET status = 'settled', updated_at = ? WHERE id = ?",
+                    (ts, resv["id"]),
+                )
+                if resv["entitlement_id"] is not None:
                     conn.execute(
-                        "UPDATE entitlements SET reserved_credits = reserved_credits - 1, used_credits = used_credits + 1, updated_at = ? WHERE id = ?",
-                        (ts, row["id"]),
+                        "UPDATE entitlements SET reserved_credits = MAX(0, reserved_credits - 1), used_credits = used_credits + 1, updated_at = ? "
+                        "WHERE id = ? AND reserved_credits >= 1",
+                        (ts, resv["entitlement_id"]),
                     )
                 ent = self._entitlement_summary(conn, user_id)
                 conn.execute(
                     "INSERT INTO credit_ledger (user_id, task_key, action, delta, balance_after, reason, created_at) "
                     "VALUES (?, ?, 'settle', 0, ?, ?, ?)",
-                    (user_id, f"settle:{task_key}", ent["free_remaining"], reason, ts),
+                    (user_id, f"u{user_id}:settle:{task_key}", ent["free_remaining"], reason, ts),
                 )
                 conn.execute("COMMIT")
                 return {"settled": True, "entitlement": ent}
@@ -948,38 +1024,44 @@ class UserStore:
                 conn.close()
 
     def release_credit(self, user_id: int, task_key: str, reason: str = "任务失败或取消退回") -> dict[str, Any]:
-        """Release a previously reserved credit back to balance (idempotent)."""
+        """One-way state transition: reserved -> released on the exact bound entitlement_id."""
         ts = now_iso()
         with self._lock:
             conn = self._connect()
             try:
                 conn.execute("BEGIN IMMEDIATE")
-                if conn.execute("SELECT 1 FROM credit_ledger WHERE task_key = ?", (f"release:{task_key}",)).fetchone():
-                    ent = self._entitlement_summary(conn, user_id)
-                    conn.execute("COMMIT")
-                    return {"released": True, "idempotent": True, "entitlement": ent}
-                if conn.execute("SELECT 1 FROM credit_ledger WHERE task_key = ?", (f"settle:{task_key}",)).fetchone():
-                    ent = self._entitlement_summary(conn, user_id)
-                    conn.execute("COMMIT")
-                    return {"released": False, "already_settled": True, "entitlement": ent}
-                if not conn.execute("SELECT 1 FROM credit_ledger WHERE task_key = ?", (f"reserve:{task_key}",)).fetchone():
+                resv = conn.execute(
+                    "SELECT * FROM credit_reservations WHERE user_id = ? AND task_key = ?",
+                    (user_id, task_key),
+                ).fetchone()
+                if not resv:
                     ent = self._entitlement_summary(conn, user_id)
                     conn.execute("COMMIT")
                     return {"released": False, "entitlement": ent}
-                row = conn.execute(
-                    "SELECT * FROM entitlements WHERE user_id = ? AND kind = 'free_trial' AND reserved_credits >= 1 ORDER BY id ASC LIMIT 1",
-                    (user_id,),
-                ).fetchone()
-                if row:
+                if resv["status"] != "reserved":
+                    ent = self._entitlement_summary(conn, user_id)
+                    conn.execute("COMMIT")
+                    return {
+                        "released": resv["status"] == "released",
+                        "already_settled": resv["status"] == "settled",
+                        "idempotent": True,
+                        "entitlement": ent,
+                    }
+                conn.execute(
+                    "UPDATE credit_reservations SET status = 'released', updated_at = ? WHERE id = ?",
+                    (ts, resv["id"]),
+                )
+                if resv["entitlement_id"] is not None:
                     conn.execute(
-                        "UPDATE entitlements SET reserved_credits = reserved_credits - 1, updated_at = ? WHERE id = ?",
-                        (ts, row["id"]),
+                        "UPDATE entitlements SET reserved_credits = MAX(0, reserved_credits - 1), updated_at = ? "
+                        "WHERE id = ? AND reserved_credits >= 1",
+                        (ts, resv["entitlement_id"]),
                     )
                 ent = self._entitlement_summary(conn, user_id)
                 conn.execute(
                     "INSERT INTO credit_ledger (user_id, task_key, action, delta, balance_after, reason, created_at) "
                     "VALUES (?, ?, 'release', 1, ?, ?, ?)",
-                    (user_id, f"release:{task_key}", ent["free_remaining"], reason, ts),
+                    (user_id, f"u{user_id}:release:{task_key}", ent["free_remaining"], reason, ts),
                 )
                 conn.execute("COMMIT")
                 return {"released": True, "entitlement": ent}
@@ -1000,11 +1082,29 @@ class UserStore:
         with self._lock:
             conn = self._connect()
             try:
+                conn.execute("BEGIN IMMEDIATE")
+                existing = conn.execute(
+                    "SELECT owner_user_id FROM resource_ownership WHERE resource_type = ? AND resource_key = ?",
+                    (resource_type, resource_key),
+                ).fetchone()
+                if existing:
+                    if existing["owner_user_id"] != owner_user_id:
+                        conn.execute("ROLLBACK")
+                        raise PermissionError("资源归属冲突：该资源已归属其他用户")
+                    conn.execute("COMMIT")
+                    return
                 conn.execute(
-                    "INSERT OR IGNORE INTO resource_ownership (resource_type, resource_key, owner_user_id, created_at) "
+                    "INSERT INTO resource_ownership (resource_type, resource_key, owner_user_id, created_at) "
                     "VALUES (?, ?, ?, ?)",
                     (resource_type, resource_key, owner_user_id, ts),
                 )
+                conn.execute("COMMIT")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
             finally:
                 conn.close()
 
@@ -1422,7 +1522,7 @@ class UserStore:
                     INSERT INTO cocreate_ideas (
                         code, author_id, topic_id, category, title, body, status,
                         is_public, public_summary_of, moderation_status, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, 'approved', ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, 'pending', ?, ?)
                     """,
                     (code, author_id, orig["topic_id"], orig["category"], t, b, orig["status"], orig["id"], ts, ts),
                 )
@@ -1526,8 +1626,26 @@ class UserStore:
             finally:
                 conn.close()
 
-    def record_group_event(self, user_id: int, event_type: str) -> dict[str, Any]:
+    def approve_public_idea(self, idea_id: int, operator: dict[str, Any], status: str = "approved") -> dict[str, Any]:
+        if status not in ("approved", "pending", "hidden"):
+            raise ValueError("无效的审核状态")
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute(
+                    "UPDATE cocreate_ideas SET moderation_status = ?, updated_at = ? WHERE id = ?",
+                    (status, now_iso(), idea_id),
+                )
+            finally:
+                conn.close()
+        self.add_audit_log(
+            operator["id"], operator["username"], "moderate_idea", "idea", str(idea_id), {}, {"moderation_status": status}, "审核公开摘要"
+        )
+        return self.get_idea(idea_id, viewer_id=operator["id"], is_admin=True)
+
+    def record_group_event(self, user_id: int, event_type: str, group_version: int | None = None) -> dict[str, Any]:
         g = self.get_group_config()
+        target_version = int(group_version) if group_version is not None else int(g["version"])
         ts = now_iso()
         with self._lock:
             conn = self._connect()
@@ -1535,13 +1653,13 @@ class UserStore:
                 if event_type == "qr_invalid_report":
                     exists = conn.execute(
                         "SELECT 1 FROM group_events WHERE user_id = ? AND group_version = ? AND event_type = 'qr_invalid_report'",
-                        (user_id, g["version"]),
+                        (user_id, target_version),
                     ).fetchone()
                     if exists:
-                        return {"ok": True, "duplicate": True}
+                        return {"ok": True, "duplicate": True, "group_version": target_version}
                 conn.execute(
                     "INSERT INTO group_events (user_id, group_version, event_type, created_at) VALUES (?, ?, ?, ?)",
-                    (user_id, g["version"], event_type, ts),
+                    (user_id, target_version, event_type, ts),
                 )
                 if event_type == "qr_viewed":
                     conn.execute(
@@ -1558,7 +1676,7 @@ class UserStore:
                         "UPDATE users SET group_status = 1, group_joined_at = '', updated_at = ? WHERE id = ?",
                         (ts, user_id),
                     )
-                return {"ok": True, "duplicate": False}
+                return {"ok": True, "duplicate": False, "group_version": target_version}
             finally:
                 conn.close()
 
@@ -1623,9 +1741,13 @@ class UserStore:
                 gift_vip_cnt = 0
                 paid_vip_cnt = 0
                 disabled_cnt = 0
+                activated_set = {
+                    int(r["user_id"])
+                    for r in conn.execute("SELECT DISTINCT user_id FROM credit_reservations WHERE status = 'settled'").fetchall()
+                }
                 for r in rows:
                     ent = self._entitlement_summary(conn, r["id"])
-                    if ent["free_used"] > 0:
+                    if ent["free_used"] > 0 or r["id"] in activated_set:
                         activated += 1
                     if r["status"] != "active":
                         disabled_cnt += 1
@@ -1637,7 +1759,16 @@ class UserStore:
                     elif r["vip_intent"]:
                         free_vip_intent += 1
                 pending_ideas = conn.execute(
-                    "SELECT COUNT(*) FROM cocreate_ideas WHERE team_reply = '' AND public_summary_of IS NULL"
+                    """
+                    SELECT COUNT(*) FROM cocreate_ideas i
+                    WHERE i.public_summary_of IS NULL AND (
+                        i.team_reply = ''
+                        OR COALESCE((
+                            SELECT MAX(c.id) FROM cocreate_comments c
+                            WHERE c.idea_id = i.id AND c.author_id = i.author_id
+                        ), 0) > i.last_handled_comment_id
+                    )
+                    """
                 ).fetchone()[0]
                 return {
                     "total_users": total_users,
@@ -1700,6 +1831,7 @@ class UserStore:
         reason: str,
         operator: dict[str, Any],
         days: int | None = None,
+        user_message: str = "",
     ) -> dict[str, Any]:
         reason_clean = (reason or "").strip()
         if not reason_clean:
@@ -1745,7 +1877,7 @@ class UserStore:
                         conn.execute("ROLLBACK")
                         raise ValueError("该用户当前为有效付费 VIP，赠送体验不会覆盖付费权益")
                     gift_days = int(days) if days and days > 0 else int(cfg["gift_vip_days"])
-                    exp_date = future_date_str(max(1, gift_days - 1))
+                    exp_date = future_date_str(max(0, gift_days - 1))
                     conn.execute(
                         """
                         INSERT INTO entitlements (
@@ -1795,12 +1927,13 @@ class UserStore:
                         "UPDATE users SET interview_invited_round = ?, updated_at = ? WHERE id = ?",
                         (round_key, ts, target_user_id),
                     )
+                    invite_body = (user_message or "").strip()[:300] or "诚邀你参与 FrameMind 本轮新功能试用与创作者交流。若方便，欢迎前往共创空间留下你的真实使用感受。"
                     conn.execute(
                         """
                         INSERT OR IGNORE INTO notifications (user_id, event_key, kind, title, body, target_url, is_read, created_at)
                         VALUES (?, ?, 'invite', '新功能内测 / 访谈邀请', ?, '/cocreate', 0, ?)
                         """,
-                        (target_user_id, f"interview:{target_user_id}:{round_key}", f"邀请你参与本轮新功能试用与交流：{reason_clean}。若愿意，可在共创空间私密留言。", ts),
+                        (target_user_id, f"interview:{target_user_id}:{round_key}", invite_body, ts),
                     )
                 else:
                     conn.execute("ROLLBACK")
@@ -1842,7 +1975,11 @@ class UserStore:
                     q += " AND category = ?"
                     params.append(category)
                 if pending_only:
-                    q += " AND team_reply = ''"
+                    q += (
+                        " AND (team_reply = '' OR COALESCE(("
+                        "SELECT MAX(c.id) FROM cocreate_comments c WHERE c.idea_id = cocreate_ideas.id AND c.author_id = cocreate_ideas.author_id"
+                        "), 0) > last_handled_comment_id)"
+                    )
                 q += " ORDER BY id DESC"
                 rows = conn.execute(q, params).fetchall()
                 return [self._hydrate_idea(conn, r, 0, True) for r in rows]
@@ -1873,15 +2010,24 @@ class UserStore:
                     conn.execute("ROLLBACK")
                     raise KeyError("需求不存在")
                 new_internal = old["internal_note"] if internal_note is None else internal_note.strip()[:500]
-                if status == old["status"] and reply_clean == old["team_reply"] and new_internal == old["internal_note"]:
+                max_author_comment_id = conn.execute(
+                    "SELECT COALESCE(MAX(id), 0) FROM cocreate_comments WHERE idea_id = ? AND author_id = ?",
+                    (idea_id, old["author_id"]),
+                ).fetchone()[0]
+                if (
+                    status == old["status"]
+                    and reply_clean == old["team_reply"]
+                    and new_internal == old["internal_note"]
+                    and max_author_comment_id <= old["last_handled_comment_id"]
+                ):
                     conn.execute("ROLLBACK")
                     raise ValueError("进度、回复与备注均未发生变化")
                 conn.execute(
                     """
-                    UPDATE cocreate_ideas SET status=?, team_reply=?, internal_note=?, related_idea_id=?, updated_at=?
+                    UPDATE cocreate_ideas SET status=?, team_reply=?, internal_note=?, related_idea_id=?, last_handled_comment_id=?, updated_at=?
                     WHERE id=?
                     """,
-                    (status, reply_clean, new_internal, related_idea_id, ts, idea_id),
+                    (status, reply_clean, new_internal, related_idea_id, max_author_comment_id, ts, idea_id),
                 )
                 conn.execute(
                     """
@@ -1890,8 +2036,8 @@ class UserStore:
                     """,
                     (idea_id, operator["id"], old["status"], status, reply_clean, ts),
                 )
-                # Deduplicated notification to author (and voters if public)
-                event_key = f"idea:{idea_id}:{status}:{sha256_hex(reply_clean)[:12]}"
+                # Deduplicated notification to author (and voters if public), deep-linking to #idea-{id}
+                event_key = f"idea:{idea_id}:{status}:{max_author_comment_id}:{sha256_hex(reply_clean)[:12]}"
                 recipients = {int(old["author_id"])}
                 if old["is_public"]:
                     for v in conn.execute("SELECT user_id FROM cocreate_votes WHERE idea_id = ?", (idea_id,)).fetchall():
@@ -1900,9 +2046,9 @@ class UserStore:
                     conn.execute(
                         """
                         INSERT OR IGNORE INTO notifications (user_id, event_key, kind, title, body, target_url, is_read, created_at)
-                        VALUES (?, ?, 'idea_update', ?, ?, '/cocreate', 0, ?)
+                        VALUES (?, ?, 'idea_update', ?, ?, ?, 0, ?)
                         """,
-                        (ruid, event_key, f"《{old['title']}》· {status}", reply_clean, ts),
+                        (ruid, event_key, f"《{old['title']}》· {status}", reply_clean, f"/cocreate#idea-{idea_id}", ts),
                     )
                 conn.execute("COMMIT")
                 updated = self._hydrate_idea(

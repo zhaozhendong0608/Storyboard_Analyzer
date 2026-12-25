@@ -157,7 +157,7 @@ window.FMAuth = (function () {
     if (!box) return;
     box.innerHTML = box.innerHTML
       ? ""
-      : `<div class="notice mt"><strong>使用与隐私说明（开发草稿 v2026-01）</strong><br/>1. 仅收集用户名、加密后的密码散列及你主动提交的创作/共创内容。<br/>2. 你的个人项目、分镜、剧本与私密建议仅本人可访问，不会在未经授权时公开或转发至任何群聊。<br/>3. 群聊加入、访谈邀请与 VIP 意向均为完全自愿，可随时撤回。</div>`;
+      : `<div class="notice mt"><strong>FrameMind 用户服务协议与隐私说明（v2026-01）</strong><br/>1. 仅收集用户名、不可逆加密后的密码散列及你主动提交的创作与共创内容。<br/>2. 你的个人项目、剧本、分镜与私密建议仅作者本人及获授权处理该需求的团队成员可见，绝不向其他用户泄露或自动转发至群聊。<br/>3. 共创群加入、访谈邀请与 VIP 意向均为完全自愿且彼此独立，可随时撤回。</div>`;
   }
 
   function showRecoveryModal(username, code, isFirst, afterRecover) {
@@ -223,7 +223,12 @@ window.FMAuth = (function () {
       navLinks.push(["ops", "/ops", "运营后台"]);
     }
     const navHtml = `<nav>${navLinks
-      .map(([k, href, label]) => `<a href="${href}" class="${activeKey === k ? "active" : ""}">${label}</a>`)
+      .map(([k, href, label]) => {
+        if (!u && k !== "home") {
+          return `<a href="${href}" class="${activeKey === k ? "active" : ""}" onclick="event.preventDefault();FMAuth.requireOrNavigate('${href}','register')">${label}</a>`;
+        }
+        return `<a href="${href}" class="${activeKey === k ? "active" : ""}">${label}</a>`;
+      })
       .join("")}</nav>`;
     let rightHtml = `<button class="btn" onclick="FMAuth.openAuth('login','/workspace')">登录 / 注册</button>`;
     if (u) {

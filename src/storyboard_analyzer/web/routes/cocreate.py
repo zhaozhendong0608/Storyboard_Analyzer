@@ -35,6 +35,15 @@ class SelfReportGroupRequest(BaseModel):
     joined: bool
 
 
+class ReportInvalidQRRequest(BaseModel):
+    group_version: int | None = None
+
+
+def _require_cocreate_enabled() -> None:
+    if not get_user_store().get_config()["cocreate_enabled"]:
+        raise HTTPException(status_code=403, detail="共创空间当前已暂停开放")
+
+
 @router.get("/cocreate", response_class=HTMLResponse)
 def cocreate_page() -> HTMLResponse:
     return HTMLResponse((STATIC_DIR / "cocreate.html").read_text(encoding="utf-8"))
@@ -90,6 +99,7 @@ def create_idea(req: CreateIdeaRequest, request: Request) -> dict[str, Any]:
 @router.get("/api/cocreate/ideas/{idea_id}")
 def get_idea_detail(idea_id: int, request: Request) -> dict[str, Any]:
     user = require_active_user(request)
+    _require_cocreate_enabled()
     try:
         idea = get_user_store().get_idea(idea_id, viewer_id=user["id"], is_admin=(user["role"] == "admin"))
     except KeyError as exc:
@@ -102,6 +112,7 @@ def get_idea_detail(idea_id: int, request: Request) -> dict[str, Any]:
 @router.post("/api/cocreate/ideas/{idea_id}/comments")
 def add_idea_comment(idea_id: int, req: AddCommentRequest, request: Request) -> dict[str, Any]:
     user = require_active_user(request)
+    _require_cocreate_enabled()
     try:
         idea = get_user_store().add_comment(idea_id, author_id=user["id"], body=req.body, is_admin=(user["role"] == "admin"))
     except KeyError as exc:
@@ -117,6 +128,7 @@ def add_idea_comment(idea_id: int, req: AddCommentRequest, request: Request) -> 
 @router.get("/api/cocreate/group/status")
 def group_status(request: Request) -> dict[str, Any]:
     user = require_active_user(request)
+    _require_cocreate_enabled()
     g = get_user_store().get_group_config()
     return {
         "name": g["name"],
@@ -131,6 +143,7 @@ def group_status(request: Request) -> dict[str, Any]:
 @router.get("/api/cocreate/group/qr")
 def serve_group_qr(request: Request) -> FileResponse:
     user = require_active_user(request)
+    _require_cocreate_enabled()
     store = get_user_store()
     g = store.get_group_config()
     if not g["available"] or not g["image_filename"]:
@@ -138,22 +151,25 @@ def serve_group_qr(request: Request) -> FileResponse:
     img_path = (store.qr_dir / g["image_filename"]).resolve()
     if not img_path.is_file() or not img_path.is_relative_to(store.qr_dir):
         raise HTTPException(status_code=404, detail="群码图片暂不可用")
-    store.record_group_event(user["id"], "qr_viewed")
+    store.record_group_event(user["id"], "qr_viewed", group_version=g["version"])
     return FileResponse(str(img_path), headers={"Cache-Control": "no-store"})
 
 
 @router.post("/api/cocreate/group/self-report")
 def group_self_report(req: SelfReportGroupRequest, request: Request) -> dict[str, Any]:
     user = require_active_user(request)
+    _require_cocreate_enabled()
     store = get_user_store()
     store.record_group_event(user["id"], "joined_marked" if req.joined else "joined_revoked")
     return {"ok": True, "group_status": 2 if req.joined else 1}
 
 
 @router.post("/api/cocreate/group/report-invalid")
-def group_report_invalid(request: Request) -> dict[str, Any]:
+def group_report_invalid(request: Request, req: ReportInvalidQRRequest | None = None) -> dict[str, Any]:
     user = require_active_user(request)
-    res = get_user_store().record_group_event(user["id"], "qr_invalid_report")
+    _require_cocreate_enabled()
+    ver = req.group_version if req else None
+    res = get_user_store().record_group_event(user["id"], "qr_invalid_report", group_version=ver)
     return res
 
 

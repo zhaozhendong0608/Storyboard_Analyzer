@@ -3,7 +3,13 @@
 (function redirectLegacyWorkbenchHash() {
   const hash = window.location.hash || "";
   if (/^#(step-[1-6](\?.*)?|settings(-storage)?)$/.test(hash)) {
-    window.location.replace("/workspace" + hash);
+    document.addEventListener("DOMContentLoaded", () => {
+      if (window.FMAuth) {
+        FMAuth.requireOrNavigate("/workspace" + hash, "login");
+      } else {
+        window.location.replace("/workspace" + hash);
+      }
+    });
   }
 })();
 

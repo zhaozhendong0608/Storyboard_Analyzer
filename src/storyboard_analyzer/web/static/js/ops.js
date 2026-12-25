@@ -8,6 +8,8 @@
   let activeTab = "users"; // users | triage | topics | group | audit | config
   let userFilter = "all";
   let userSearch = "";
+  let userPage = 0;
+  const USER_PAGE_SIZE = 20;
 
   function modal() {
     return document.getElementById("opsModal");
@@ -76,8 +78,11 @@
   async function renderTab() {
     const root = document.getElementById("opsRoot");
     if (activeTab === "users") {
-      const res = await fetch(`/api/ops/users?q=${encodeURIComponent(userSearch)}&filt=${encodeURIComponent(userFilter)}`, { credentials: "same-origin" });
+      const offset = userPage * USER_PAGE_SIZE;
+      const res = await fetch(`/api/ops/users?q=${encodeURIComponent(userSearch)}&filt=${encodeURIComponent(userFilter)}&limit=${USER_PAGE_SIZE}&offset=${offset}`, { credentials: "same-origin" });
       const data = await res.json();
+      const total = data.total || 0;
+      const maxPage = Math.max(0, Math.ceil(total / USER_PAGE_SIZE) - 1);
       const opts = [
         ["all", "全部用户"],
         ["vip_intent", "明确 VIP 意向"],
@@ -99,7 +104,7 @@
         })
         .join("") || `<tr><td colspan="7" class="center muted">没有符合条件的用户</td></tr>`;
       root.innerHTML = shellHtml(
-        `<div class="panel"><div class="filters"><input id="opsUserSearch" type="text" placeholder="搜索用户名或昵称" value="${esc(userSearch)}" onkeydown="if(event.key==='Enter')OPS.searchUsers()" /><select id="opsUserFilt" onchange="OPS.filterUsers(this.value)">${opts.map(([k, l]) => `<option value="${k}" ${userFilter === k ? "selected" : ""}>${l}</option>`).join("")}</select><button class="btn sec sm" onclick="OPS.searchUsers()">筛选</button></div><div class="tablebox"><table><thead><tr><th>创作者</th><th>状态 / 权益</th><th>免费额度</th><th>共创群</th><th>VIP 意向</th><th>站内邀请</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div></div>`
+        `<div class="panel"><div class="filters"><input id="opsUserSearch" type="text" placeholder="搜索用户名或昵称" value="${esc(userSearch)}" onkeydown="if(event.key==='Enter')OPS.searchUsers()" /><select id="opsUserFilt" onchange="OPS.filterUsers(this.value)">${opts.map(([k, l]) => `<option value="${k}" ${userFilter === k ? "selected" : ""}>${l}</option>`).join("")}</select><button class="btn sec sm" onclick="OPS.searchUsers()">筛选</button></div><div class="tablebox"><table><thead><tr><th>创作者</th><th>状态 / 权益</th><th>免费额度</th><th>共创群</th><th>VIP 意向</th><th>站内邀请</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div><div class="spread mt"><span class="mini muted">共 ${total} 位用户 · 第 ${userPage + 1} / ${maxPage + 1} 页</span><div class="row"><button class="btn sec sm" ${userPage <= 0 ? "disabled" : ""} onclick="OPS.goUserPage(${userPage - 1})">上一页</button><button class="btn sec sm" ${userPage >= maxPage ? "disabled" : ""} onclick="OPS.goUserPage(${userPage + 1})">下一页</button></div></div></div>`
       );
     } else if (activeTab === "triage") {
       const res = await fetch("/api/ops/ideas", { credentials: "same-origin" });
@@ -131,7 +136,7 @@
           `<label class="field" for="gFile">上传/更换二维码（PNG / JPG / WebP，≤ 2MB）</label><input id="gFile" name="file" type="file" accept="image/png,image/jpeg,image/webp" />` +
           `<div class="grid2"><div><label class="field" for="gExp">展示截止日期（含当天）</label><input id="gExp" name="expires_at" type="date" value="${esc(g.expires_at)}" required /></div>` +
           `<div><label class="field" for="gMode">入群状态</label><select id="gMode" name="mode"><option value="open" ${g.mode === "open" ? "selected" : ""}>开放邀请</option><option value="paused" ${g.mode === "paused" ? "selected" : ""}>暂停展示</option><option value="full" ${g.mode === "full" ? "selected" : ""}>群已满员</option></select></div></div>` +
-          `<div class="top"><button class="btn pri" type="submit">保存群配置</button></div></form></div>` +
+          `<div class="top row wrap"><button class="btn pri" type="submit">保存群配置</button>${g.has_image ? `<button type="button" class="btn sec" onclick="OPS.clearGroupQR()">撤下当前二维码</button>` : ""}</div></form></div>` +
           `<div class="panel center"><h3>当前状态</h3>${g.has_image ? `<img class="qr" src="/api/ops/group/qr?v=${g.version}&t=${Date.now()}" alt="当前群码" />` : `<div class="notice warn mt">暂未配置二维码图片</div>`}<div class="mt"><span class="chip ${g.available ? "g" : "y"}">${esc(g.status_label)}</span> <span class="chip">v${g.version}</span></div><div class="notice top">失效反馈：${g.invalid_reports_count} 人<br/>查看过群码：${g.viewed_users_count} 人<br/>自报已加入：${g.self_reported_joined_count} 人<br/>更新人：${esc(g.updated_by_name)} (${esc(g.updated_at)})</div></div></div>`
       );
     } else if (activeTab === "audit") {
@@ -157,10 +162,16 @@
 
   function searchUsers() {
     userSearch = document.getElementById("opsUserSearch")?.value || "";
+    userPage = 0;
     renderTab();
   }
   function filterUsers(v) {
     userFilter = v;
+    userPage = 0;
+    renderTab();
+  }
+  function goUserPage(p) {
+    userPage = Math.max(0, p);
     renderTab();
   }
 
@@ -179,7 +190,8 @@
       `管理 · ${esc(u.nickname)}`,
       `<div class="notice">用户名：${esc(u.username)} · 来源：${esc(u.source)}<br/>免费额度：已用 ${ent.free_used} / 剩余 ${ent.free_remaining}<br/>VIP 意向：${u.vip_intent ? esc(u.vip_intent_reason || "主动登记") : "未登记"} · 站内邀请授权：${u.allow_interview_invite ? "是" : "否"}</div>` +
         `<label class="field" for="opsAct">管理操作</label><select id="opsAct">${actions.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select>` +
-        `<label class="field" for="opsReason">变更原因（必填，写入审计日志）</label><input id="opsReason" type="text" maxlength="100" placeholder="例如：参与首轮共创测试" />` +
+        `<label class="field" for="opsReason">内部审计原因（必填，仅管理员可见，绝不发给用户）</label><input id="opsReason" type="text" maxlength="100" placeholder="例如：首轮核心种子用户定向回访" />` +
+        `<label class="field" for="opsUserMsg">发给用户的站内邀请文案（仅发送邀请时生效，留空使用默认礼貌模板）</label><input id="opsUserMsg" type="text" maxlength="200" placeholder="例如：诚邀你参与本周新功能内测交流…" />` +
         `<label class="check"><input id="opsConfirm" type="checkbox" /><span>我已核对目标账号与操作影响</span></label>` +
         `<div class="top"><button class="btn pri fill" onclick="OPS.applyUser(${u.id})">确认执行</button></div>`
     );
@@ -194,11 +206,12 @@
       errEl.textContent = "请填写变更原因并勾选确认复核。";
       return;
     }
+    const user_message = (document.getElementById("opsUserMsg")?.value || "").trim();
     const res = await fetch(`/api/ops/users/${uid}/action`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       credentials: "same-origin",
-      body: JSON.stringify({ action, reason }),
+      body: JSON.stringify({ action, reason, user_message }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -212,9 +225,15 @@
   }
 
   function openIdeaRespond(p) {
+    const commentsHtml = (p.comments || []).length
+      ? `<div class="ledger mt">${p.comments.map((c) => `<p><b>${esc(c.author_nickname)}</b> <span class="mini muted">${esc(c.created_at)}</span><br/>${esc(c.body)}</p>`).join("")}</div>`
+      : "";
+    const histHtml = (p.history || []).length
+      ? `<div class="notice mt"><b>状态变更记录：</b><br/>${p.history.map((h) => `${esc(h.created_at)} · ${esc(h.from_status)} → ${esc(h.to_status)}`).join("<br/>")}</div>`
+      : "";
     pop(
       `处理需求 · ${esc(p.code)}`,
-      `<strong>${esc(p.title)}</strong><p class="small mt">${esc(p.body)}</p>` +
+      `<strong>${esc(p.title)}</strong><p class="small mt">${esc(p.body)}</p>${commentsHtml}${histHtml}` +
         `<label class="field" for="rStatus">当前进度</label><select id="rStatus">${STATUSES.map((s) => `<option ${s === p.status ? "selected" : ""}>${s}</option>`).join("")}</select>` +
         `<label class="field" for="rReply">给创作者的回复（同步写入站内消息）</label><textarea id="rReply" maxlength="500">${esc(p.team_reply || "")}</textarea>` +
         `<label class="field" for="rNote">团队内部备注（仅管理员可见，绝不发给用户）</label><textarea id="rNote" maxlength="500">${esc(p.internal_note || "")}</textarea>` +
@@ -306,10 +325,25 @@
     FMAuth.snack("共创群配置已保存");
   }
 
+  async function clearGroupQR() {
+    if (!confirm("确认撤下当前共创群二维码？撤下后前台将显示「暂未配置」。")) return;
+    const fd = new FormData(document.getElementById("opsGroupForm"));
+    fd.set("clear_image", "true");
+    fd.delete("file");
+    const res = await fetch("/api/ops/group", { method: "POST", credentials: "same-origin", body: fd });
+    if (res.ok) {
+      await loadOverview();
+      await renderTab();
+      FMAuth.snack("已撤下当前二维码");
+    } else {
+      FMAuth.snack("撤下失败，请重试");
+    }
+  }
+
   async function saveConfig() {
     const updates = {
-      free_credits: Number(document.getElementById("cfgFree").value || 3),
-      gift_vip_days: Number(document.getElementById("cfgGift").value || 7),
+      free_credits: Number(document.getElementById("cfgFree").value),
+      gift_vip_days: Number(document.getElementById("cfgGift").value),
       registration_enabled: document.getElementById("cfgReg").checked,
       cocreate_enabled: document.getElementById("cfgCC").checked,
       phase2_public_forum_enabled: document.getElementById("cfgP2").checked,
@@ -320,12 +354,15 @@
       credentials: "same-origin",
       body: JSON.stringify({ updates, reason: "后台调整商业化参数" }),
     });
+    const data = await res.json().catch(() => ({}));
     if (res.ok) {
       await loadOverview();
       FMAuth.snack("商业化配置已保存");
+    } else {
+      FMAuth.snack(data.detail || "配置保存失败，请检查输入是否为合法整数");
     }
   }
 
-  window.OPS = { setTab, searchUsers, filterUsers, openUser, applyUser, openIdeaRespond, submitIdeaRespond, openCreateTopic, createTopic, toggleTopicArchive, saveGroup, saveConfig };
+  window.OPS = { setTab, searchUsers, filterUsers, goUserPage, openUser, applyUser, openIdeaRespond, submitIdeaRespond, openCreateTopic, createTopic, toggleTopicArchive, saveGroup, clearGroupQR, saveConfig };
   document.addEventListener("DOMContentLoaded", init);
 })();

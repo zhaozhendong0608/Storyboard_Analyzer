@@ -21,6 +21,11 @@ class AdminUserActionRequest(BaseModel):
     action: str
     reason: str = Field(..., min_length=1, max_length=120)
     days: int | None = None
+    user_message: str = Field(default="", max_length=300)
+
+
+class ModerateIdeaRequest(BaseModel):
+    moderation_status: str = Field(..., pattern="^(approved|pending|hidden)$")
 
 
 class TopicCreateRequest(BaseModel):
@@ -90,6 +95,7 @@ def ops_user_action(user_id: int, req: AdminUserActionRequest, request: Request)
             reason=req.reason,
             operator=admin,
             days=req.days,
+            user_message=req.user_message,
         )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
@@ -240,8 +246,23 @@ def ops_audit_logs(request: Request, limit: int = 100, offset: int = 0) -> dict[
     return {"items": get_user_store().list_audit_logs(limit=min(200, max(1, limit)), offset=max(0, offset))}
 
 
+@router.post("/api/ops/ideas/{idea_id}/moderate")
+def ops_moderate_idea(idea_id: int, req: ModerateIdeaRequest, request: Request) -> dict[str, Any]:
+    admin = require_admin_user(request)
+    try:
+        idea = get_user_store().approve_public_idea(idea_id, operator=admin, status=req.moderation_status)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"ok": True, "idea": idea}
+
+
 @router.patch("/api/ops/config")
 def ops_update_config(req: ConfigUpdateRequest, request: Request) -> dict[str, Any]:
     admin = require_admin_user(request)
-    updated = get_user_store().update_config(req.updates, operator=admin, reason=req.reason)
+    try:
+        updated = get_user_store().update_config(req.updates, operator=admin, reason=req.reason)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     return {"ok": True, "config": updated}
