@@ -233,13 +233,31 @@ def _save_episode_version(
     return payload
 
 
+def _enforce_project_access(request: Request, project_id: str) -> None:
+    from .auth import get_current_user_optional, get_user_store
+
+    user = get_current_user_optional(request)
+    if user is None:
+        return
+    if not get_user_store().can_access_resource("drama_project", project_id, user["id"]):
+        raise HTTPException(status_code=403, detail="无权访问该项目")
+
+
 @router.get("/api/drama/projects")
-def list_drama_projects() -> list[dict[str, Any]]:
+def list_drama_projects(request: Request) -> list[dict[str, Any]]:
+    from .auth import get_current_user_optional, get_user_store
+
+    user = get_current_user_optional(request)
+    owned_ids: set[str] | None = (
+        get_user_store().list_owned_keys("drama_project", user["id"]) if user is not None else None
+    )
     DRAMA_PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
     items: list[dict[str, Any]] = []
     for pdir in DRAMA_PROJECTS_DIR.iterdir():
         pfile = pdir / "project.json"
         if not pdir.is_dir() or not pfile.is_file():
+            continue
+        if owned_ids is not None and pdir.name not in owned_ids:
             continue
         try:
             proj = DramaProject.model_validate_json(pfile.read_text(encoding="utf-8"))
@@ -268,7 +286,10 @@ def list_drama_projects() -> list[dict[str, Any]]:
 
 
 @router.post("/api/drama/projects")
-def upsert_drama_project(req: DramaProjectUpsertRequest) -> dict[str, Any]:
+def upsert_drama_project(req: DramaProjectUpsertRequest, request: Request) -> dict[str, Any]:
+    from .auth import get_current_user_optional, get_user_store
+
+    user = get_current_user_optional(request)
     DRAMA_PROJECTS_DIR.mkdir(parents=True, exist_ok=True)
     now = _now_str()
     if req.project_id.strip():
@@ -278,10 +299,17 @@ def upsert_drama_project(req: DramaProjectUpsertRequest) -> dict[str, Any]:
         pid = f"{slug}_{datetime.now().strftime('%m%d%H%M%S')}"
 
     pdir = _project_dir(pid)
+    pfile = pdir / "project.json"
+    if user is not None:
+        store = get_user_store()
+        if pfile.is_file():
+            if not store.can_access_resource("drama_project", pid, user["id"]):
+                raise HTTPException(status_code=403, detail="无权修改该项目")
+        else:
+            store.claim_resource("drama_project", pid, user["id"])
     pdir.mkdir(parents=True, exist_ok=True)
     (pdir / "episodes").mkdir(parents=True, exist_ok=True)
 
-    pfile = pdir / "project.json"
     created_at = now
     old_data: dict[str, Any] = {}
     if pfile.is_file():
@@ -394,7 +422,8 @@ def patch_drama_project_bible(
 
 
 @router.delete("/api/drama/projects/{project_id}")
-def delete_drama_project(project_id: str) -> dict[str, Any]:
+def delete_drama_project(project_id: str, request: Request) -> dict[str, Any]:
+    _enforce_project_access(request, project_id)
     pdir = _project_dir(project_id)
     if not pdir.exists():
         raise HTTPException(status_code=404, detail="项目不存在")
@@ -405,9 +434,11 @@ def delete_drama_project(project_id: str) -> dict[str, Any]:
 @router.get("/api/drama/projects/{project_id}/episodes")
 def list_drama_episodes(
     project_id: str,
+    request: Request,
     q: str = "",
     starred_only: bool = False,
 ) -> list[dict[str, Any]]:
+    _enforce_project_access(request, project_id)
     _load_project(project_id)
     ep_dir = _project_dir(project_id) / "episodes"
     if not ep_dir.exists():

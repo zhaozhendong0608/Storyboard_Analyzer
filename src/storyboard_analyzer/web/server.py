@@ -138,10 +138,19 @@ app = FastAPI(title="FrameMind — Storyboard Analyzer", version="0.1.0")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
+@app.get("/favicon.ico", include_in_schema=False)
+def serve_favicon():
+    return FileResponse(STATIC_DIR / "favicon.svg", media_type="image/svg+xml")
+
+
 @app.middleware("http")
 async def _no_cache_frontend_assets(request, call_next):
     response = await call_next(request)
-    if request.url.path in ("/", "/guide") or request.url.path.startswith("/static/js/"):
+    if (
+        request.url.path in ("/", "/workspace", "/guide", "/cocreate", "/account", "/ops")
+        or request.url.path.startswith("/static/js/")
+        or request.url.path.startswith("/static/css/")
+    ):
         response.headers["Cache-Control"] = "no-cache"
     return response
 
@@ -172,17 +181,26 @@ async def _access_gate_middleware(request, call_next):
         and not path.startswith("/api/access/")
         and not path.startswith("/api/admin/")
         and not path.startswith("/api/quota/")
+        and not path.startswith("/api/auth/")
+        and not path.startswith("/api/cocreate/")
+        and not path.startswith("/api/ops/")
     ):
-        token = request.cookies.get(_ACCESS_COOKIE_NAME, "")
-        invite_code = (request.cookies.get("framemind_invite_code") or "").strip()
-        unlocked = token == _expected_access_token(answer)
-        if not unlocked and invite_code:
-            from .routes.quota import get_quota_store
+        from .routes.auth import get_current_user_optional
 
-            info = get_quota_store().get_code(invite_code)
-            unlocked = bool(info and info.get("enabled"))
+        user = get_current_user_optional(request)
+        unlocked = user is not None
         if not unlocked:
-            return JSONResponse(status_code=401, content={"detail": "请先回答验证问题或输入体验码解锁访问"})
+            token = request.cookies.get(_ACCESS_COOKIE_NAME, "")
+            unlocked = token == _expected_access_token(answer)
+        if not unlocked:
+            invite_code = (request.cookies.get("framemind_invite_code") or "").strip()
+            if invite_code:
+                from .routes.quota import get_quota_store
+
+                info = get_quota_store().get_code(invite_code)
+                unlocked = bool(info and info.get("enabled"))
+        if not unlocked:
+            return JSONResponse(status_code=401, content={"detail": "请先注册登录或输入体验码解锁访问"})
     return await call_next(request)
 
 
@@ -518,7 +536,15 @@ class ExportMarkdownRequest(BaseModel):
 
 
 @app.get("/", response_class=HTMLResponse)
-def index() -> HTMLResponse:
+def home() -> HTMLResponse:
+    home_path = STATIC_DIR / "home.html"
+    if home_path.is_file():
+        return HTMLResponse(home_path.read_text(encoding="utf-8"))
+    return HTMLResponse((STATIC_DIR / "index.html").read_text(encoding="utf-8"))
+
+
+@app.get("/workspace", response_class=HTMLResponse)
+def workspace() -> HTMLResponse:
     html_path = STATIC_DIR / "index.html"
     return HTMLResponse(html_path.read_text(encoding="utf-8"))
 
@@ -1909,7 +1935,13 @@ from .routes.script_studio import (  # noqa: E402
 )
 from .routes.drama_studio import router as drama_studio_router  # noqa: E402
 from .routes.quota import router as quota_router  # noqa: E402
+from .routes.auth import router as auth_router  # noqa: E402
+from .routes.cocreate import router as cocreate_router  # noqa: E402
+from .routes.ops_admin import router as ops_admin_router  # noqa: E402
 
 app.include_router(script_studio_router)
 app.include_router(drama_studio_router)
 app.include_router(quota_router)
+app.include_router(auth_router)
+app.include_router(cocreate_router)
+app.include_router(ops_admin_router)

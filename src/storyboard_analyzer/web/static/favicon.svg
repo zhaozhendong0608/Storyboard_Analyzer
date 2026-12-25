@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="fm-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1b1b1f"/>
+      <stop offset="100%" stop-color="#0d0d10"/>
+    </linearGradient>
+    <linearGradient id="fm-gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#e3c99f"/>
+      <stop offset="100%" stop-color="#b6915e"/>
+    </linearGradient>
+  </defs>
+  <!-- Rounded obsidian badge -->
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#fm-bg)" stroke="#323238" stroke-width="2"/>
+  <!-- Viewfinder / storyboard corner brackets -->
+  <path d="M14 23V16C14 14.9 14.9 14 16 14H23" fill="none" stroke="url(#fm-gold)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M41 14H48C49.1 14 50 14.9 50 16V23" fill="none" stroke="url(#fm-gold)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M50 41V48C50 49.1 49.1 50 48 50H41" fill="none" stroke="url(#fm-gold)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M23 50H16C14.9 50 14 49.1 14 48V41" fill="none" stroke="url(#fm-gold)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Center cinema play / lens mark -->
+  <polygon points="27,22 43,32 27,42" fill="url(#fm-gold)"/>
+</svg>

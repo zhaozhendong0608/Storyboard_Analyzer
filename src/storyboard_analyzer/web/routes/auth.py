@@ -1,0 +1,266 @@
+"""Authentication, Session, Recovery Code, Profile, VIP Intent & Notifications Router."""
+
+from __future__ import annotations
+
+import os
+import time
+from collections import defaultdict
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import HTMLResponse, JSONResponse
+from pydantic import BaseModel, Field
+
+from ...user_store import UserStore
+from ..server import OUTPUT_ROOT, STATIC_DIR
+
+router = APIRouter()
+
+SESSION_COOKIE_NAME = "framemind_session"
+_USER_STORE: UserStore | None = None
+_RATE_BUCKETS: dict[str, list[float]] = defaultdict(list)
+
+
+def get_user_store() -> UserStore:
+    global _USER_STORE
+    if _USER_STORE is None:
+        env_db = os.environ.get("FRAMEMIND_USER_DB", "").strip()
+        db_path = env_db if env_db else (OUTPUT_ROOT / "_data" / "framemind.db")
+        _USER_STORE = UserStore(db_path)
+    return _USER_STORE
+
+
+def reset_user_store_singleton() -> None:
+    """Used by isolated tests when switching FRAMEMIND_USER_DB."""
+    global _USER_STORE
+    _USER_STORE = None
+
+
+def _check_rate_limit(bucket_key: str, max_calls: int, window_sec: int) -> None:
+    now = time.monotonic()
+    arr = [t for t in _RATE_BUCKETS[bucket_key] if now - t < window_sec]
+    if len(arr) >= max_calls:
+        raise HTTPException(status_code=429, detail="操作过于频繁，请稍后再试")
+    arr.append(now)
+    _RATE_BUCKETS[bucket_key] = arr
+
+
+def _set_session_cookie(resp: Response, token: str, request: Request) -> None:
+    is_https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+    resp.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        secure=is_https,
+        samesite="lax",
+        max_age=60 * 60 * 24 * 14,
+        path="/",
+    )
+
+
+def get_current_user_optional(request: Request) -> dict[str, Any] | None:
+    token = (request.cookies.get(SESSION_COOKIE_NAME) or "").strip()
+    if not token:
+        return None
+    return get_user_store().get_user_by_session(token)
+
+
+def require_active_user(request: Request) -> dict[str, Any]:
+    user = get_current_user_optional(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="请先注册或登录 FrameMind 账号")
+    if user.get("status") != "active":
+        raise HTTPException(status_code=403, detail="该账号已被停用，请联系管理员")
+    return user
+
+
+def require_admin_user(request: Request) -> dict[str, Any]:
+    user = require_active_user(request)
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="需要管理员权限")
+    return user
+
+
+class RegisterRequest(BaseModel):
+    username: str = Field(..., min_length=3, max_length=24)
+    password: str = Field(..., min_length=8, max_length=128)
+    nickname: str = Field(default="", max_length=24)
+    agreed_terms: bool = False
+    source: str = Field(default="首页自助注册", max_length=40)
+
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class RecoverRequest(BaseModel):
+    username: str
+    recovery_code: str
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+class RotateRecoveryRequest(BaseModel):
+    current_password: str
+
+
+class ProfileUpdateRequest(BaseModel):
+    nickname: str | None = None
+    hide_workspace_invite: bool | None = None
+    allow_interview_invite: bool | None = None
+
+
+class VipIntentRequest(BaseModel):
+    intent: bool
+    reason: str = Field(default="", max_length=100)
+
+
+class MarkReadRequest(BaseModel):
+    notification_id: int | None = None
+
+
+@router.get("/account", response_class=HTMLResponse)
+def account_page() -> HTMLResponse:
+    return HTMLResponse((STATIC_DIR / "account.html").read_text(encoding="utf-8"))
+
+
+@router.get("/api/auth/me")
+def auth_me(request: Request) -> dict[str, Any]:
+    store = get_user_store()
+    user = get_current_user_optional(request)
+    cfg = store.get_config()
+    return {
+        "authenticated": user is not None,
+        "user": user,
+        "features": {
+            "registration_enabled": cfg["registration_enabled"],
+            "cocreate_enabled": cfg["cocreate_enabled"],
+            "private_feedback_enabled": cfg["private_feedback_enabled"],
+            "phase2_public_forum_enabled": cfg["phase2_public_forum_enabled"],
+            "free_credits": cfg["free_credits"],
+            "gift_vip_days": cfg["gift_vip_days"],
+        },
+    }
+
+
+@router.post("/api/auth/register")
+def auth_register(req: RegisterRequest, request: Request) -> JSONResponse:
+    ip = request.client.host if request.client else "local"
+    _check_rate_limit(f"register:{ip}", max_calls=20, window_sec=300)
+    store = get_user_store()
+    try:
+        # Role is ALWAYS forced to 'user' on public registration
+        user, token, recovery_code = store.register_user(
+            username=req.username,
+            password=req.password,
+            nickname=req.nickname,
+            agreed_terms=req.agreed_terms,
+            source=req.source or "首页自助注册",
+            role="user",
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    resp = JSONResponse({"ok": True, "user": user, "recovery_code": recovery_code})
+    _set_session_cookie(resp, token, request)
+    return resp
+
+
+@router.post("/api/auth/login")
+def auth_login(req: LoginRequest, request: Request) -> JSONResponse:
+    ip = request.client.host if request.client else "local"
+    _check_rate_limit(f"login:{ip}:{(req.username or '').strip().lower()}", max_calls=15, window_sec=300)
+    store = get_user_store()
+    try:
+        user, token = store.login_user(req.username, req.password)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc))
+
+    resp = JSONResponse({"ok": True, "user": user})
+    _set_session_cookie(resp, token, request)
+    return resp
+
+
+@router.post("/api/auth/logout")
+def auth_logout(request: Request) -> JSONResponse:
+    token = (request.cookies.get(SESSION_COOKIE_NAME) or "").strip()
+    if token:
+        get_user_store().logout_session(token)
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(SESSION_COOKIE_NAME, path="/")
+    return resp
+
+
+@router.post("/api/auth/recover")
+def auth_recover(req: RecoverRequest, request: Request) -> JSONResponse:
+    ip = request.client.host if request.client else "local"
+    _check_rate_limit(f"recover:{ip}:{(req.username or '').strip().lower()}", max_calls=10, window_sec=300)
+    store = get_user_store()
+    try:
+        new_code = store.recover_password(req.username, req.recovery_code, req.new_password)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    resp = JSONResponse({"ok": True, "new_recovery_code": new_code})
+    resp.delete_cookie(SESSION_COOKIE_NAME, path="/")
+    return resp
+
+
+@router.post("/api/auth/recovery-code/rotate")
+def auth_rotate_recovery(req: RotateRecoveryRequest, request: Request) -> dict[str, Any]:
+    user = require_active_user(request)
+    try:
+        new_code = get_user_store().rotate_recovery_code(user["id"], req.current_password)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"ok": True, "recovery_code": new_code}
+
+
+@router.post("/api/auth/recovery-code/ack")
+def auth_ack_recovery(request: Request) -> dict[str, Any]:
+    user = require_active_user(request)
+    get_user_store().acknowledge_recovery_saved(user["id"])
+    return {"ok": True}
+
+
+@router.patch("/api/auth/profile")
+def auth_update_profile(req: ProfileUpdateRequest, request: Request) -> dict[str, Any]:
+    user = require_active_user(request)
+    try:
+        updated = get_user_store().update_user_profile(
+            user_id=user["id"],
+            nickname=req.nickname,
+            hide_workspace_invite=req.hide_workspace_invite,
+            allow_interview_invite=req.allow_interview_invite,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"ok": True, "user": updated}
+
+
+@router.post("/api/auth/vip-intent")
+def auth_vip_intent(req: VipIntentRequest, request: Request) -> dict[str, Any]:
+    user = require_active_user(request)
+    updated = get_user_store().set_vip_intent(user["id"], req.intent, req.reason)
+    return {"ok": True, "user": updated}
+
+
+@router.get("/api/auth/notifications")
+def auth_notifications(request: Request) -> dict[str, Any]:
+    user = require_active_user(request)
+    items = get_user_store().list_notifications(user["id"])
+    return {"items": items}
+
+
+@router.post("/api/auth/notifications/read")
+def auth_notifications_read(req: MarkReadRequest, request: Request) -> dict[str, Any]:
+    user = require_active_user(request)
+    get_user_store().mark_notifications_read(user["id"], req.notification_id)
+    return {"ok": True}

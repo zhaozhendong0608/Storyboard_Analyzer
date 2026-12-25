@@ -147,16 +147,39 @@
       }
     }
 
-    // 从 URL Hash 恢复当前工作台步骤或系统设置页
+    // 从 URL Hash 恢复当前工作台步骤或系统设置页（支持 #step-6?subtab=...&view=... 深链）
     function restoreStepFromHash() {
       const hash = window.location.hash;
       if (hash === "#settings" || hash === "#settings-storage") {
         openSettingsModal(hash === "#settings-storage" ? "storage" : "llm", { updateHash: false, skipScroll: true });
         return;
       }
-      const m = hash.match(/^#step-([1-6])$/);
+      const [baseHash, queryStr] = hash.split("?");
+      const m = baseHash.match(/^#step-([1-6])$/);
       if (m) {
-        switchStep(Number(m[1]), { updateHash: false, skipScroll: true });
+        const stepNum = Number(m[1]);
+        const params = new URLSearchParams(queryStr || "");
+        if (stepNum === 6) {
+          const subtab = params.get("subtab");
+          const view = params.get("view");
+          if (subtab && typeof switchDramaSubTab === "function") {
+            currentDramaSubTab = subtab;
+          }
+          if (view === "actor" && typeof switchDramaResultView === "function") {
+            currentDramaViewMode = "actor";
+          }
+        }
+        switchStep(stepNum, { updateHash: false, skipScroll: true });
+        if (stepNum === 6 && params.get("view") === "actor") {
+          setTimeout(() => {
+            if (typeof switchDramaResultView === "function") {
+              switchDramaResultView("actor");
+            }
+            if (!currentDramaEpisode) {
+              showToast("请先在左侧选择已有剧集，或前往「1. 剧本与生成」创建剧本生成演员台本");
+            }
+          }, 350);
+        }
       }
     }
 
@@ -391,7 +414,9 @@
             const prefix = t.status === "cancelled" ? "已取消" : (t.status === "interrupted" ? "已中断" : "处理失败");
             msg.textContent = `${prefix}：${t.message || ""}`;
           }
-        } catch (_) {}
+        } catch (err) {
+          console.error("pollTask error:", err);
+        }
       }, 1200);
     }
 
@@ -526,7 +551,7 @@
         pathBtn.type = "button";
         pathBtn.className = "pack-path-pill mono";
         pathBtn.title = `点击复制路径：${currentPack.local_path}`;
-        pathBtn.innerHTML = `<span>${escapeHtml(currentPack.local_path)}</span>`;
+        pathBtn.innerHTML = `<span>${escHtml(currentPack.local_path)}</span>`;
         pathBtn.onclick = () => copyText(currentPack.local_path, "已复制素材包本地路径");
         subtitleEl.appendChild(pathBtn);
       }
@@ -1631,9 +1656,17 @@
       } catch (_) {}
     }
 
+    async function loadUserAuthBadge() {
+      if (window.FMAuth) {
+        await FMAuth.refresh();
+        FMAuth.renderHeader("wsGlobalHeader", "workspace");
+      }
+    }
+
     document.addEventListener("DOMContentLoaded", () => {
       checkPublicAccessGate();
       loadUserQuotaBadge();
+      loadUserAuthBadge();
       restoreStepFromHash();
     });
 

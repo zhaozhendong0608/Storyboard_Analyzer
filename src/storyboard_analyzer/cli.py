@@ -211,5 +211,67 @@ def web(
     uvicorn.run("storyboard_analyzer.web.server:app", host=host, port=port, reload=True)
 
 
+@app.command("init-admin")
+def init_admin(
+    username: str = typer.Option(..., "--username", "-u", prompt="管理员用户名 (3~24位字母数字下划线)"),
+    nickname: str = typer.Option("运营管理员", "--nickname", "-n", help="展示昵称"),
+    password: str = typer.Option(..., "--password", "-p", prompt=True, hide_input=True, confirmation_prompt=True),
+    db_path: Optional[Path] = typer.Option(None, "--db", help="指定 SQLite 数据库路径（默认 output/_data/framemind.db）"),
+) -> None:
+    """在本地或受信任运维环境安全创建运营管理员账户（禁止使用固定密码或公开接口创建）。"""
+    import os
+    from .user_store import UserStore
+
+    resolved = db_path or Path(os.environ.get("FRAMEMIND_USER_DB", "") or (DEFAULT_OUTPUT_DIR / "_data" / "framemind.db"))
+    store = UserStore(resolved)
+    try:
+        user, _token, recovery_code = store.register_user(
+            username=username,
+            password=password,
+            nickname=nickname,
+            agreed_terms=True,
+            source="CLI安全初始化",
+            role="admin",
+        )
+    except Exception as exc:
+        console.print(f"[bold red]创建管理员失败：[/bold red]{exc}")
+        raise typer.Exit(code=1)
+
+    console.print(f"[bold green]管理员账户创建成功！[/bold green] 用户名: {user['username']} | 角色: admin")
+    console.print(f"[bold yellow]一次性恢复码（仅展示一次，请妥善离线保存）：[/bold yellow]{recovery_code}")
+    console.print(f"数据库路径: {store.db_path}")
+
+
+@app.command("migrate-legacy")
+def migrate_legacy(
+    output_dir: Path = typer.Option(DEFAULT_OUTPUT_DIR, "--output", "-o", help="历史项目输出目录"),
+    db_path: Optional[Path] = typer.Option(None, "--db", help="SQLite 数据库路径"),
+    assign_to: Optional[str] = typer.Option(None, "--assign-to", help="可选：显式将指定历史资源归属给某个已存在用户名（不填则仅盘点隔离）"),
+) -> None:
+    """盘点并安全隔离历史未归属数据（严禁自动归属给首个新注册用户）。"""
+    import os
+    from .user_store import UserStore
+
+    resolved = db_path or Path(os.environ.get("FRAMEMIND_USER_DB", "") or (output_dir / "_data" / "framemind.db"))
+    store = UserStore(resolved)
+    drama_dir = output_dir / "_drama_projects"
+    drama_ids = [d.name for d in sorted(drama_dir.iterdir()) if d.is_dir()] if drama_dir.is_dir() else []
+    unassigned_drama = [pid for pid in drama_ids if store.get_resource_owner("drama_project", pid) is None]
+
+    console.print(f"[bold cyan]历史数据盘点报告[/bold cyan] (数据库: {store.db_path})")
+    console.print(f"  剧情项目总数: {len(drama_ids)} | 未归属(已隔离): {len(unassigned_drama)}")
+    if assign_to:
+        users = store.list_ops_users(q=assign_to, limit=5)["items"]
+        target = next((u for u in users if u["username"] == assign_to.strip().lower()), None)
+        if not target:
+            console.print(f"[bold red]未找到目标用户：{assign_to}[/bold red]")
+            raise typer.Exit(code=1)
+        for pid in unassigned_drama:
+            store.claim_resource("drama_project", pid, target["id"])
+        console.print(f"[bold green]已将 {len(unassigned_drama)} 个历史剧情项目显式归属给 {target['username']}。[/bold green]")
+    else:
+        console.print("[dim]提示：未归属的历史数据已保持隔离，不会被新注册用户自动认领。如需显式归属，请传入 --assign-to <username>。[/dim]")
+
+
 if __name__ == "__main__":
     app()

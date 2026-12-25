@@ -5,6 +5,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>FrameMind — 镜头语言与分镜拆解工作台</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
   <style>
     :root,
     [data-theme="dark"] {
@@ -1875,16 +1876,113 @@
       flex-shrink: 0;
       margin-top: 1px;
     }
+
+    /* Unified Primary Global Header (Tier 1) */
+    .fm-global-header {
+      position: relative;
+      z-index: 25;
+      background: var(--bg);
+      border-bottom: 1px solid var(--border);
+    }
+    .fm-global-inner {
+      max-width: 1160px;
+      width: 92%;
+      margin: 0 auto;
+      min-height: 64px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+    }
+    .fm-global-inner .logo {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 21px;
+      font-weight: 800;
+      letter-spacing: -0.8px;
+      color: var(--ink);
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .fm-global-inner .logo svg { width: 30px; height: 30px; flex: none; }
+    .fm-global-inner nav { display: flex; align-items: center; gap: 26px; }
+    .fm-global-inner nav a {
+      color: var(--ink-muted);
+      font-size: 14px;
+      font-weight: 500;
+      text-decoration: none;
+      padding: 6px 0;
+      position: relative;
+      white-space: nowrap;
+    }
+    .fm-global-inner nav a:hover,
+    .fm-global-inner nav a.active { color: #ed582e; font-weight: 700; }
+    .fm-global-inner nav a.active::after {
+      content: "";
+      position: absolute;
+      bottom: -2px;
+      left: 25%;
+      right: 25%;
+      height: 3px;
+      background: #ed582e;
+      border-radius: 6px;
+    }
+    .fm-global-inner .row {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      color: var(--ink);
+      text-decoration: none;
+      font-size: 13px;
+      white-space: nowrap;
+    }
+    .fm-global-inner .av {
+      display: inline-grid;
+      place-items: center;
+      width: 32px;
+      height: 32px;
+      border-radius: 50%;
+      background: #ffdfc8;
+      color: #a74324;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .fm-global-inner .chip {
+      display: inline-flex;
+      align-items: center;
+      border-radius: 5px;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 3px 8px;
+      background: var(--surface);
+      color: var(--ink-muted);
+    }
+    .fm-global-inner .chip.b { background: #e7edf9; color: #3b5a94; }
+    .fm-global-inner .chip.g { background: #e3f1e8; color: #24674c; }
+    .fm-global-inner .chip.y { background: #f9efcf; color: #82591b; }
+    .fm-global-inner .btn {
+      font-size: 13px;
+      border-radius: 8px;
+      padding: 8px 14px;
+      background: #222620;
+      color: #fff;
+      border: 0;
+      cursor: pointer;
+    }
+    .topbar.sub-topbar {
+      height: 50px;
+      padding: 0 28px;
+    }
   </style>
 </head>
 
 <body>
-  <header class="topbar">
-    <div class="brand" onclick="switchStep(1)">
-      <span class="brand-name serif">FrameMind</span>
-      <span class="brand-sub">分镜拆解工作台</span>
-    </div>
+  <div class="fm-global-header">
+    <div class="fm-global-inner" id="wsGlobalHeader"></div>
+  </div>
 
+  <header class="topbar sub-topbar">
     <nav class="steps-nav" aria-label="工作流步骤">
       <button class="step-btn active" data-step="1" onclick="switchStep(1)">1. 导入素材</button>
       <button class="step-btn" data-step="2" onclick="switchStep(2)">2. 协作打包</button>
@@ -3400,6 +3498,7 @@
 
   <div class="toast" id="toast"></div>
 
+  <script src="/static/js/auth_modal.js"></script>
   <script src="/static/js/app.js"></script>
   <script src="/static/js/distill.js"></script>
   <script src="/static/js/script_studio.js"></script>

@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FrameMind — 从故事到镜头</title>
+<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+<link rel="stylesheet" href="/static/css/home.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<symbol id="brand" viewBox="0 0 38 38">
+<path d="M5 13V7Q5 4 8 4H15M24 4H30Q33 4 33 7V13M5 25V31Q5 34 8 34H15M24 34H30Q33 34 33 31V25" fill="none" stroke="#ef582e" stroke-width="3.5" stroke-linecap="round"/>
+<path d="M14 11.5Q14 9.7 16 10.8L28 18Q29.6 19 28 20L16 27.2Q14 28.3 14 26.5Z" fill="#ef582e"/>
+</symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9"/></symbol>
+<symbol id="ne" viewBox="0 0 24 24"><path d="M6 18 18 6M6 6h12v12" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+<symbol id="play" viewBox="0 0 24 24"><path d="M6 4.8Q6 3 7.6 4L20 11Q22 12 20 13L7.6 20Q6 21 6 19Z" fill="currentColor"/></symbol>
+<symbol id="pause" viewBox="0 0 24 24"><path d="M6 5h4v14H6zM14 5h4v14h-4z" fill="currentColor"/></symbol>
+<symbol id="spark" viewBox="0 0 24 24"><path d="M10 2Q10 11 1 12Q10 13 10 22Q11 13 20 12Q11 11 10 2M19 1Q19 5 15 5Q19 6 19 10Q20 6 24 5Q20 5 19 1" fill="currentColor"/></symbol>
+<symbol id="expand" viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2"/></symbol>
+</defs>
+</svg>
+<header>
+<div class="wrap bar" id="homeHeader">
+<a class="logo" href="/"><svg><use href="#brand"/></svg>FrameMind</a>
+<nav id="nav"><a href="/" class="active">首页</a><a href="/workspace" onclick="event.preventDefault();enterWorkspace('/workspace')">工作台</a><a href="/cocreate" onclick="event.preventDefault();enterWorkspace('/cocreate','共创空间')">共创空间</a></nav>
+<button class="btn dark" id="homePrimaryCta" onclick="enterWorkspace('/workspace')">进入工作台 <svg><use href="#ne"/></svg></button>
+</div>
+</header>
+<main class="wrap">
+<section class="hero" id="home">
+<div class="copy">
+<div class="eyebrow"><svg><use href="#spark"/></svg>AI 分镜与拍摄助手</div>
+<h1>有了故事，<br>就知道<span class="accent">怎么拍<svg class="underline" viewBox="0 0 230 18" preserveAspectRatio="none"><path d="M3 12Q92 -3 225 8Q231 9 224 11Q97 5 5 16Z" fill="#f06b3c"/><path d="M48 16Q143 8 220 14" fill="none" stroke="#f06b3c" stroke-width="1.4" stroke-linecap="round"/></svg></span>。</h1>
+<p class="intro">拆解参考视频，把创意变成剧本、分镜和演员台本。<br>从第一句台词，到开拍前的每一个镜头。</p>
+<div class="actions">
+<button class="btn orange" onclick="enterWorkspace('/workspace#step-6?subtab=writer', '免费开始创作')">免费开始创作 <svg><use href="#arrow"/></svg></button>
+<button class="btn outline" onclick="startPreview()"><svg style="width:16px;height:16px"><use href="#play"/></svg>播放演示</button>
+</div>
+<div class="subnote"><svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" stroke="currentColor" fill="none" stroke-width="1.5"/><path d="m6 10 3 3 5-6" stroke="currentColor" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>无需登录<span>·</span>立即体验示例项目</div>
+</div>
+<div class="right" id="preview">
+<svg class="rays" viewBox="0 0 47 44" fill="none" stroke="#ef6338" stroke-width="3" stroke-linecap="round"><path d="M8 27 12 5M19 31 36 10M27 40 44 32"/></svg>
+<div id="playerHome">
+<div class="player" id="player">
+<div class="screen">
+<canvas id="mainCanvas" width="1440" height="765" aria-label="分镜画面预览"></canvas>
+<div class="topline"><span class="rec"><i></i>分镜预演</span><span class="count" id="count">01 / 05</span></div>
+<div class="shotinfo"><strong id="filmName">CC 的店</strong><span>·</span><span id="shotName">全景　雨后街口</span></div>
+<div class="playbar">
+<button onclick="togglePlay()" aria-label="播放或暂停"><svg><use id="picon" href="#play"/></svg></button>
+<span class="time" id="clock">00:00 / 00:20</span>
+<div class="track"><input aria-label="播放进度" type="range" min="0" max="20" step=".01" value="0" id="range"></div>
+<button onclick="expandPlayer()" aria-label="放大预览"><svg><use href="#expand"/></svg></button>
+</div>
+</div>
+<div class="timeline" id="timeline"></div>
+</div>
+</div>
+<div class="player-caption"><span id="caption">《CC 的店》 · 5 个示例分镜</span><button onclick="detail(current)">查看分镜表 <svg><use href="#arrow"/></svg></button></div>
+</div>
+</section>
+
+<section class="section tools" id="tools">
+<div class="section-head">
+<div><h2>你想从哪里开始？</h2><p>选择一个创作起点，剩下的交给 FrameMind。</p></div>
+<button class="link" onclick="enterWorkspace('/workspace', '全部工具')">全部工具 <svg><use href="#arrow"/></svg></button>
+</div>
+<div class="cards">
+<button class="card" onclick="enterWorkspace('/workspace#step-1', '拆解参考视频')">
+<svg class="corner"><use href="#ne"/></svg>
+<svg class="art" viewBox="0 0 78 68" fill="none" stroke="#272923" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round">
+<circle cx="37" cy="36" r="29" fill="#ffeadc" stroke="none"/>
+<g transform="rotate(-9 39 35)">
+<rect x="12" y="14" width="53" height="40" rx="5" fill="#ff865b"/>
+<rect x="18" y="20" width="41" height="28" rx="2" fill="#fff3de"/>
+<path d="M34 27 46 34 34 41Z" fill="#ef5931"/>
+<path d="M20 17h5m5 0h5m5 0h5m5 0h5M20 51h5m5 0h5m5 0h5m5 0h5" stroke-width="1.4"/>
+</g>
+<circle cx="54" cy="44" r="12" fill="#fff"/><circle cx="54" cy="44" r="8" fill="#ffdfca" stroke-width="1.5"/><path d="m63 53 9 9" stroke-width="5"/><path d="M8 7 12 12M20 3v6"/>
+</svg>
+<h3>拆解参考视频</h3><p>看懂景别、运镜和剪辑节奏，学习好视频的拍法。</p>
+</button>
+<button class="card" onclick="enterWorkspace('/workspace#step-6?subtab=writer', '从想法写剧本')">
+<svg class="corner"><use href="#ne"/></svg>
+<svg class="art" viewBox="0 0 78 68" fill="none" stroke="#282c29" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+<circle cx="37" cy="35" r="28" fill="#e2f1e3" stroke="none"/>
+<g transform="rotate(-9 34 32)">
+<rect x="13" y="10" width="40" height="51" rx="3" fill="#83c5a0"/>
+<rect x="18" y="6" width="40" height="51" rx="3" fill="#fcfff8"/>
+<path d="M26 17h18M26 24h23M26 31h17M26 38h10M26 48h12" stroke="#3a5143"/>
+</g>
+<path d="m37 48 3-10 23-23q3-3 6 0l2 2q3 3 0 6L48 46Z" fill="#81c69e"/><path d="m37 48 3-10 8 8ZM59 19l8 8" fill="#ffdb9f"/>
+<path d="m57 4 1 6M67 6l-4 4" stroke="#395345"/>
+</svg>
+<h3>从想法写剧本</h3><p>从一句灵感出发，整理人物、冲突和完整剧情。</p>
+</button>
+<button class="card" onclick="enterWorkspace('/workspace#step-6?subtab=edit', '剧本生成分镜')">
+<svg class="corner"><use href="#ne"/></svg>
+<svg class="art" viewBox="0 0 78 68" fill="none" stroke="#282923" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+<circle cx="38" cy="35" r="29" fill="#fff2d1" stroke="none"/>
+<g transform="rotate(8 36 34)"><rect x="17" y="9" width="47" height="48" rx="4" fill="#ffe3a2"/></g>
+<g transform="rotate(-6 34 35)"><rect x="11" y="14" width="50" height="44" rx="4" fill="#fffef8"/>
+<rect x="17" y="20" width="17" height="13" rx="1" fill="#ffd275"/><rect x="38" y="20" width="17" height="13" rx="1" fill="#ffe6b6"/>
+<rect x="17" y="37" width="17" height="14" rx="1" fill="#ffe6b6"/><rect x="38" y="37" width="17" height="14" rx="1" fill="#ffbd46"/>
+<path d="m18 31 6-6 4 3 5-3M18 49l6-6 5 4 4-2M39 31l5-7 10 7" stroke-width="1.4"/>
+<circle cx="46" cy="44" r="3" fill="#fff5df" stroke-width="1.4"/></g>
+<path d="m67 5 4 5m-10-1 7 5m0 4 7 1"/>
+</svg>
+<h3>剧本生成分镜</h3><p>拆分每场戏的镜头，明确机位、动作和拍摄时长。</p>
+</button>
+<button class="card" onclick="enterWorkspace('/workspace#step-6?subtab=result&view=actor', '制作演员台本')">
+<svg class="corner"><use href="#ne"/></svg>
+<svg class="art" viewBox="0 0 78 68" fill="none" stroke="#29272f" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+<circle cx="37" cy="36" r="29" fill="#eee8fc" stroke="none"/>
+<g transform="rotate(7 44 33)"><rect x="23" y="8" width="41" height="49" rx="4" fill="#b6a0ed"/><rect x="29" y="14" width="29" height="36" rx="2" fill="#fff"/>
+<path d="M34 21h15M34 27h18M34 33h12M34 39h16M34 45h8" stroke="#786199" stroke-width="1.6"/></g>
+<path d="M8 59Q9 42 23 42Q37 42 39 59Z" fill="#c0aff5"/><circle cx="23" cy="32" r="11" fill="#fff0d8"/>
+<path d="M13 34Q9 20 23 20Q36 20 34 34L29 27Q21 34 13 30Z" fill="#383440"/>
+<path d="M48 44h16q7 0 7 6v3q0 6-7 6h-6l-7 6v-6h-3q-5 0-5-5v-4q0-6 5-6Z" fill="#fff"/>
+<path d="M50 52h1m5 0h1m5 0h1" stroke-width="2.6"/>
+</svg>
+<h3>制作演员台本</h3><p>按角色整理对白和表演提示，拿到现场就能排练。</p>
+</button>
+</div>
+</section>
+
+<section class="section" id="examples">
+<div class="section-head"><div><h2>看看一场戏是怎么拍的</h2><p>从故事原稿到镜头安排，打开案例，体验完整的创作过程。</p></div></div>
+<div class="cases" id="caseList"></div>
+</section>
+
+<section class="about" id="community">
+<svg class="about-art" viewBox="0 0 320 230" fill="none" stroke="white" stroke-width="3">
+<path d="M44 58h190q16 0 16 16v87q0 16-16 16H120l-43 34v-34H44q-16 0-16-16V74q0-16 16-16Z"/>
+<path d="M66 92h127M66 117h149M66 142h90M247 12l4 18 17 5-17 5-4 18-5-18-17-5 17-5ZM274 75l12-17M291 94l23-4M244 199l6 24M271 182l26 13"/>
+</svg>
+<div><div class="kicker"><svg width="17" height="17"><use href="#spark"/></svg>创作者共创计划</div>
+<h2>你提需求，我来开发。</h2>
+<p>拍摄、写剧本、剪辑时，你最想省掉哪一步？<br>告诉我你的真实困扰，一起把 FrameMind 做得更好用。</p></div>
+<button class="btn orange" onclick="feedback()">说说我的想法 <svg><use href="#arrow"/></svg></button>
+</section>
+</main>
+<footer>
+<div class="wrap foot">
+<a class="logo" href="#home"><svg><use href="#brand"/></svg>FrameMind</a>
+<div class="footlinks"><a href="#tools">创作工具</a><a href="#examples">案例库</a><a href="#community">需求共创</a></div>
+<small>© 2026 FrameMind · AI 分镜与拍摄助手</small>
+</div>
+</footer>
+
+<dialog id="modal"><div class="dtop"><div><strong id="mt">公开案例</strong><small id="mbadge">示例体验</small></div><button class="x" aria-label="关闭" onclick="modal.close()">×</button></div><div class="dbody" id="mb"></div></dialog>
+<dialog id="wide"><button class="x" aria-label="关闭大图" onclick="wide.close()">×</button><div id="screenHost"></div></dialog>
+<div id="toast" role="status"></div>
+
+<script src="/static/js/auth_modal.js"></script>
+<script src="/static/js/home.js"></script>
+</body>
+</html>
