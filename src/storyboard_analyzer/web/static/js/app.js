@@ -1588,64 +1588,69 @@
 
 
 
-    // Public Access Gate check
+    // 清理上一账号的前端内存视图与缓存，防止退出或换号后闪现旧作品
+    function clearWorkspaceAccountState() {
+      try {
+        if (typeof dramaProjects !== "undefined") dramaProjects = [];
+        if (typeof activeDramaProjectId !== "undefined") activeDramaProjectId = "";
+        if (typeof activeDramaEpisodes !== "undefined") activeDramaEpisodes = [];
+        if (typeof currentDramaEpisode !== "undefined") currentDramaEpisode = null;
+        if (typeof dramaBibleCharacters !== "undefined") dramaBibleCharacters = [];
+        if (typeof dramaBibleOutlines !== "undefined") dramaBibleOutlines = [];
+        const dsList = document.getElementById("dsProjectList");
+        if (dsList) dsList.innerHTML = "";
+        const dsEp = document.getElementById("dsEpisodeList");
+        if (dsEp) dsEp.innerHTML = "";
+        const histList = document.getElementById("historyList");
+        if (histList) histList.innerHTML = "";
+      } catch (_) {}
+    }
+
+    // 统一工作台准入校验：公网模式严格以服务端有效会话为准，彻底移除旧问答弹窗
     async function checkPublicAccessGate() {
+      const overlay = document.getElementById("accessGateOverlay");
+      if (overlay) overlay.style.display = "none";
       try {
         const res = await fetch("/api/access/status");
         if (!res.ok) return;
         const data = await res.json();
-        const overlay = document.getElementById("accessGateOverlay");
-        if (!overlay) return;
-        if (data.enabled && !data.unlocked) {
-          document.getElementById("accessGateQuestion").textContent = data.question || "猜猜 hub 主的名字是？？";
-          overlay.style.display = "flex";
-          setTimeout(() => document.getElementById("accessGateInput")?.focus(), 80);
-        } else {
-          overlay.style.display = "none";
+        if (data.requires_auth && !data.authenticated) {
+          clearWorkspaceAccountState();
+          const currentTarget = window.location.pathname + window.location.search + window.location.hash;
+          if (window.FMAuth && typeof window.FMAuth.openAuthModal === "function") {
+            window.FMAuth.openAuthModal("login", currentTarget);
+          } else {
+            window.location.href = `/?next=${encodeURIComponent(currentTarget)}`;
+          }
         }
       } catch (_) {}
     }
 
     async function submitAccessGateAnswer() {
-      const input = document.getElementById("accessGateInput");
-      const errEl = document.getElementById("accessGateError");
-      const btn = document.getElementById("accessGateBtn");
-      const answer = (input?.value || "").trim();
-      if (!answer) {
-        errEl.textContent = "请先输入答案";
-        return;
-      }
-      btn.disabled = true;
-      errEl.textContent = "";
-      try {
-        const res = await fetch("/api/access/verify", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ answer }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          errEl.textContent = data.detail || "回答不对哦，再猜猜看～";
-          input.select();
-          return;
-        }
-        document.getElementById("accessGateOverlay").style.display = "none";
-        showToast("验证通过，欢迎使用 FrameMind！");
-        window.location.reload();
-      } catch (err) {
-        errEl.textContent = "网络异常: " + err.message;
-      } finally {
-        btn.disabled = false;
+      // 旧问答入口已退役，引导至统一登录弹窗
+      const overlay = document.getElementById("accessGateOverlay");
+      if (overlay) overlay.style.display = "none";
+      if (window.FMAuth && typeof window.FMAuth.openAuthModal === "function") {
+        window.FMAuth.openAuthModal("login", window.location.pathname + window.location.search + window.location.hash);
       }
     }
 
     async function loadUserQuotaBadge() {
+      const el = document.getElementById("userQuotaBadge");
+      if (!el) return;
       try {
+        const accessRes = await fetch("/api/access/status");
+        if (accessRes.ok) {
+          const accessData = await accessRes.json();
+          // 公网模式下额度统一由顶栏新账号体系展示，隐藏旧体验码配额徽标避免冲突
+          if (accessData.deploy_mode === "public") {
+            el.style.display = "none";
+            return;
+          }
+        }
         const res = await fetch("/api/quota/me");
         if (!res.ok) return;
         const data = await res.json();
-        const el = document.getElementById("userQuotaBadge");
-        if (!el) return;
         if (data.has_code) {
           el.textContent = `额度 ${(data.remaining_tokens || 0).toLocaleString()} Tok`;
           el.title = `体验码 ${data.code}｜已用 ${data.used_tokens} / 总额度 ${data.quota_tokens} Tokens`;

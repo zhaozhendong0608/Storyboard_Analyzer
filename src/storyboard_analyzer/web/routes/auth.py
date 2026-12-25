@@ -217,6 +217,39 @@ def auth_logout(request: Request) -> JSONResponse:
     return resp
 
 
+# P1-02: 找回密码后的短时一次性恢复码保存确认令牌（仅绑定当次恢复的用户，10 分钟失效）
+_RECOVERY_ACK_TOKENS: dict[str, tuple[int, float]] = {}
+
+
+class RecoveryAckRequest(BaseModel):
+    ack_token: str = ""
+
+
+def _issue_recovery_ack_token(user_id: int) -> str:
+    import secrets
+
+    now_ts = time.time()
+    # 顺带清理过期令牌
+    expired = [k for k, (_, exp) in _RECOVERY_ACK_TOKENS.items() if exp <= now_ts]
+    for k in expired:
+        _RECOVERY_ACK_TOKENS.pop(k, None)
+    tok = secrets.token_urlsafe(24)
+    _RECOVERY_ACK_TOKENS[tok] = (int(user_id), now_ts + 600.0)
+    return tok
+
+
+def _consume_recovery_ack_token(tok: str) -> int | None:
+    if not tok:
+        return None
+    item = _RECOVERY_ACK_TOKENS.pop(tok, None)
+    if not item:
+        return None
+    uid, exp = item
+    if time.time() > exp:
+        return None
+    return uid
+
+
 @router.post("/api/auth/recover")
 def auth_recover(req: RecoverRequest, request: Request) -> JSONResponse:
     ip = request.client.host if request.client else "local"
@@ -228,7 +261,22 @@ def auth_recover(req: RecoverRequest, request: Request) -> JSONResponse:
         raise HTTPException(status_code=403, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    resp = JSONResponse({"ok": True, "new_recovery_code": new_code})
+    # 查找该用户 ID 以签发短时确认令牌（旧会话已作废）
+    ack_token = ""
+    try:
+        conn = store._connect()
+        try:
+            row = conn.execute(
+                "SELECT id FROM users WHERE LOWER(username) = LOWER(?)",
+                ((req.username or "").strip(),),
+            ).fetchone()
+            if row:
+                ack_token = _issue_recovery_ack_token(int(row["id"]))
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    resp = JSONResponse({"ok": True, "new_recovery_code": new_code, "recovery_ack_token": ack_token})
     resp.delete_cookie(SESSION_COOKIE_NAME, path="/")
     return resp
 
@@ -246,9 +294,16 @@ def auth_rotate_recovery(req: RotateRecoveryRequest, request: Request) -> dict[s
 
 
 @router.post("/api/auth/recovery-code/ack")
-def auth_ack_recovery(request: Request) -> dict[str, Any]:
-    user = require_active_user(request)
-    get_user_store().acknowledge_recovery_saved(user["id"])
+def auth_ack_recovery(request: Request, req: RecoveryAckRequest | None = None) -> dict[str, Any]:
+    user = get_current_user_optional(request)
+    if user:
+        get_user_store().acknowledge_recovery_saved(user["id"])
+        return {"ok": True}
+    tok = (req.ack_token if req else "").strip()
+    uid = _consume_recovery_ack_token(tok)
+    if uid is None:
+        raise HTTPException(status_code=401, detail="登录状态或恢复确认令牌已失效，请重新登录后确认")
+    get_user_store().acknowledge_recovery_saved(uid)
     return {"ok": True}
 
 

@@ -68,7 +68,7 @@
           : u.vip_intent
           ? `已登记了解意向（${esc(u.vip_intent_reason || "暂未选择具体原因")}），暂未扣费。`
           : "计划提供更多生成额度、批量导出与团队协作。当前暂未开放线上付费。"
-      }</p>${!ent.is_vip ? `<button class="link mt" onclick="ACC.openVipIntent()">${u.vip_intent ? "修改或撤回意向 →" : "了解并登记 VIP 意向 →"}</button>` : ""}</div>` +
+      }</p><button class="link mt" onclick="ACC.openVipIntent()">${u.vip_intent ? "查看/修改或撤回 VIP 意向 →" : "了解并登记 VIP 意向 →"}</button></div>` +
       `</aside></div>`;
   }
 

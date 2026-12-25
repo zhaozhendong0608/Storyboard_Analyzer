@@ -93,3 +93,7 @@ FrameMind/
 │           └── guide.html          # 项目功能与帮助手册（/guide）
 └── tests/test_pipeline.py          # 单元测试
 ```
+
+---
+
+© 2026 东子 · FrameMind. All Rights Reserved.

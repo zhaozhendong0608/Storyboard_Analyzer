@@ -29,13 +29,20 @@ def get_quota_store() -> QuotaStore:
 
 
 def _admin_secret() -> str:
-    return os.environ.get("FRAMEMIND_ADMIN_SECRET", "dongzi-admin").strip()
+    # 严禁使用硬编码默认凭据；仅在显式配置环境变量时启用密钥头校验
+    return os.environ.get("FRAMEMIND_ADMIN_SECRET", "").strip()
 
 
-def _require_admin(x_admin_secret: str | None) -> None:
+def _require_admin(request: Request, x_admin_secret: str | None) -> None:
+    from .auth import get_current_user_optional
+
+    user = get_current_user_optional(request)
+    if user and user.get("role") == "admin":
+        return
     expected = _admin_secret()
-    if not expected or (x_admin_secret or "").strip() != expected:
-        raise HTTPException(status_code=401, detail="管理员密钥错误")
+    if expected and (x_admin_secret or "").strip() == expected:
+        return
+    raise HTTPException(status_code=403, detail="仅运营管理员可访问此后台接口")
 
 
 def _fetch_deepseek_balance() -> dict[str, Any]:
@@ -99,8 +106,11 @@ def get_my_quota(request: Request) -> dict[str, Any]:
 
 
 @router.get("/api/admin/overview")
-def admin_overview(x_admin_secret: str | None = Header(default=None)) -> dict[str, Any]:
-    _require_admin(x_admin_secret)
+def admin_overview(
+    request: Request,
+    x_admin_secret: str | None = Header(default=None),
+) -> dict[str, Any]:
+    _require_admin(request, x_admin_secret)
     store = get_quota_store()
     codes = store.list_codes()
     logs = store.list_recent_logs(limit=60)
@@ -123,9 +133,10 @@ def admin_overview(x_admin_secret: str | None = Header(default=None)) -> dict[st
 @router.post("/api/admin/codes")
 def admin_create_codes(
     req: AdminCreateCodesRequest,
+    request: Request,
     x_admin_secret: str | None = Header(default=None),
 ) -> dict[str, Any]:
-    _require_admin(x_admin_secret)
+    _require_admin(request, x_admin_secret)
     created = get_quota_store().create_codes(
         count=req.count,
         prefix=req.prefix,
@@ -139,9 +150,10 @@ def admin_create_codes(
 def admin_update_code(
     code: str,
     req: AdminUpdateCodeRequest,
+    request: Request,
     x_admin_secret: str | None = Header(default=None),
 ) -> dict[str, Any]:
-    _require_admin(x_admin_secret)
+    _require_admin(request, x_admin_secret)
     updated = get_quota_store().update_code(
         code=code,
         add_tokens=req.add_tokens,
@@ -157,9 +169,10 @@ def admin_update_code(
 @router.delete("/api/admin/codes/{code}")
 def admin_delete_code(
     code: str,
+    request: Request,
     x_admin_secret: str | None = Header(default=None),
 ) -> dict[str, Any]:
-    _require_admin(x_admin_secret)
+    _require_admin(request, x_admin_secret)
     ok = get_quota_store().delete_code(code)
     if not ok:
         raise HTTPException(status_code=404, detail="体验码不存在")

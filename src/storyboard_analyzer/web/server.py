@@ -156,9 +156,32 @@ async def _no_cache_frontend_assets(request, call_next):
 
 
 # ============================================================================
-# Optional Public Access Gate (enabled when FRAMEMIND_ACCESS_ANSWER is set)
+# 部署模式与统一会话准入控制（P0-01）
+# FRAMEMIND_DEPLOY_MODE:
+#   - "public": 公网模式，私有 API 与工作台严格以服务端有效账号会话授权
+#   - "local":  本地单机模式，保留免登录本地工作流与本机目录操作
+#   - 未设置时：若存在 RENDER / FRAMEMIND_PUBLIC_MODE=1 / FRAMEMIND_ACCESS_ANSWER，则自动进入 public 模式，否则为 local 模式
 # ============================================================================
 _ACCESS_COOKIE_NAME = "framemind_access_token"
+
+
+def get_deploy_mode() -> str:
+    """获取当前部署模式：'public' 或 'local'。"""
+    explicit = os.environ.get("FRAMEMIND_DEPLOY_MODE", "").strip().lower()
+    if explicit in ("public", "local"):
+        return explicit
+    if (
+        os.environ.get("RENDER", "").strip()
+        or os.environ.get("FRAMEMIND_PUBLIC_MODE", "").strip().lower() in ("1", "true", "yes")
+        or os.environ.get("FRAMEMIND_ACCESS_ANSWER", "").strip()
+    ):
+        return "public"
+    return "local"
+
+
+def is_public_mode() -> bool:
+    """是否为公网部署模式。"""
+    return get_deploy_mode() == "public"
 
 
 def _get_access_gate_config() -> tuple[str, str]:
@@ -171,36 +194,30 @@ def _expected_access_token(answer: str) -> str:
     return hashlib.sha256(f"framemind-gate::{answer}".encode("utf-8")).hexdigest()
 
 
+# 公网模式下允许匿名访问的公开 API 前缀
+_PUBLIC_API_PREFIXES = (
+    "/api/auth/",
+    "/api/access/",
+    "/api/public/",
+    "/api/cocreate/public",
+    "/api/cocreate/config",
+)
+
+
 @app.middleware("http")
 async def _access_gate_middleware(request, call_next):
-    _, answer = _get_access_gate_config()
     path = request.url.path
-    if (
-        answer
-        and path.startswith("/api/")
-        and not path.startswith("/api/access/")
-        and not path.startswith("/api/admin/")
-        and not path.startswith("/api/quota/")
-        and not path.startswith("/api/auth/")
-        and not path.startswith("/api/cocreate/")
-        and not path.startswith("/api/ops/")
-    ):
-        from .routes.auth import get_current_user_optional
+    if is_public_mode() and path.startswith("/api/"):
+        is_public_api = any(path.startswith(p) for p in _PUBLIC_API_PREFIXES)
+        if not is_public_api:
+            from .routes.auth import get_current_user_optional
 
-        user = get_current_user_optional(request)
-        unlocked = user is not None
-        if not unlocked:
-            token = request.cookies.get(_ACCESS_COOKIE_NAME, "")
-            unlocked = token == _expected_access_token(answer)
-        if not unlocked:
-            invite_code = (request.cookies.get("framemind_invite_code") or "").strip()
-            if invite_code:
-                from .routes.quota import get_quota_store
-
-                info = get_quota_store().get_code(invite_code)
-                unlocked = bool(info and info.get("enabled"))
-        if not unlocked:
-            return JSONResponse(status_code=401, content={"detail": "请先注册登录或输入体验码解锁访问"})
+            user = get_current_user_optional(request)
+            if user is None:
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "请先注册或登录后再使用工作台功能"},
+                )
     return await call_next(request)
 
 
@@ -210,37 +227,46 @@ class AccessVerifyRequest(BaseModel):
 
 @app.get("/api/access/status")
 def get_access_status(request: Request) -> dict[str, Any]:
-    question, answer = _get_access_gate_config()
-    if not answer:
-        return {"enabled": False, "unlocked": True, "question": question}
-    token = request.cookies.get(_ACCESS_COOKIE_NAME, "")
-    unlocked = token == _expected_access_token(answer)
-    if not unlocked:
-        invite_code = (request.cookies.get("framemind_invite_code") or "").strip()
-        if invite_code:
-            from .routes.quota import get_quota_store
+    """统一返回部署模式与当前会话状态（公网模式不再触发旧问答二次弹窗）。"""
+    mode = get_deploy_mode()
+    from .routes.auth import get_current_user_optional
 
-            info = get_quota_store().get_code(invite_code)
-            unlocked = bool(info and info.get("enabled"))
+    user = get_current_user_optional(request)
+    if mode == "public":
+        return {
+            "enabled": False,
+            "unlocked": user is not None,
+            "requires_auth": True,
+            "authenticated": user is not None,
+            "deploy_mode": "public",
+            "question": "",
+        }
     return {
-        "enabled": True,
-        "unlocked": unlocked,
-        "question": question,
+        "enabled": False,
+        "unlocked": True,
+        "requires_auth": False,
+        "authenticated": user is not None,
+        "deploy_mode": "local",
+        "question": "",
     }
 
 
 @app.post("/api/access/verify")
-def verify_access_answer(req: AccessVerifyRequest) -> JSONResponse:
-    _, answer = _get_access_gate_config()
+def verify_access_answer(req: AccessVerifyRequest, request: Request) -> JSONResponse:
+    """公网模式下仅保留已登录用户的体验码兑换，不再提供匿名问答解锁。"""
     submitted = req.answer.strip()
+    if is_public_mode():
+        from .routes.auth import get_current_user_optional
 
-    # 1. Check if submitted value is a valid invite code (works even if Q&A gate is off)
+        if get_current_user_optional(request) is None:
+            raise HTTPException(status_code=401, detail="请先注册或登录后再兑换体验码")
+
     from .routes.quota import INVITE_COOKIE_NAME, get_quota_store
 
     code_info = get_quota_store().get_code(submitted)
     if code_info:
         if not code_info.get("enabled"):
-            raise HTTPException(status_code=403, detail="该体验码已被停用，请联系 hub 主")
+            raise HTTPException(status_code=403, detail="该体验码已被停用，请联系管理员")
         resp = JSONResponse({"ok": True, "unlocked": True, "mode": "invite_code", "code": code_info["code"]})
         resp.set_cookie(
             key=INVITE_COOKIE_NAME,
@@ -249,29 +275,11 @@ def verify_access_answer(req: AccessVerifyRequest) -> JSONResponse:
             samesite="lax",
             max_age=60 * 60 * 24 * 30,
         )
-        if answer:
-            resp.set_cookie(
-                key=_ACCESS_COOKIE_NAME,
-                value=_expected_access_token(answer),
-                httponly=True,
-                samesite="lax",
-                max_age=60 * 60 * 24 * 30,
-            )
         return resp
 
-    if not answer:
-        return JSONResponse({"ok": True, "unlocked": True})
-    if submitted != answer:
-        raise HTTPException(status_code=403, detail="回答或体验码不对哦，再试试～")
-    resp = JSONResponse({"ok": True, "unlocked": True, "mode": "answer"})
-    resp.set_cookie(
-        key=_ACCESS_COOKIE_NAME,
-        value=_expected_access_token(answer),
-        httponly=True,
-        samesite="lax",
-        max_age=60 * 60 * 24 * 30,
-    )
-    return resp
+    if is_public_mode():
+        raise HTTPException(status_code=403, detail="体验码无效，请核对后重试")
+    return JSONResponse({"ok": True, "unlocked": True, "mode": "local"})
 
 # Persistent background task registry (backed by TEMP_ROOT / "tasks.json")
 _TASKS: dict[str, dict[str, Any]] = {}
@@ -1307,8 +1315,20 @@ def get_settings() -> dict[str, Any]:
     }
 
 
+def _require_admin_in_public_mode(request: Request, action_desc: str = "执行该操作") -> None:
+    """公网模式下限制仅管理员可执行全站共享配置修改或维护操作。"""
+    if not is_public_mode():
+        return
+    from .routes.auth import get_current_user_optional
+
+    user = get_current_user_optional(request)
+    if not user or user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail=f"公网模式下仅管理员可{action_desc}")
+
+
 @app.post("/api/settings")
-def update_settings(req: SettingsRequest) -> dict[str, Any]:
+def update_settings(req: SettingsRequest, request: Request) -> dict[str, Any]:
+    _require_admin_in_public_mode(request, "修改全站共享模型与路径设置")
     settings = _load_settings()
     if req.obsidian_dir is not None:
         settings["obsidian_dir"] = req.obsidian_dir.strip()
@@ -1344,7 +1364,8 @@ def get_cache_stats() -> dict[str, Any]:
 
 
 @app.post("/api/cache/clear")
-def clear_cache() -> dict[str, Any]:
+def clear_cache(request: Request) -> dict[str, Any]:
+    _require_admin_in_public_mode(request, "清理服务端共享临时缓存")
     with _TASKS_LOCK:
         active = any(t.get("status") in ("queued", "running") for t in _TASKS.values())
     if active:
@@ -1374,6 +1395,8 @@ def clear_cache() -> dict[str, Any]:
 @app.post("/api/pick-folder")
 def pick_local_folder() -> dict[str, str]:
     """Open native macOS folder picker so users don't have to type paths manually."""
+    if is_public_mode():
+        raise HTTPException(status_code=403, detail="公网部署模式已禁用服务端本机目录选择功能")
     if platform.system() != "Darwin":
         raise HTTPException(status_code=400, detail="当前系统不支持原生弹窗选目录，请手动输入路径")
     res = subprocess.run(

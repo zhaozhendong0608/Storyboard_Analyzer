@@ -1970,9 +1970,119 @@
       border: 0;
       cursor: pointer;
     }
+    /* Workspace Secondary Toolbar (Tier 2) — Aligned & Harmonized with Brand Theme */
     .topbar.sub-topbar {
-      height: 50px;
-      padding: 0 28px;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      height: auto;
+      min-height: 54px;
+      padding: 8px 0;
+      background: rgba(250, 248, 245, 0.82);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border);
+      display: block;
+    }
+    [data-theme="dark"] .topbar.sub-topbar {
+      background: rgba(14, 15, 18, 0.80);
+    }
+    .sub-topbar-inner {
+      max-width: 1160px;
+      width: 92%;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .topbar.sub-topbar .steps-nav {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      height: auto;
+      padding: 3px;
+      border-radius: 11px;
+      background: rgba(128, 128, 128, 0.06);
+      border: 1px solid var(--border);
+      overflow-x: auto;
+    }
+    [data-theme="dark"] .topbar.sub-topbar .steps-nav {
+      background: rgba(255, 255, 255, 0.04);
+    }
+    .topbar.sub-topbar .step-btn {
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--ink-muted);
+      background: transparent;
+      border: 1px solid transparent;
+      transition: all 0.18s ease;
+    }
+    .topbar.sub-topbar .step-btn:hover {
+      color: var(--ink);
+      background: rgba(128, 128, 128, 0.08);
+    }
+    .topbar.sub-topbar .step-btn.active {
+      color: #ed582e;
+      font-weight: 650;
+      background: rgba(237, 88, 46, 0.10);
+      border-color: rgba(237, 88, 46, 0.26);
+      box-shadow: 0 1px 3px rgba(237, 88, 46, 0.08);
+    }
+    [data-theme="dark"] .topbar.sub-topbar .step-btn.active {
+      color: #ff7a52;
+      background: rgba(237, 88, 46, 0.16);
+      border-color: rgba(255, 122, 82, 0.34);
+    }
+    .topbar.sub-topbar .step-btn.active::after {
+      display: none;
+    }
+    .topbar.sub-topbar .nav-divider {
+      width: 1px;
+      height: 16px;
+      background: var(--border);
+      margin: 0 4px;
+      flex-shrink: 0;
+    }
+    .topbar.sub-topbar .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+    .topbar.sub-topbar .icon-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      transition: all 0.18s ease;
+    }
+    .topbar.sub-topbar .icon-btn:hover {
+      border-color: rgba(237, 88, 46, 0.28);
+      color: #ed582e;
+      background: rgba(237, 88, 46, 0.07);
+    }
+    .topbar.sub-topbar .history-pill-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 32px;
+      padding: 0 13px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 500;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--ink);
+      transition: all 0.18s ease;
+    }
+    .topbar.sub-topbar .history-pill-btn:hover {
+      border-color: rgba(237, 88, 46, 0.4);
+      color: #ed582e;
+      background: rgba(237, 88, 46, 0.05);
     }
   </style>
 </head>
@@ -1983,33 +2093,35 @@
   </div>
 
   <header class="topbar sub-topbar">
-    <nav class="steps-nav" aria-label="工作流步骤">
-      <button class="step-btn active" data-step="1" onclick="switchStep(1)">1. 导入素材</button>
-      <button class="step-btn" data-step="2" onclick="switchStep(2)">2. 协作打包</button>
-      <button class="step-btn" data-step="3" onclick="switchStep(3)">3. 分镜报告</button>
-      <button class="step-btn" data-step="4" onclick="switchStep(4)">4. 深度蒸馏</button>
-      <span class="nav-divider" aria-hidden="true"></span>
-      <button class="step-btn" data-step="5" onclick="switchStep(5)">脚本创作</button>
-      <button class="step-btn" data-step="6" onclick="switchStep(6)">剧情工坊</button>
-    </nav>
+    <div class="sub-topbar-inner">
+      <nav class="steps-nav" aria-label="工作流步骤">
+        <button class="step-btn active" data-step="1" onclick="switchStep(1)">1. 导入素材</button>
+        <button class="step-btn" data-step="2" onclick="switchStep(2)">2. 协作打包</button>
+        <button class="step-btn" data-step="3" onclick="switchStep(3)">3. 分镜报告</button>
+        <button class="step-btn" data-step="4" onclick="switchStep(4)">4. 深度蒸馏</button>
+        <span class="nav-divider" aria-hidden="true"></span>
+        <button class="step-btn" data-step="5" onclick="switchStep(5)">脚本创作</button>
+        <button class="step-btn" data-step="6" onclick="switchStep(6)">剧情工坊</button>
+      </nav>
 
-    <div class="topbar-actions">
-      <span id="userQuotaBadge" class="mono"
-        style="display:none; font-size:12px; padding:4px 10px; border-radius:999px; border:1px solid var(--border); color:var(--accent);"
-        title="当前体验码剩余额度"></span>
-      <a class="icon-btn" href="/guide" title="帮助手册" aria-label="帮助手册">
-        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="M9.5 9.5a2.5 2.5 0 0 1 4.8.8c0 1.7-2.3 2.1-2.3 3.4"></path><line x1="12" y1="17.2" x2="12.01" y2="17.2"></line></svg>
-      </a>
-      <button class="icon-btn" onclick="openSettingsModal()" title="设置" aria-label="设置">
-        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
-      </button>
-      <button class="icon-btn" id="themeToggle" onclick="toggleTheme()" title="切换主题" aria-label="切换主题">
-        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>
-      </button>
-      <button class="ghost-btn" onclick="openDrawer()" style="display:inline-flex; align-items:center; gap:6px;">
-        <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15.5 14"></polyline></svg>
-        <span>历史记录</span>
-      </button>
+      <div class="topbar-actions">
+        <span id="userQuotaBadge" class="mono"
+          style="display:none; font-size:12px; padding:4px 10px; border-radius:999px; border:1px solid var(--border); color:#ed582e;"
+          title="当前体验码剩余额度"></span>
+        <a class="icon-btn" href="/guide" title="帮助手册" aria-label="帮助手册">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="M9.5 9.5a2.5 2.5 0 0 1 4.8.8c0 1.7-2.3 2.1-2.3 3.4"></path><line x1="12" y1="17.2" x2="12.01" y2="17.2"></line></svg>
+        </a>
+        <button class="icon-btn" onclick="openSettingsModal()" title="设置" aria-label="设置">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+        </button>
+        <button class="icon-btn" id="themeToggle" onclick="toggleTheme()" title="切换主题" aria-label="切换主题">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>
+        </button>
+        <button class="ghost-btn history-pill-btn" onclick="openDrawer()">
+          <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15.5 14"></polyline></svg>
+          <span>历史记录</span>
+        </button>
+      </div>
     </div>
   </header>
 
@@ -3505,6 +3617,11 @@
       </div>
     </div>
   </div>
+
+  <footer style="max-width:1160px; width:92%; margin:36px auto 28px; padding-top:16px; border-top:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; font-size:12px; color:var(--ink-muted);">
+    <span>FrameMind · AI 镜头语言与分镜拆解工作台</span>
+    <span>© 2026 东子 · All Rights Reserved</span>
+  </footer>
 
   <div class="toast" id="toast"></div>
 

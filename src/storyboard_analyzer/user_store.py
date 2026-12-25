@@ -1362,14 +1362,16 @@ class UserStore:
                 conn.execute("BEGIN IMMEDIATE")
                 next_num = (conn.execute("SELECT COALESCE(MAX(id), 0) FROM cocreate_ideas").fetchone()[0] or 0) + 1
                 code = f"FM-IDEA-{next_num:04d}"
+                # P1-03: 公开内容统一先审后发，直接创建公开建议时进入 pending 待审核状态
+                mod_status = "pending" if is_public else "approved"
                 cur = conn.execute(
                     """
                     INSERT INTO cocreate_ideas (
                         code, author_id, topic_id, category, title, body, status,
                         is_public, moderation_status, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, '收集中', ?, 'approved', ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, '收集中', ?, ?, ?, ?)
                     """,
-                    (code, author_id, topic_id, category, t, b, 1 if is_public else 0, ts, ts),
+                    (code, author_id, topic_id, category, t, b, 1 if is_public else 0, mod_status, ts, ts),
                 )
                 iid = int(cur.lastrowid)
                 conn.execute("COMMIT")
@@ -1788,6 +1790,10 @@ class UserStore:
             conn = self._connect()
             try:
                 rows = conn.execute("SELECT * FROM users ORDER BY id DESC").fetchall()
+                activated_set = {
+                    int(x["user_id"])
+                    for x in conn.execute("SELECT DISTINCT user_id FROM credit_reservations WHERE status = 'settled'").fetchall()
+                }
                 items: list[dict[str, Any]] = []
                 for r in rows:
                     u = self._serialize_user(conn, r)
@@ -1798,9 +1804,10 @@ class UserStore:
                     ).fetchone()[0]
                     u["ideas_count"] = int(idea_cnt)
                     ent = u["entitlement"]
+                    is_activated = ent["free_used"] > 0 or int(r["id"]) in activated_set
                     if filt == "disabled" and u["status"] == "active":
                         continue
-                    if filt == "not_activated" and (ent["free_used"] > 0 or u["status"] != "active"):
+                    if filt == "not_activated" and (is_activated or u["status"] != "active"):
                         continue
                     if filt == "has_cocreate" and idea_cnt == 0:
                         continue

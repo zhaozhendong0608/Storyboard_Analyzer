@@ -1084,9 +1084,7 @@ def generate_drama_stream_endpoint(req: DramaEpisodeGenerateRequest, request: Re
             detail="未配置大模型 API Key，请先点击右上角「模型设置」填写或使用零 API 复制 Prompt。",
         )
 
-    task_key = f"drama_gen:{req.project_id}:{secrets.token_hex(8)}"
-    credit_uid = reserve_for_ai_task(request, task_key, f"剧情分镜生成:{project.name}")
-
+    # 先完成所有本地参数校验与 Prompt 构建，再预留额度，避免构建异常留下悬空预留
     sys_p, user_p = build_drama_storyboard_prompt(
         project=project,
         episode_label=ep_lbl,
@@ -1098,6 +1096,9 @@ def generate_drama_stream_endpoint(req: DramaEpisodeGenerateRequest, request: Re
         extra_notes=req.extra_notes,
         previous_episodes=prev_eps,
     )
+
+    task_key = f"drama_gen:{req.project_id}:{secrets.token_hex(8)}"
+    credit_uid = reserve_for_ai_task(request, task_key, f"剧情分镜生成:{project.name}")
 
     def _stream():
         yield _sse_event(
@@ -1304,7 +1305,9 @@ def _resolve_chat_endpoint() -> tuple[str, str, str]:
 
 @router.post("/api/drama/sequel/ideas")
 def generate_drama_sequel_ideas(req: DramaSequelIdeasRequest, request: Request) -> dict[str, Any]:
-    invite_code = _check_invite_quota(request)
+    from .auth import release_for_ai_task, reserve_for_ai_task, settle_for_ai_task
+
+    _enforce_project_access(request, req.project_id)
     project = _load_project(req.project_id)
     prev_path = _project_dir(req.project_id) / "episodes" / Path(req.prev_episode_file).name
     if not prev_path.is_file():
@@ -1314,6 +1317,7 @@ def generate_drama_sequel_ideas(req: DramaSequelIdeasRequest, request: Request) 
     endpoint, api_key, model = _resolve_chat_endpoint()
     next_lbl = _episode_label(req.next_episode_number)
     series_memory = _load_project_memory_archive(req.project_id, before_episode_number=req.next_episode_number)
+    # 先完成所有本地参数校验与 Prompt 构建，再预留额度，避免构建失败留下悬空预留
     sys_p, user_p = build_sequel_ideas_prompt(
         project,
         prev_ep,
@@ -1324,6 +1328,10 @@ def generate_drama_sequel_ideas(req: DramaSequelIdeasRequest, request: Request) 
         strict_cast_location=req.strict_cast_location,
         series_memory=series_memory,
     )
+
+    task_key = f"drama_sequel_ideas:{req.project_id}:ep{req.next_episode_number}:{datetime.now().strftime('%H%M%S%f')}"
+    credit_uid = reserve_for_ai_task(request, task_key, f"续集创意:{project.name}")
+    invite_code = "" if credit_uid else _check_invite_quota(request)
 
     body = {
         "model": model,
@@ -1344,23 +1352,32 @@ def generate_drama_sequel_ideas(req: DramaSequelIdeasRequest, request: Request) 
         with urllib.request.urlopen(http_req, timeout=120) as resp:
             resp_data = json.loads(resp.read().decode("utf-8", errors="ignore"))
         content = ((resp_data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-        _record_invite_usage(invite_code, "drama_sequel_ideas", model, resp_data.get("usage"), sys_p + user_p, content)
         cleaned = _extract_json_block(content)
         parsed = json.loads(cleaned)
         ideas = parsed.get("ideas") if isinstance(parsed, dict) else parsed
         if not isinstance(ideas, list):
             raise ValueError("模型未返回 ideas 数组")
+        if credit_uid:
+            settle_for_ai_task(credit_uid, task_key)
+        else:
+            _record_invite_usage(invite_code, "drama_sequel_ideas", model, resp_data.get("usage"), sys_p + user_p, content)
         return {"ideas": ideas[:3]}
     except urllib.error.HTTPError as exc:
+        if credit_uid:
+            release_for_ai_task(credit_uid, task_key, f"HTTP {exc.code}")
         err_body = exc.read().decode("utf-8", errors="ignore")[:300]
         raise HTTPException(status_code=502, detail=f"模型接口报错 ({exc.code}): {err_body}") from exc
     except Exception as exc:
+        if credit_uid:
+            release_for_ai_task(credit_uid, task_key, str(exc)[:120])
         raise HTTPException(status_code=500, detail=f"生成续集灵感失败: {exc}") from exc
 
 
 @router.post("/api/drama/sequel/write/stream")
 def stream_drama_sequel_script(req: DramaSequelWriteRequest, request: Request) -> StreamingResponse:
-    invite_code = _check_invite_quota(request)
+    from .auth import release_for_ai_task, reserve_for_ai_task, settle_for_ai_task
+
+    _enforce_project_access(request, req.project_id)
     project = _load_project(req.project_id)
     prev_path = _project_dir(req.project_id) / "episodes" / Path(req.prev_episode_file).name
     if not prev_path.is_file():
@@ -1370,6 +1387,7 @@ def stream_drama_sequel_script(req: DramaSequelWriteRequest, request: Request) -
     endpoint, api_key, model = _resolve_chat_endpoint()
     next_lbl = _episode_label(req.next_episode_number)
     series_memory = _load_project_memory_archive(req.project_id, before_episode_number=req.next_episode_number)
+    # 先构建 Prompt 再预留额度
     sys_p, user_p = build_sequel_script_prompt(
         project=project,
         prev_episode=prev_ep,
@@ -1381,6 +1399,10 @@ def stream_drama_sequel_script(req: DramaSequelWriteRequest, request: Request) -
         strict_cast_location=req.strict_cast_location,
         series_memory=series_memory,
     )
+
+    task_key = f"drama_sequel_write:{req.project_id}:ep{req.next_episode_number}:{datetime.now().strftime('%H%M%S%f')}"
+    credit_uid = reserve_for_ai_task(request, task_key, f"续集写作:{project.name}")
+    invite_code = "" if credit_uid else _check_invite_quota(request)
 
     def _stream():
         body = {
@@ -1401,6 +1423,7 @@ def stream_drama_sequel_script(req: DramaSequelWriteRequest, request: Request) -
         )
         chunks: list[str] = []
         usage_info: dict[str, Any] | None = None
+        settled = False
         try:
             with urllib.request.urlopen(http_req, timeout=240) as resp:
                 for raw_line in resp:
@@ -1422,13 +1445,22 @@ def stream_drama_sequel_script(req: DramaSequelWriteRequest, request: Request) -
                     except Exception:
                         continue
             full_script = "".join(chunks)
-            _record_invite_usage(invite_code, "drama_sequel_write", model, usage_info, sys_p + user_p, full_script)
+            if not full_script.strip():
+                raise ValueError("模型未返回有效续集内容")
+            if credit_uid:
+                settle_for_ai_task(credit_uid, task_key)
+                settled = True
+            else:
+                _record_invite_usage(invite_code, "drama_sequel_write", model, usage_info, sys_p + user_p, full_script)
             yield _sse_event("done", {"script": full_script})
         except urllib.error.HTTPError as exc:
             err_body = exc.read().decode("utf-8", errors="ignore")[:300]
             yield _sse_event("error", {"detail": f"模型接口报错 ({exc.code}): {err_body}"})
         except Exception as exc:
             yield _sse_event("error", {"detail": f"生成续集剧本失败: {exc}"})
+        finally:
+            if credit_uid and not settled:
+                release_for_ai_task(credit_uid, task_key, "续集写作未完成或中断")
 
     return StreamingResponse(_stream(), media_type="text/event-stream")
 
@@ -1700,8 +1732,13 @@ def _build_drama_project_context_block(project_id: str) -> str:
 
 
 @router.post("/api/drama/assistant/chat")
-def drama_assistant_chat(req: DramaAssistantChatRequest) -> StreamingResponse:
-    """剧情工坊 AI 编剧助手流式对话接口（双层提示词 + 项目上下文感知）。"""
+def drama_assistant_chat(req: DramaAssistantChatRequest, request: Request) -> StreamingResponse:
+    """剧情工坊 AI 编剧助手流式对话接口（双层提示词 + 项目上下文感知 + 额度账本）。"""
+    from .auth import release_for_ai_task, reserve_for_ai_task, settle_for_ai_task
+
+    if req.project_id.strip():
+        _enforce_project_access(request, req.project_id.strip())
+
     raw_settings = _load_settings()
     api_key, _ = _resolve_llm_api_key(raw_settings)
     base_url = str(raw_settings.get("llm_base_url") or "https://api.deepseek.com").rstrip("/")
@@ -1728,6 +1765,10 @@ def drama_assistant_chat(req: DramaAssistantChatRequest) -> StreamingResponse:
     for m in trimmed_messages:
         llm_messages.append({"role": m.role, "content": m.content})
 
+    # 先完成所有本地参数校验与 Prompt 构建，再预留额度
+    task_key = f"drama_assistant:{req.project_id or 'global'}:{datetime.now().strftime('%H%M%S%f')}"
+    credit_uid = reserve_for_ai_task(request, task_key, f"AI编剧助手:{preset['name']}")
+
     endpoint = (
         f"{base_url}/v1/chat/completions"
         if not base_url.endswith("/v1")
@@ -1752,6 +1793,8 @@ def drama_assistant_chat(req: DramaAssistantChatRequest) -> StreamingResponse:
 
     def _event_generator():
         yield _sse_event("meta", {"model": model, "preset_id": preset["id"], "preset_name": preset["name"]})
+        received_any = False
+        settled = False
         try:
             with urllib.request.urlopen(req_obj, timeout=180) as resp:
                 for raw_line in resp:
@@ -1771,12 +1814,21 @@ def drama_assistant_chat(req: DramaAssistantChatRequest) -> StreamingResponse:
                     delta = choices[0].get("delta") or {}
                     content = delta.get("content") or ""
                     if content:
+                        received_any = True
                         yield _sse_event("delta", {"content": content})
+            if not received_any:
+                raise ValueError("模型未返回有效对话内容")
+            if credit_uid:
+                settle_for_ai_task(credit_uid, task_key)
+                settled = True
             yield _sse_event("done", {"ok": True})
         except urllib.error.HTTPError as exc:
             err_body = exc.read().decode("utf-8", errors="ignore")[:300]
             yield _sse_event("error", {"message": f"大模型接口返回错误（HTTP {exc.code}）：{err_body}"})
         except Exception as exc:
             yield _sse_event("error", {"message": f"AI 编剧助手对话失败：{exc}"})
+        finally:
+            if credit_uid and not settled:
+                release_for_ai_task(credit_uid, task_key, "编剧助手对话未完成或中断")
 
     return StreamingResponse(_event_generator(), media_type="text/event-stream")
