@@ -273,97 +273,81 @@
         <div class="feature-title">本地与全网视频统一接入</div>
         <div class="feature-desc">支持本地 MP4 / MOV / MKV，以及 YouTube、B站等在线链接（内置 yt-dlp，字幕限流 429 自动容错降级，不中断视频下载）。</div>
       </div>
+    </div>
+
+    <h3 style="margin:22px 0 10px; font-size:15px; color:var(--accent); font-weight:700;">1. 双工作台、账号权益与创作者生态</h3>
+    <div class="feature-grid">
       <div class="feature-card">
-        <div class="feature-title">按风格动态分辨率与哈希断点缓存</div>
-        <div class="feature-desc">知识解说类自动拉取 720p 保证地图图表清晰，其余体裁 480p 省带宽；同一视频基于内容指纹缓存，换风格 1 秒出新包。</div>
+        <div class="feature-title">双工作台架构：简约工作台（/workspace/simple）+ 专业工作台（/workspace/pro）</div>
+        <div class="feature-desc">面向普通创作者与手机端推出独立「简约工作台」，提供 4 大直观入口（我有文案、我有一个想法、制作演员台本、拆解参考视频）、逐镜拍摄卡片（大白话机位动作提示 + 拍完自动跳下一未拍镜 + 进度持久化）、完整清单与我的作品；公网下普通账号与 VIP 默认进入简约版，Admin 账号可在简约模式与专业模式间一键双向切换并记住偏好，本地单机模式完整保留专业工作台。</div>
       </div>
       <div class="feature-card">
-        <div class="feature-title">三档切镜灵敏度 + 竖屏防拉伸拼图</div>
-        <div class="feature-desc">支持宽松（暗场/Vlog 防过切）、标准、精细（抓口播跳切）三档切镜灵敏度，切换档位自动重算并复用音视频缓存；9:16 竖屏与超宽屏视频自动等比缩放加黑边填充，画面不再拉伸变形。</div>
+        <div class="feature-title">统一账号体系、权益额度账本与恢复码安全机制</div>
+        <div class="feature-desc">支持注册、登录与一次性恢复码找回密码（含找回后短时安全确认机制）；公网模式（<code>FRAMEMIND_DEPLOY_MODE=public</code>）严格以服务端会话授权私有接口并按账号隔离作品归属。内置「预留 → 成功结算 / 异常退回」事务级额度账本，统一支持免费体验次数、体验 VIP、付费 VIP 与管理员无限额度，失败或中断自动退回不重复扣费。</div>
       </div>
       <div class="feature-card">
-        <div class="feature-title">3x3 故事板拼图 + 单镜缩略图 + 16kHz 原生音频</div>
-        <div class="feature-desc">每 9 帧拼为带镜头编号与绝对时间戳水印的 1080p 网格图，同时自动保存 320×180 单镜缩略图（shots/）与超轻量单声道 MP3，让 Gemini 真正“看图听声”。</div>
+        <div class="feature-title">创作者共创空间（/cocreate）与个人中心（/account）</div>
+        <div class="feature-desc">创作者可在共创空间提交私密建议、查看团队回复与进度状态、自愿扫码加入创作者交流群（二期公开讨论默认关闭并遵循先审后发）；个人中心集中展示当前权益与剩余额度，支持随时独立登记、修改或撤回 VIP 意向（与体验 VIP 状态互不干扰）并管理站内通知。</div>
       </div>
       <div class="feature-card">
-        <div class="feature-title">字幕优先与跨平台 Whisper 适配</div>
-        <div class="feature-desc">优先复用本地或在线字幕；无字幕时支持本地 Whisper（自动识别 Apple Silicon Metal / CUDA / CPU int8），也可一键跳过直接让 Gemini 听音频。</div>
+        <div class="feature-title">Admin 独有运营后台（/ops）与 VIP 计划管理</div>
+        <div class="feature-desc">仅管理员可见的运营后台，提供实时激活/留存指标概览、专属「VIP 计划管理」界面（一站式调整新用户免费次数、VIP 每日额度与赠送天数，按明确 VIP 意向 / 体验 VIP / 付费 VIP 筛选并一键赠送或结束体验 VIP）、创作者需求处理、全操作审计日志，以及版本化、可重复执行的 SQLite 一致性备份与旧库迁移工具。</div>
       </div>
-      <div class="feature-card">
-        <div class="feature-title">长视频断点续写与多次合并（零 API 接力）</div>
-        <div class="feature-desc">Pydantic 强契约校验 + 截断自动修复；当长视频时序覆盖率低于 90% 时，自动生成续写 Prompt，一键复制回同一个 AI Studio 对话接力生成（建议将 AI Studio 右侧 Thinking level 调为 Low 提速 5~10 倍），支持多次合并直到 100% 完整。</div>
-      </div>
-      <div class="feature-card">
-        <div class="feature-title">Obsidian 4 列图文对照分镜表 + 一键导入</div>
-        <div class="feature-desc">支持 macOS 原生弹窗选择 Obsidian 目录并持久化；导出时自动将单镜缩略图归档至 assets/&lt;视频名&gt;_shots/，以清爽 4 列卡片表格嵌入 200px 画面缩略图与中英文双语景别，实现真正的图文对照拉片。</div>
-      </div>
-      <div class="feature-card">
-        <div class="feature-title">DeepSeek V3 / R1 流式蒸馏 + Obsidian 历史回显</div>
-        <div class="feature-desc">勾选报告时实时估算总字符与 Token 数并在超限时预警；采用 SSE 流式输出，完成后自动本地存档并同步读取已配置的 Obsidian 目录历史蒸馏记录，右侧栏点击即可回显正文并一键带入脚本创作。</div>
-      </div>
+    </div>
+
+    <h3 style="margin:24px 0 10px; font-size:15px; color:var(--accent); font-weight:700;">2. AI 脚本创作与剧情工坊（Step 5–6）</h3>
+    <div class="feature-grid">
       <div class="feature-card">
         <div class="feature-title">Step 5 脚本创作：AI 拍摄策划助手 + 风格迁移实拍手册</div>
-        <div class="feature-desc">下拉选择已分析博主即可自动勾选其全部分镜报告并载入《风格圣经》（优先读取 Obsidian 存档）；右侧内置「AI 拍摄策划助手（Copilot）」，支持切换多角色预设、自动感知左侧博主风格与表单状态、多轮采编收敛后输出「拟回填方案预览卡」，一键覆盖填入或仅追加新地点到左侧白名单，再结合「复制导演级 Prompt（零 API）」与「一键流式生成」产出实拍手册。</div>
+        <div class="feature-desc">下拉选择已分析博主即可自动勾选其全部分镜报告并载入《风格圣经》；右侧内置「AI 拍摄策划助手（Copilot）」，支持切换多角色预设、自动感知左侧博主风格与表单状态、多轮采编收敛后输出「拟回填方案预览卡」，一键覆盖填入或仅追加新地点到左侧白名单，再结合「复制导演级 Prompt（零 API）」与「一键流式生成」产出实拍手册。</div>
       </div>
       <div class="feature-card">
-        <div class="feature-title">长脚本自动多轮接力续写 + 截断抢救</div>
-        <div class="feature-desc">当单轮生成累计时长低于目标时长 90% 时，后端自动发起多轮接力续写（最多 6 轮），按各地点剩余时长配额自然衔接并自动合并重编镜号；若模型输出中途截断，自动抢救全部完整镜头。</div>
+        <div class="feature-title">长脚本自动多轮接力续写 + 一键导出原生 Excel（.xlsx）</div>
+        <div class="feature-desc">当单轮生成累计时长低于目标时长 90% 时，后端自动发起多轮接力续写（最多 6 轮）并合并重编镜号，截断时自动抢救完整镜头；零外部依赖直接导出双 Sheet Excel 工作簿（Sheet 1 含 19 列完整实拍字段，Sheet 2 汇总地点拍摄指南与坏天气 Plan B）。</div>
       </div>
       <div class="feature-card">
-        <div class="feature-title">一键导出原生 Excel（.xlsx）分镜脚本</div>
-        <div class="feature-desc">零外部依赖直接生成双 Sheet Excel 工作簿：Sheet 1「分镜脚本表」包含 19 列完整实拍字段（景别/帧率/焦段/机位/运镜/台词/光影/转场等），Sheet 2「地点拍摄指南」汇总光影策略、坏天气 Plan B 与 5 秒必录声音清单。</div>
+        <div class="feature-title">Step 6 剧情工坊：AI 编剧与大纲 + 4 子工作台 + 导演/演员双视图</div>
+        <div class="feature-desc">主区默认进入「0. AI 编剧与大纲」（内置总编剧·反向深挖大纲、人物与关系架构师、爽点与反转策划、台词医生 4 套人格，先反向追问再输出「剧集圣经 / 出镜人物表 / 分集大纲」拟回填预览卡，支持每集独立设置目标时长并一键带入拆解分镜），与「1. 剧本与生成」「2. 分镜与演员本」「3. 全剧串联与体检」形成闭环；一次生成同步产出导演分镜与演员走戏本（支持双语 Excel、A4 演员 PDF 及 Obsidian 导出）。</div>
       </div>
       <div class="feature-card">
-        <div class="feature-title">统一设置中心：模型 API、Obsidian 存储与提示词预设</div>
-        <div class="feature-desc">接口返回掩码密钥并支持环境变量（FRAMEMIND_LLM_API_KEY / DEEPSEEK_API_KEY / OPENAI_API_KEY）；右上角「设置」进入页面级统一设置中心，左侧三分区管理「大模型与 API」、「Obsidian 与存储」（含本地仓库路径配置与 temp_workspace/ 一键清理临时缓存）与「提示词预设」（集中管理「AI 策划助手角色」「实拍手册主提示词」与「AI 编剧助手角色」三套系统提示词，支持自定义持久化与一键恢复出厂默认）。</div>
+        <div class="feature-title">AI 续集编剧室、全剧串联与 AI 串联体检审批修复</div>
+        <div class="feature-desc">写续集自动注入 EP01→EP(N-1) 全剧定稿记忆归档（剧情、人物状态、道具归属），支持锁定限定人物与场景；自动按集数串联全剧 ★ 定稿剧情，支持一键切换「💬 精简对话版」与导出 TXT；内置「🔍 AI 串联体检」，标出不合格集数后须编剧审核确认才执行最小侵入式定向修复。</div>
+      </div>
+    </div>
+
+    <h3 style="margin:24px 0 10px; font-size:15px; color:var(--accent); font-weight:700;">3. 视频拉片拆解与方法论蒸馏（Step 1–4）</h3>
+    <div class="feature-grid">
+      <div class="feature-card">
+        <div class="feature-title">智能切镜、竖屏防拉伸拼图与三帧采样</div>
+        <div class="feature-desc">支持宽松/标准/精细三档切镜灵敏度、400ms 碎片镜合并与超 120 镜自动分段打包；2.5~5 秒镜头采首/尾 2 帧、超 5 秒采首/中/尾 3 帧；9:16 竖屏自动等比缩放加黑边填充防拉伸，每 9 帧拼为带时间戳水印的 3x3 故事板拼图并提取 16kHz 轻量音频。</div>
       </div>
       <div class="feature-card">
-        <div class="feature-title">超多镜头保护 + 中长镜头首/中/尾三帧采样</div>
-        <div class="feature-desc">自动合并短于 400ms 的误切碎片镜头；单批超 120 镜时自动拆分 part_01/、part_02/... 子包并在 Web 端支持一键复制各段 Prompt。2.5~5 秒镜头采首/尾 2 帧、超 5 秒镜头采首/中/尾 3 帧，显著提升推拉摇移等运镜判断准确度。</div>
+        <div class="feature-title">动态分辨率、哈希断点缓存与字幕/Whisper 适配</div>
+        <div class="feature-desc">知识解说自动拉取 720p 保证图表清晰，其余体裁 480p 省带宽；同一视频基于内容指纹缓存，换风格 1 秒出包；优先复用本地或在线字幕，无字幕时支持本地 Whisper（自动识别 Apple Silicon Metal / CUDA / CPU int8）或一键跳过。</div>
       </div>
       <div class="feature-card">
-        <div class="feature-title">交互式量化数据看板（缩放 + 悬浮看截图）</div>
-        <div class="feature-desc">报告页内置景别占比分布图（点击可直接筛选下方分镜表）与镜头时长节奏曲线，支持弹窗放大、鼠标滚轮以指针为中心缩放、拖拽平移、纵轴自适应（避开超长尖峰遮挡），悬浮任意节点可即时预览该镜头的 16:9 画面截图与详情。</div>
+        <div class="feature-title">长视频零 API 断点续写 + 交互式量化数据看板</div>
+        <div class="feature-desc">Pydantic 强契约校验 + 截断自动修复，时序覆盖率低于 90% 时自动生成续写 Prompt 并支持多次合并；报告页内置景别占比分布图与镜头时长节奏曲线，支持弹窗放大、滚轮缩放、拖拽平移与悬浮即时预览镜头截图。</div>
       </div>
       <div class="feature-card">
-        <div class="feature-title">博主 / 合集标签管理与自动目录归档</div>
-        <div class="feature-desc">本地按 output/&lt;博主名&gt;/&lt;视频名&gt;/ 独立归档（兼容旧版平铺文件），事后修改博主名自动搬移对应报告与素材包；导出 Obsidian 自动按博主子目录归类并写入 YAML 属性；深度蒸馏页支持按博主与标签胶囊筛选并一键全选。</div>
+        <div class="feature-title">DeepSeek 流式蒸馏 + Obsidian 4 列图文对照归档</div>
+        <div class="feature-desc">勾选报告实时估算 Token 并超限预警，SSE 流式输出《博主圣经》与个人 SOP；支持按博主目录自动归档（<code>output/&lt;博主名&gt;/&lt;视频名&gt;/</code>）与标签筛选，导出 Obsidian 时自动嵌入 200px 单镜缩略图与中英文双语景别。</div>
+      </div>
+    </div>
+
+    <h3 style="margin:24px 0 10px; font-size:15px; color:var(--accent); font-weight:700;">4. 系统设置、交互体验与部署保障</h3>
+    <div class="feature-grid">
+      <div class="feature-card">
+        <div class="feature-title">统一设置中心：模型 API、Obsidian 存储与三套提示词预设</div>
+        <div class="feature-desc">接口返回掩码密钥并支持环境变量注入；右上角「设置」集中管理「大模型与 API」、「Obsidian 与存储」（含本地仓库路径与 <code>temp_workspace/</code> 一键清理）与「提示词预设」（集中管理「AI 策划助手角色」「实拍手册主提示词」「AI 编剧助手角色」，均支持自定义持久化与一键恢复出厂默认）。</div>
       </div>
       <div class="feature-card">
-        <div class="feature-title">后台任务持久化、取消与一键重试</div>
-        <div class="feature-desc">预处理任务实时持久化至 temp_workspace/tasks.json，支持运行中随时取消、失败或服务重启中断后一键重试，右上角「历史记录」抽屉可随时查看最近任务状态。</div>
+        <div class="feature-title">后台任务持久化、双主题视觉与全流程微交互提效</div>
+        <div class="feature-desc">预处理任务持久化至 <code>temp_workspace/tasks.json</code> 支持取消与一键重试；支持深色 OLED / 浅色画廊双主题切换、URL Hash 刷新保持、Lightbox 键盘翻页、分镜表关键词搜索与表头吸顶、全站通透自定义弹窗与按需配置引导。</div>
       </div>
       <div class="feature-card">
-        <div class="feature-title">Step 6 剧情工坊：AI 编剧与大纲 + 4 子工作台分区 + 导演/演员双视图</div>
-        <div class="feature-desc">主区默认进入「0. AI 编剧与大纲」（右侧内置「AI 编剧助手 Copilot」，内置总编剧·反向深挖大纲、人物与关系架构师、爽点与反转策划、台词医生 4 套人格，先反向追问人物/性格/立场/环境/每集时长等关键细节，对话收敛后输出「剧集圣经 / 出镜人物表 / 分集大纲」拟回填预览卡一键写入项目；支持每集独立设置目标时长并一键带入拆解分镜），并与「1. 剧本与生成」「2. 分镜与演员本」「3. 全剧串联与体检」形成 4 子工作台闭环；顶部常驻「本项目分集与版本记录」，支持三态筛选、一键定稿与批量删除，一次生成同步产出导演分镜与演员走戏本（支持双语 Excel、A4 演员 PDF 及 Obsidian 导出）。</div>
-      </div>
-      <div class="feature-card">
-        <div class="feature-title">AI 续集编剧室：人物/场景锁定 + 全剧记忆归档 + 排版预览</div>
-        <div class="feature-desc">点击「基于此集写续集」自动注入 EP01→EP(N-1) 全剧定稿记忆归档（核心剧情、人物状态、道具归属），并支持锁定本集限定出镜人物与拍摄环境（严禁新增演员/外景，控成本保连贯）；流式写完续集初稿后自动切换格式化排版预览，支持随时切回原文修改。</div>
-      </div>
-      <div class="feature-card">
-        <div class="feature-title">全剧定稿剧情串联、精简对话版与 AI 串联体检审批修复</div>
-        <div class="feature-desc">自动按集数顺序串联本项目所有 ★ 定稿剧情，支持一键切换「💬 精简对话版（纯 角色：台词）」与导出 TXT（可选是否带集数标题）；内置「🔍 AI 串联体检」（支持附带第三方/外部审稿评价交叉核验），自动标出不合格集数清单，须编剧审核确认后才由 AI 执行最小侵入式定向修复。</div>
-      </div>
-      <div class="feature-card">
-        <div class="feature-title">公网问答门禁、体验码额度账本与 /admin 计费后台</div>
-        <div class="feature-desc">支持通过环境变量开启公网问答门禁或体验码登录，未验证时后端自动拦截全部 /api/* 请求；内置 SQLite 体验码额度账本与独立 /admin 管理后台，支持实时查询 DeepSeek 主账号余额、一键批量发码、按真实返回 Token 精准扣减、在线充值与查看消耗流水。</div>
-      </div>
-      <div class="feature-card">
-        <div class="feature-title">Docker / Render 一键公网部署（支持访客自带 Key）</div>
-        <div class="feature-desc">仓库内置零密钥 Dockerfile 与 render.yaml，关联 GitHub 即可一键部署公网 HTTPS 服务；默认支持访客自带 API Key（BYOK）与零 API 复制 Prompt 双模式，也可在平台后台加密配置服务端 Key 配合体验码引流使用。</div>
-      </div>
-      <div class="feature-card">
-        <div class="feature-title">raw_result.json 自动归档与双主题专属背景</div>
-        <div class="feature-desc">渲染与合并时自动同步备份 raw_result.json 并支持历史一键回显；支持深色 OLED / 浅色画廊双主题一键切换，并自动适配专属摄影取景器与胶片线稿背景图（中间大面积留白不干扰阅读），内置拼图灯箱放大与景别筛选。</div>
-      </div>
-      <div class="feature-card">
-        <div class="feature-title">极简一屏直达与多屏响应式体验升级</div>
-        <div class="feature-desc">Step 1 导入页将拖拽上传与链接输入融合为统一卡片，归属博主/标签/切镜灵敏度等低频项默认收纳进折叠区，无需滚动即可一屏完成导入与预处理；顶栏低频工具（帮助、设置、主题）图标化减负，导航将「1–4 拆解蒸馏」与「脚本创作 / 剧情工坊」视觉分组并支持 URL Hash（<code>#step-1</code>~<code>#step-6</code>）刷新保持；全站采用双主题通透确认/输入弹窗替代浏览器原生弹窗。</div>
-      </div>
-      <div class="feature-card">
-        <div class="feature-title">Step 1–6 全流程微交互提效与按需配置引导</div>
-        <div class="feature-desc">Step 1 支持本地文件/链接互斥防呆、一键移除文件、链接框 <code>Enter</code> 回车直达与折叠摘要实时联动；Step 2 复制 Prompt 保留绿色 <code>✓</code> 打卡态，Lightbox 支持 <code>← / →</code> 连续翻页与 <code>Esc</code> 关闭；Step 3 渲染报告后自动折叠 JSON 输入区（支持 <code>Cmd/Ctrl + Enter</code> 校验），分镜表支持关键词检索与表头吸顶；Step 4–6 全部 AI 入口统一接入按需配置拦截，未配大模型 Key 或 Obsidian 目录时自动弹窗直达「设置」对应分区。</div>
+        <div class="feature-title">Docker / Render 一键公网部署（公网 / 单机双模式）</div>
+        <div class="feature-desc">仓库内置零密钥 Dockerfile 与 <code>render.yaml</code>，关联 GitHub 即可一键部署公网 HTTPS 服务；支持通过 <code>FRAMEMIND_DEPLOY_MODE</code> 显式区分公网多用户模式与本地单机模式，兼顾公网安全隔离与本机零配置便利。</div>
       </div>
     </div>
 
