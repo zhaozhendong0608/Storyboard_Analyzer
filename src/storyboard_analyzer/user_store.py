@@ -374,6 +374,16 @@ class UserStore:
                     "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
                     ("002_credit_reservations_and_handled_comment", ts),
                 )
+                # 003 migration: 双工作台模式偏好（'' | 'simple' | 'pro'）
+                u_cols = {r[1] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+                if "workspace_mode" not in u_cols:
+                    conn.execute(
+                        "ALTER TABLE users ADD COLUMN workspace_mode TEXT NOT NULL DEFAULT ''"
+                    )
+                conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
+                    ("003_dual_workspace_mode", ts),
+                )
                 for k, v in DEFAULT_CONFIG.items():
                     conn.execute(
                         "INSERT OR IGNORE INTO system_config (key, value, updated_at) VALUES (?, ?, ?)",
@@ -559,6 +569,13 @@ class UserStore:
             "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND is_read = 0",
             (row["id"],),
         ).fetchone()[0]
+        raw_mode = str(row["workspace_mode"] or "").strip().lower() if "workspace_mode" in row.keys() else ""
+        is_admin = row["role"] == "admin" and row["status"] == "active"
+        allowed_workspaces = ["simple", "pro"] if is_admin else ["simple"]
+        if is_admin:
+            default_workspace = raw_mode if raw_mode in ("simple", "pro") else "pro"
+        else:
+            default_workspace = "simple"
         return {
             "id": row["id"],
             "username": row["username"],
@@ -578,9 +595,39 @@ class UserStore:
             "recovery_saved": bool(rec["saved_acknowledged"]) if rec else False,
             "unread_notifications": int(unread),
             "entitlement": ent,
+            "workspace_mode": raw_mode,
+            "workspace_policy": {
+                "allowed": allowed_workspaces,
+                "preferred": raw_mode,
+                "default": default_workspace,
+                "can_use_pro": is_admin,
+            },
             "created_at": row["created_at"],
             "last_login_at": row["last_login_at"],
         }
+
+    def set_workspace_mode(self, user_id: int, mode: str) -> dict[str, Any]:
+        """保存用户的工作台模式偏好（普通账号仅允许 simple，Admin 可切换 simple/pro）。"""
+        m = (mode or "").strip().lower()
+        if m not in ("simple", "pro"):
+            raise ValueError("工作台模式仅支持 simple 或 pro")
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+                if not row or row["status"] != "active":
+                    raise PermissionError("账号不存在或已停用")
+                if m == "pro" and row["role"] != "admin":
+                    raise PermissionError("当前账号暂未开放专业工作台，请使用简约工作台")
+                conn.execute(
+                    "UPDATE users SET workspace_mode = ?, updated_at = ? WHERE id = ?",
+                    (m, now_iso(), user_id),
+                )
+                conn.commit()
+                updated = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+                return self._serialize_user(conn, updated)
+            finally:
+                conn.close()
 
     def register_user(
         self,

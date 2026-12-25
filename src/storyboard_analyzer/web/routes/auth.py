@@ -341,3 +341,20 @@ def auth_notifications_read(req: MarkReadRequest, request: Request) -> dict[str,
     user = require_active_user(request)
     get_user_store().mark_notifications_read(user["id"], req.notification_id)
     return {"ok": True}
+
+
+class WorkspaceModeRequest(BaseModel):
+    mode: str = Field(..., description="目标工作台模式：simple 或 pro")
+
+
+@router.post("/api/auth/workspace-mode")
+def auth_set_workspace_mode(req: WorkspaceModeRequest, request: Request) -> dict[str, Any]:
+    """保存用户工作台模式偏好（公网下仅 Admin 允许切换至 pro）。"""
+    user = require_active_user(request)
+    try:
+        updated = get_user_store().set_workspace_mode(user["id"], req.mode)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return {"ok": True, "user": updated}

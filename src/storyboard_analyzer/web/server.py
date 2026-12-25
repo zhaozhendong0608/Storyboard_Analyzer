@@ -551,10 +551,67 @@ def home() -> HTMLResponse:
     return HTMLResponse((STATIC_DIR / "index.html").read_text(encoding="utf-8"))
 
 
+_PRO_FORBIDDEN_HTML = """<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>暂未开放专业工作台 · FrameMind</title>
+<style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#faf9f6;color:#20221f;font:15px/1.6 "PingFang SC","Microsoft YaHei",sans-serif;padding:20px}
+.box{max-width:440px;width:100%;background:#fff;border:1px solid #e5e3dc;border-radius:17px;padding:30px 26px;text-align:center;box-shadow:0 10px 30px rgba(48,45,35,.05)}
+h2{margin:0 0 10px;font-size:22px}p{margin:0 0 22px;color:#686c65;font-size:14px}
+a{display:inline-flex;align-items:center;justify-content:center;padding:10px 22px;border-radius:10px;background:#ef582e;color:#fff;text-decoration:none;font-weight:650}
+</style></head><body><div class="box">
+<h2>专业工作台暂仅对管理员开放</h2>
+<p>当前账号可使用专为创作者设计的简约工作台：写文案、出分镜、看演员台本与导出清单均可一站完成。</p>
+<a href="/workspace/simple">返回简约工作台</a>
+</div></body></html>"""
+
+
 @app.get("/workspace", response_class=HTMLResponse)
-def workspace() -> HTMLResponse:
-    html_path = STATIC_DIR / "index.html"
-    return HTMLResponse(html_path.read_text(encoding="utf-8"))
+def workspace(request: Request) -> HTMLResponse:
+    """通用工作台分流入口：本地单机保留专业版，公网按服务端角色与偏好分流。"""
+    simple_path = STATIC_DIR / "workspace_simple.html"
+    pro_path = STATIC_DIR / "index.html"
+    if not is_public_mode():
+        # 本地单机模式保留旧专业入口，若已登录且显式偏好 simple 则进入简约版
+        from .routes.auth import get_current_user_optional
+
+        user = get_current_user_optional(request)
+        if user and user.get("workspace_mode") == "simple" and simple_path.is_file():
+            return HTMLResponse(simple_path.read_text(encoding="utf-8"))
+        return HTMLResponse(pro_path.read_text(encoding="utf-8"))
+
+    # 公网模式：按服务端计算的 workspace_policy 分流
+    from .routes.auth import get_current_user_optional
+
+    user = get_current_user_optional(request)
+    if user:
+        policy = user.get("workspace_policy") or {}
+        if policy.get("can_use_pro") and policy.get("default") == "pro":
+            return HTMLResponse(pro_path.read_text(encoding="utf-8"))
+    if simple_path.is_file():
+        return HTMLResponse(simple_path.read_text(encoding="utf-8"))
+    return HTMLResponse(pro_path.read_text(encoding="utf-8"))
+
+
+@app.get("/workspace/simple", response_class=HTMLResponse)
+def workspace_simple() -> HTMLResponse:
+    """简约创作工作台入口（普通账号、VIP、Admin 及单机模式均可使用）。"""
+    simple_path = STATIC_DIR / "workspace_simple.html"
+    if not simple_path.is_file():
+        raise HTTPException(status_code=404, detail="简约工作台页面尚未就绪")
+    return HTMLResponse(simple_path.read_text(encoding="utf-8"))
+
+
+@app.get("/workspace/pro", response_class=HTMLResponse)
+def workspace_pro(request: Request) -> HTMLResponse:
+    """完整专业工作台入口：公网模式下仅有效 Admin 可进入，普通账号返回 403 引导页。"""
+    if is_public_mode():
+        from .routes.auth import get_current_user_optional
+
+        user = get_current_user_optional(request)
+        if user is not None and not (user.get("role") == "admin" and user.get("status") == "active"):
+            return HTMLResponse(_PRO_FORBIDDEN_HTML, status_code=403)
+    return HTMLResponse((STATIC_DIR / "index.html").read_text(encoding="utf-8"))
 
 
 @app.get("/guide", response_class=HTMLResponse)

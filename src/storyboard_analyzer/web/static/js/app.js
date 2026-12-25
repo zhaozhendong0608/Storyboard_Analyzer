@@ -1617,8 +1617,8 @@
         if (data.requires_auth && !data.authenticated) {
           clearWorkspaceAccountState();
           const currentTarget = window.location.pathname + window.location.search + window.location.hash;
-          if (window.FMAuth && typeof window.FMAuth.openAuthModal === "function") {
-            window.FMAuth.openAuthModal("login", currentTarget);
+          if (window.FMAuth && typeof window.FMAuth.openAuth === "function") {
+            window.FMAuth.openAuth("login", currentTarget);
           } else {
             window.location.href = `/?next=${encodeURIComponent(currentTarget)}`;
           }
@@ -1630,8 +1630,8 @@
       // 旧问答入口已退役，引导至统一登录弹窗
       const overlay = document.getElementById("accessGateOverlay");
       if (overlay) overlay.style.display = "none";
-      if (window.FMAuth && typeof window.FMAuth.openAuthModal === "function") {
-        window.FMAuth.openAuthModal("login", window.location.pathname + window.location.search + window.location.hash);
+      if (window.FMAuth && typeof window.FMAuth.openAuth === "function") {
+        window.FMAuth.openAuth("login", window.location.pathname + window.location.search + window.location.hash);
       }
     }
 
@@ -1692,3 +1692,17 @@
 
     // 支持手动修改地址栏 Hash 时自动切换工作台
     window.addEventListener("hashchange", restoreStepFromHash);
+
+    // 专业工作台一键切换至简约工作台（持久化偏好并保留当前步骤映射）
+    async function switchToSimpleWorkspace() {
+      try {
+        await fetch("/api/auth/workspace-mode", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ mode: "simple" }),
+        });
+      } catch (_) {}
+      const hash = window.location.hash || "";
+      window.location.href = hash ? `/workspace/simple${hash}` : "/workspace/simple";
+    }

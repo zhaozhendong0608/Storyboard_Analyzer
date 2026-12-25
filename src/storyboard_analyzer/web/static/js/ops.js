@@ -55,6 +55,7 @@
     ];
     const tabs = [
       ["users", "用户管理"],
+      ["vip_plan", "VIP 计划管理"],
       ["triage", `需求处理 (${m.pending_ideas})`],
       ["topics", "团队议题"],
       ["group", "群码管理"],
@@ -105,6 +106,47 @@
         .join("") || `<tr><td colspan="7" class="center muted">没有符合条件的用户</td></tr>`;
       root.innerHTML = shellHtml(
         `<div class="panel"><div class="filters"><input id="opsUserSearch" type="text" placeholder="搜索用户名或昵称" value="${esc(userSearch)}" onkeydown="if(event.key==='Enter')OPS.searchUsers()" /><select id="opsUserFilt" onchange="OPS.filterUsers(this.value)">${opts.map(([k, l]) => `<option value="${k}" ${userFilter === k ? "selected" : ""}>${l}</option>`).join("")}</select><button class="btn sec sm" onclick="OPS.searchUsers()">筛选</button></div><div class="tablebox"><table><thead><tr><th>创作者</th><th>状态 / 权益</th><th>免费额度</th><th>共创群</th><th>VIP 意向</th><th>站内邀请</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div><div class="spread mt"><span class="mini muted">共 ${total} 位用户 · 第 ${userPage + 1} / ${maxPage + 1} 页</span><div class="row"><button class="btn sec sm" ${userPage <= 0 ? "disabled" : ""} onclick="OPS.goUserPage(${userPage - 1})">上一页</button><button class="btn sec sm" ${userPage >= maxPage ? "disabled" : ""} onclick="OPS.goUserPage(${userPage + 1})">下一页</button></div></div></div>`
+      );
+    } else if (activeTab === "vip_plan") {
+      // Admin 独有：VIP 计划与会员权益管理界面
+      const c = overview.config || {};
+      const m = overview.metrics || {};
+      const subFilt = window._opsVipSubFilt || "vip_intent";
+      const res = await fetch(`/api/ops/users?filt=${encodeURIComponent(subFilt)}&limit=50&offset=0`, { credentials: "same-origin" });
+      const data = await res.json();
+      const rows = (data.items || [])
+        .map((u) => {
+          const ent = u.entitlement || {};
+          const badge = ent.is_paid_vip
+            ? `<span class="chip y">付费 VIP</span>`
+            : ent.is_gift_vip
+            ? `<span class="chip y">体验 VIP</span>`
+            : `<span class="chip b">明确意向</span>`;
+          const expText = ent.is_vip ? esc(ent.vip_expires_at || "有效期内") : esc(u.vip_intent_reason || "主动登记");
+          return `<tr><td><b>${esc(u.nickname)}</b><div class="mini muted">@${esc(u.username)}</div></td><td>${badge}</td><td>${expText}</td><td>${u.allow_interview_invite ? "已授权" : "未授权"}</td><td><button class="link" onclick='OPS.openUser(${JSON.stringify(u).replace(/'/g, "&#39;")})'>赠送 / 管理 →</button></td></tr>`;
+        })
+        .join("") || `<tr><td colspan="5" class="center muted">当前分类下暂无创作者</td></tr>`;
+      root.innerHTML = shellHtml(
+        `<div class="panel">` +
+          `<div class="spread"><div><h3 style="margin:0;">VIP 计划管理（管理员独有）</h3><p class="mini muted" style="margin:4px 0 0;">统一查看与调整免费额度、VIP 每日额度与体验赠送天数，并管理 VIP 意向与有效会员名单。</p></div><span class="chip b">仅 Admin 可见</span></div>` +
+          `<div class="metric mt" style="margin-bottom:14px;">` +
+            `<div class="panel"><label>免费体验版</label><strong>${c.default_free_credits ?? 3} 次</strong><p>新注册创作者默认免费总额度</p></div>` +
+            `<div class="panel"><label>体验 / 付费 VIP</label><strong>${c.vip_daily_credits ?? 50} 次/天</strong><p>当前有效：体验 ${m.gift_vip_users || 0} 人 · 付费 ${m.paid_vip_users || 0} 人</p></div>` +
+            `<div class="panel"><label>默认赠送体验</label><strong>${c.gift_vip_days ?? 7} 天</strong><p>待跟进明确 VIP 意向：${m.free_vip_intent_users || 0} 人</p></div>` +
+          `</div>` +
+          `<div class="row" style="gap:10px; align-items:flex-end; flex-wrap:wrap; padding:12px; border:1px solid var(--line, #e5e3dc); border-radius:10px; margin-bottom:16px;">` +
+            `<div><label class="field">新用户免费次数</label><input id="vipPlanFree" type="number" min="1" max="1000" value="${c.default_free_credits ?? 3}" style="width:120px;" /></div>` +
+            `<div><label class="field">VIP 每日次数</label><input id="vipPlanDaily" type="number" min="1" max="10000" value="${c.vip_daily_credits ?? 50}" style="width:120px;" /></div>` +
+            `<div><label class="field">赠送体验天数</label><input id="vipPlanGiftDays" type="number" min="1" max="365" value="${c.gift_vip_days ?? 7}" style="width:120px;" /></div>` +
+            `<button class="btn pri sm" onclick="OPS.saveVipPlanPolicy()">保存 VIP 计划参数</button>` +
+          `</div>` +
+          `<div class="pillnav" style="margin-bottom:12px;">` +
+            `<button class="${subFilt === "vip_intent" ? "on" : ""}" onclick="OPS.setVipSubFilt('vip_intent')">明确 VIP 意向 (${m.free_vip_intent_users || 0})</button>` +
+            `<button class="${subFilt === "gift_vip" ? "on" : ""}" onclick="OPS.setVipSubFilt('gift_vip')">体验 VIP (${m.gift_vip_users || 0})</button>` +
+            `<button class="${subFilt === "paid_vip" ? "on" : ""}" onclick="OPS.setVipSubFilt('paid_vip')">付费 VIP (${m.paid_vip_users || 0})</button>` +
+          `</div>` +
+          `<div class="tablebox"><table><thead><tr><th>创作者</th><th>VIP 状态</th><th>到期时间 / 意向原因</th><th>访谈授权</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>` +
+        `</div>`
       );
     } else if (activeTab === "triage") {
       const res = await fetch("/api/ops/ideas", { credentials: "same-origin" });
@@ -363,6 +405,33 @@
     }
   }
 
-  window.OPS = { setTab, searchUsers, filterUsers, goUserPage, openUser, applyUser, openIdeaRespond, submitIdeaRespond, openCreateTopic, createTopic, toggleTopicArchive, saveGroup, clearGroupQR, saveConfig };
+  async function setVipSubFilt(f) {
+    window._opsVipSubFilt = f;
+    await renderTab();
+  }
+
+  async function saveVipPlanPolicy() {
+    const updates = {
+      default_free_credits: Number(document.getElementById("vipPlanFree").value),
+      vip_daily_credits: Number(document.getElementById("vipPlanDaily").value),
+      gift_vip_days: Number(document.getElementById("vipPlanGiftDays").value),
+    };
+    const res = await fetch("/api/ops/config", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({ updates, reason: "VIP 计划管理调整权益参数" }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      await loadOverview();
+      await renderTab();
+      FMAuth.snack("VIP 计划参数已保存");
+    } else {
+      FMAuth.snack(data.detail || "保存失败，请检查输入是否为合法整数");
+    }
+  }
+
+  window.OPS = { setTab, searchUsers, filterUsers, goUserPage, openUser, applyUser, openIdeaRespond, submitIdeaRespond, openCreateTopic, createTopic, toggleTopicArchive, saveGroup, clearGroupQR, saveConfig, setVipSubFilt, saveVipPlanPolicy };
   document.addEventListener("DOMContentLoaded", init);
 })();
