@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from typing import Any, Literal
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class VideoMetadata(BaseModel):
@@ -44,6 +44,29 @@ class ShotItem(BaseModel):
     shot_size: ShotSize = Field(
         description="景别：大特写/特写/中近景/中景/中全景/全景/远景/纯图形动效"
     )
+
+    @field_validator("shot_size", mode="before")
+    @classmethod
+    def _normalize_shot_size(cls, v: Any) -> str:
+        """将模型偶发输出的非标景别缩写（如 POV / WS / FS / OTS）容错归一化到标准 ShotSize 枚举。"""
+        if not isinstance(v, str):
+            return "UNKNOWN"
+        code = v.strip().upper()
+        valid = {"ECU", "CU", "MCU", "MS", "MLS", "LS", "ELS", "GFX", "UNKNOWN"}
+        if code in valid:
+            return code
+        alias_map = {
+            "WS": "LS",
+            "EWS": "ELS",
+            "FS": "MLS",
+            "OTS": "MCU",
+            "POV": "MS",
+            "MEDIUM": "MS",
+            "CLOSEUP": "CU",
+            "CLOSE-UP": "CU",
+            "WIDE": "LS",
+        }
+        return alias_map.get(code, "UNKNOWN")
     camera_movement: str = Field(
         description="运镜推测，如 Static / Dolly In / Pan / Zoom / Handheld"
     )

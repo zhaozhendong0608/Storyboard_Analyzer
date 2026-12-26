@@ -996,6 +996,182 @@ def open_pack_folder_body(req: PackActionRequest) -> dict[str, str]:
     return open_pack_folder(req.pack_name)
 
 
+@app.post("/api/packs/analyze-qwen/stream")
+def analyze_pack_by_qwen_stream(req: PackActionRequest) -> StreamingResponse:
+    """读取专业模式协作包中的提示词、3x3 拼图与音频，SSE 流式调用百炼多模态大模型（默认 qwen3.5-omni-flash）直接产出分镜 JSON。"""
+    import base64
+    import io
+    import urllib.error
+    import urllib.request
+
+    pack_dir = _resolve_pack_dir(req.pack_name)
+    sys_path = pack_dir / "01_system_prompt.md"
+    user_path = pack_dir / "02_user_prompt.md"
+    if not sys_path.is_file() or not user_path.is_file():
+        raise HTTPException(status_code=400, detail="当前素材包缺少 01_system_prompt.md 或 02_user_prompt.md，请先完成打包")
+
+    s = _load_settings()
+    api_key, _ = _resolve_qwen_video_api_key(s)
+    base_url = str(s.get("qwen_video_base_url") or "https://dashscope.aliyuncs.com/compatible-mode/v1").strip().rstrip("/")
+    model = str(s.get("qwen_video_model") or "qwen3.5-omni-flash").strip()
+    if not api_key:
+        raise HTTPException(
+            status_code=400,
+            detail="尚未配置百炼大模型 API Key。请在右上角「设置中心」或环境变量 DASHSCOPE_API_KEY 中配置阿里云百炼 API Key。",
+        )
+
+    def _sse(event: str, payload: dict[str, Any]) -> str:
+        return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+    def event_stream():
+        try:
+            yield _sse("status", {"message": f"正在读取素材包（提示词 + 拼图 + 音频），准备调用 {model}..."})
+            system_prompt = sys_path.read_text(encoding="utf-8").strip()
+            user_prompt = user_path.read_text(encoding="utf-8").strip()
+
+            grids_dir = pack_dir / "grids"
+            grid_files = sorted(grids_dir.glob("*.jpg")) + sorted(grids_dir.glob("*.jpeg")) + sorted(grids_dir.glob("*.png"))
+            if not grid_files:
+                yield _sse("error", {"detail": "素材包 grids/ 目录中未找到关键帧拼图"})
+                return
+
+            # 统计拼图总大小，超过 5.0MB 时自动做轻量压缩以防超出百炼单次请求体限制
+            raw_grid_bytes = [p.read_bytes() for p in grid_files]
+            total_img_bytes = sum(len(b) for b in raw_grid_bytes)
+            need_compress = total_img_bytes > 5_000_000
+            if need_compress:
+                yield _sse("status", {"message": f"检测到 {len(grid_files)} 张拼图共 {total_img_bytes / 1024 / 1024:.1f}MB，正在自适应轻量压缩..."})
+
+            user_content: list[dict[str, Any]] = []
+            for p, raw_b in zip(grid_files, raw_grid_bytes):
+                img_b = raw_b
+                if need_compress:
+                    try:
+                        from PIL import Image
+
+                        with Image.open(io.BytesIO(raw_b)) as im:
+                            im = im.convert("RGB")
+                            max_side = 1280
+                            if max(im.size) > max_side:
+                                im.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+                            buf = io.BytesIO()
+                            im.save(buf, format="JPEG", quality=72, optimize=True)
+                            img_b = buf.getvalue()
+                    except Exception:
+                        img_b = raw_b
+                b64_img = base64.b64encode(img_b).decode("ascii")
+                user_content.append(
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:image/jpeg;base64,{b64_img}"},
+                    }
+                )
+
+            audio_path = pack_dir / "audio.mp3"
+            has_audio = audio_path.is_file() and audio_path.stat().st_size > 0
+            if has_audio:
+                audio_b = audio_path.read_bytes()
+                b64_audio = base64.b64encode(audio_b).decode("ascii")
+                user_content.append(
+                    {
+                        "type": "input_audio",
+                        "input_audio": {
+                            "data": f"data:audio/mpeg;base64,{b64_audio}",
+                            "format": "mp3",
+                        },
+                    }
+                )
+
+            strict_tail = "\n\n【重要输出约束】请严格只输出合法的纯 JSON 对象，不要包含任何 Markdown 代码块以外的解释性文字。"
+            user_content.append({"type": "text", "text": user_prompt + strict_tail})
+
+            yield _sse(
+                "status",
+                {
+                    "message": f"已装载 {len(grid_files)} 张拼图{' + audio.mp3' if has_audio else ''}，正在流式请求百炼 {model}..."
+                },
+            )
+
+            endpoint = f"{base_url}/chat/completions"
+            payload: dict[str, Any] = {
+                "model": model,
+                "stream": True,
+                "modalities": ["text"],
+                "temperature": 0.2,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_content},
+                ],
+            }
+            headers = {
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            }
+
+            http_req = urllib.request.Request(
+                endpoint,
+                data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                headers=headers,
+                method="POST",
+            )
+            full_chunks: list[str] = []
+            char_count = 0
+            with urllib.request.urlopen(http_req, timeout=300) as resp:
+                for raw_line in resp:
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                    if not line or not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(data_str)
+                    except Exception:
+                        continue
+                    choices = chunk.get("choices") or []
+                    if not choices:
+                        continue
+                    delta_text = (choices[0].get("delta") or {}).get("content") or ""
+                    if delta_text:
+                        full_chunks.append(delta_text)
+                        char_count += len(delta_text)
+                        yield _sse("delta", {"text": delta_text, "chars": char_count})
+
+            full_text = "".join(full_chunks).strip()
+            if not full_text:
+                yield _sse("error", {"detail": f"百炼模型 {model} 返回内容为空，请稍后重试"})
+                return
+
+            # 同步备份 raw_result.json 至素材包目录
+            raw_save_path = pack_dir / "raw_result.json"
+            try:
+                raw_save_path.write_text(full_text, encoding="utf-8")
+            except Exception:
+                pass
+
+            yield _sse(
+                "done",
+                {
+                    "raw_text": full_text,
+                    "model": model,
+                    "raw_result_path": str(raw_save_path),
+                    "grid_count": len(grid_files),
+                    "has_audio": has_audio,
+                },
+            )
+        except urllib.error.HTTPError as e:
+            err_body = ""
+            try:
+                err_body = e.read().decode("utf-8", errors="replace")[:400]
+            except Exception:
+                pass
+            yield _sse("error", {"detail": f"百炼接口请求失败（HTTP {e.code}）：{err_body or e.reason}"})
+        except Exception as e:
+            yield _sse("error", {"detail": f"百炼分析异常：{e}"})
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
+
+
 @app.get("/api/packs/{pack_name}/files/{rel_path:path}")
 def serve_pack_file(pack_name: str, rel_path: str) -> FileResponse:
     pack_dir = _resolve_pack_dir(pack_name)

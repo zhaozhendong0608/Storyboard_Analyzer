@@ -63,6 +63,8 @@
     videoNativeError: "",
     videoReportTab: "native", // native | vision
     videoFramesCollapsed: false,
+    shotOverviewCollapsed: false,
+    shotSceneGroupsCollapsed: true,
     videoNotes: [],
     worksQuery: "",
     worksComposing: false,
@@ -2178,6 +2180,7 @@
         </div>
       `;
     } else if (SW.shotTab === "list") {
+      let lastSceneBlock = "";
       bodyHtml = `
         <div class="sw-card stack">
           <div class="spread" style="padding-bottom:8px; border-bottom:1px solid var(--line);">
@@ -2188,7 +2191,14 @@
             .map((s, i) => {
               const d = doneMap[String(s.shot_id)];
               const r = retakeMap[String(s.shot_id)];
+              const sb = (s.scene_block || "").trim();
+              let blockHeader = "";
+              if (sb && sb !== lastSceneBlock) {
+                lastSceneBlock = sb;
+                blockHeader = `<div style="margin-top:8px; padding:6px 10px; border-radius:8px; background:var(--soft); font-size:12.5px; font-weight:650; color:var(--ac);">🎬 ${esc(sb)}</div>`;
+              }
               return `
+                ${blockHeader}
                 <div class="spread" style="padding:12px 0; border-bottom:1px solid var(--line); align-items:flex-start; gap:10px;">
                   <div class="grow">
                     <div class="row" style="gap:8px; margin-bottom:4px; flex-wrap:wrap;">
@@ -2277,6 +2287,94 @@
           ${!isDemo ? `<button class="sw-btn sm" onclick="SWApp.exportDirectorXlsx()">导出完整导演分镜 Excel</button>` : ""}
         </div>
       </div>
+
+      ${(() => {
+        const plan = ep.plan || {};
+        const summary = (plan.continuity && plan.continuity.episode_summary) || "";
+        const coverCopy = plan.cover_copy || "";
+        const directingNotes = plan.directing_notes || "";
+        const setupOrder = Array.isArray(plan.camera_setup_order) ? plan.camera_setup_order.filter(Boolean) : [];
+        // 按 scene_block 汇总全片段落结构
+        const sceneGroups = [];
+        shots.forEach((s) => {
+          const name = (s.scene_block || "").trim() || "主体段落";
+          const last = sceneGroups[sceneGroups.length - 1];
+          const sec = Number(s.estimated_duration_sec) || 3;
+          if (last && last.name === name) {
+            last.endShot = s.shot_id;
+            last.count += 1;
+            last.sec += sec;
+          } else {
+            sceneGroups.push({ name, startShot: s.shot_id, endShot: s.shot_id, count: 1, sec });
+          }
+        });
+        const hasOverview = summary || coverCopy || directingNotes || setupOrder.length || sceneGroups.length;
+        if (!hasOverview) return "";
+        return `
+          <div class="sw-card stack" style="margin-bottom:14px; gap:10px; border:1px solid var(--ac); background:var(--soft);">
+            <div class="spread" style="cursor:pointer; user-select:none; gap:8px;" onclick="SWApp.toggleShotOverview()">
+              <div class="row" style="gap:8px; flex-wrap:wrap;">
+                <strong style="font-size:14.5px;">📋 整体拍摄内容总览</strong>
+                <span class="micro">共 ${shots.length} 镜 · 约 ${Math.round(totalSec)} 秒${sceneGroups.length > 1 ? ` · 分 ${sceneGroups.length} 个段落` : ""}</span>
+              </div>
+              <button type="button" class="sw-btn sm" onclick="event.stopPropagation(); SWApp.toggleShotOverview()">
+                ${SW.shotOverviewCollapsed ? "▸ 展开总览" : "▾ 收起总览"}
+              </button>
+            </div>
+            ${
+              SW.shotOverviewCollapsed
+                ? ""
+                : `
+              <div class="stack" style="gap:8px; padding:10px 12px; border-radius:10px; border:1px solid var(--line); background:var(--card, #fff); font-size:13.5px; line-height:1.6;">
+                ${summary ? `<div><strong>核心看点：</strong>${esc(summary)}</div>` : ""}
+                ${coverCopy ? `<div><strong>推荐封面文案：</strong><span style="color:var(--ac); font-weight:600;">${esc(coverCopy)}</span></div>` : ""}
+                ${directingNotes ? `<div><strong>整体拍摄思路：</strong>${esc(directingNotes)}</div>` : ""}
+                ${
+                  sceneGroups.length
+                    ? `
+                  <div>
+                    <div class="row" style="gap:8px; align-items:center; flex-wrap:wrap;">
+                      <strong>全片段落结构（${sceneGroups.length} 个段落）：</strong>
+                      <button type="button" class="sw-btn sm" style="padding:2px 8px; font-size:12px;" onclick="SWApp.toggleShotSceneGroups()">
+                        ${SW.shotSceneGroupsCollapsed ? "▸ 展开段落" : "▾ 收起段落"}
+                      </button>
+                    </div>
+                    ${
+                      SW.shotSceneGroupsCollapsed
+                        ? ""
+                        : `
+                      <div class="row" style="gap:6px; flex-wrap:wrap; margin-top:6px;">
+                        ${sceneGroups
+                          .map(
+                            (g) =>
+                              `<span class="sw-pill" style="font-size:12px;">${esc(g.name)}（第${g.startShot}${g.endShot !== g.startShot ? `-${g.endShot}` : ""}镜 · 约${Math.round(g.sec)}s）</span>`
+                          )
+                          .join("")}
+                      </div>
+                    `
+                    }
+                  </div>
+                `
+                    : ""
+                }
+                ${
+                  setupOrder.length
+                    ? `
+                  <div>
+                    <strong>推荐拍摄顺序（按场景/拍法归组）：</strong>
+                    <ul style="margin:4px 0 0 18px; padding:0;">
+                      ${setupOrder.map((item) => `<li>${esc(item)}</li>`).join("")}
+                    </ul>
+                  </div>
+                `
+                    : ""
+                }
+              </div>
+            `
+            }
+          </div>
+        `;
+      })()}
 
       ${bodyHtml}
     `;
@@ -3229,6 +3327,16 @@
       SW.videoFramesCollapsed = !SW.videoFramesCollapsed;
       const box = document.getElementById("swVideoFramesArea");
       if (box) box.innerHTML = renderVideoFramesHtml();
+    },
+    toggleShotOverview() {
+      // 折叠或展开拍摄清单顶部的整体拍摄内容总览
+      SW.shotOverviewCollapsed = !SW.shotOverviewCollapsed;
+      renderAll();
+    },
+    toggleShotSceneGroups() {
+      // 折叠或展开整体总览中的全片段落结构标签（默认隐藏）
+      SW.shotSceneGroupsCollapsed = !SW.shotSceneGroupsCollapsed;
+      renderAll();
     },
     async analyzeVideoStyleByVision() {
       if (SW.videoStyleLoading) return;

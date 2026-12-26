@@ -622,6 +622,98 @@
       showToast("已在访达中打开素材文件夹");
     }
 
+    let isAnalyzingPackQwen = false;
+    async function analyzePackByQwen() {
+      if (!currentPack) {
+        showToast("请先完成素材打包或选择一个历史素材包");
+        return;
+      }
+      if (isAnalyzingPackQwen) return;
+      isAnalyzingPackQwen = true;
+      const btn = document.getElementById("btnAnalyzePackQwen");
+      const statusBox = document.getElementById("packQwenStatus");
+      const origText = btn ? btn.textContent : "";
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "⏳ 百炼大模型流式分析中...";
+      }
+      if (statusBox) {
+        statusBox.style.display = "block";
+        statusBox.textContent = "正在连接百炼大模型，打包上传提示词、拼图与音频...";
+      }
+
+      try {
+        const res = await fetch("/api/packs/analyze-qwen/stream", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pack_name: currentPack.name }),
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.detail || `百炼分析请求失败（HTTP ${res.status}）`);
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let buf = "";
+        let finalRawText = "";
+        let usedModel = "";
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const parts = buf.split("\n\n");
+          buf = parts.pop() || "";
+          for (const part of parts) {
+            let evt = "message";
+            let dataStr = "";
+            for (const line of part.split("\n")) {
+              if (line.startsWith("event:")) evt = line.slice(6).trim();
+              else if (line.startsWith("data:")) dataStr += line.slice(5).trim();
+            }
+            if (!dataStr) continue;
+            const obj = JSON.parse(dataStr);
+            if (evt === "status") {
+              if (statusBox) statusBox.textContent = obj.message || "处理中...";
+            } else if (evt === "delta") {
+              if (statusBox) statusBox.textContent = `⚡ 百炼大模型正在流式输出分镜 JSON（已接收 ${obj.chars || 0} 字）...`;
+            } else if (evt === "error") {
+              throw new Error(obj.detail || "百炼大模型分析失败");
+            } else if (evt === "done") {
+              finalRawText = obj.raw_text || "";
+              usedModel = obj.model || "";
+            }
+          }
+        }
+
+        if (!finalRawText) {
+          throw new Error("未收到有效分镜 JSON 输出");
+        }
+        const jsonInput = document.getElementById("jsonInput");
+        if (jsonInput) jsonInput.value = finalRawText;
+        if (statusBox) {
+          statusBox.textContent = `✅ 已完成百炼分析（${usedModel}），正在自动跳转并渲染分镜报告...`;
+        }
+        showToast(`百炼大模型（${usedModel}）分析完成，正在渲染分镜报告`);
+        switchStep(3);
+        await renderReport();
+      } catch (err) {
+        const msg = (err && err.message) || "百炼大模型分析失败";
+        if (statusBox) {
+          statusBox.style.display = "block";
+          statusBox.textContent = `❌ ${msg}`;
+        }
+        showToast(msg);
+      } finally {
+        isAnalyzingPackQwen = false;
+        if (btn) {
+          btn.disabled = !currentPack;
+          btn.textContent = origText || "⑤ 一键调用百炼大模型分析（图文+音频）";
+        }
+      }
+    }
+
     let currentReportFilename = "";
     let currentReportPackName = "";
 

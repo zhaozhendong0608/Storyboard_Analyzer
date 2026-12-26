@@ -71,14 +71,31 @@ def _repair_truncated_json(text: str) -> str:
     return candidate + "".join(reversed(stack))
 
 
+def _fix_common_json_typos(text: str) -> str:
+    """修复大模型生成长 JSON 时偶发的常见语法瑕疵（如漏掉字符串开头双引号、尾随逗号）。"""
+    # 1. 修复漏掉开头双引号的字符串值，例如："visual_description": 一只灵猫...",
+    fixed = re.sub(
+        r'("[^"\n]+"\s*:\s*)(?!["\[\{\d\-]|true\b|false\b|null\b)([^\n"]+?"\s*(?:,|\n|\}|\]))',
+        r'\1"\2',
+        text,
+    )
+    # 2. 清理对象或数组末尾多余的逗号
+    fixed = re.sub(r",(\s*[}\]])", r"\1", fixed)
+    return fixed
+
+
 def parse_report_from_text(raw_text: str) -> StoryboardReport:
     """Clean and validate raw JSON text from Google AI Studio into StoryboardReport."""
     cleaned = extract_json_payload(raw_text)
     try:
         return StoryboardReport.model_validate_json(cleaned)
     except Exception:
-        repaired = _repair_truncated_json(cleaned)
-        return StoryboardReport.model_validate_json(repaired)
+        fixed = _fix_common_json_typos(cleaned)
+        try:
+            return StoryboardReport.model_validate_json(fixed)
+        except Exception:
+            repaired = _repair_truncated_json(fixed)
+            return StoryboardReport.model_validate_json(repaired)
 
 
 def build_continuation_prompt(report: StoryboardReport) -> str:
