@@ -952,6 +952,7 @@ def stream_drama_storyline_audit(
             "stream": True,
             "stream_options": {"include_usage": True},
             "temperature": 0.4,
+            "max_tokens": 8192,
         }
         http_req = urllib.request.Request(
             endpoint,
@@ -1231,6 +1232,7 @@ def generate_drama_stream_endpoint(req: DramaEpisodeGenerateRequest, request: Re
             "stream": True,
             "stream_options": {"include_usage": True},
             "temperature": 0.4,
+            "max_tokens": 8192,
         }
         http_req = urllib.request.Request(
             endpoint,
@@ -1281,14 +1283,15 @@ def generate_drama_stream_endpoint(req: DramaEpisodeGenerateRequest, request: Re
                 return
 
             raw_out = "".join(full_chunks)
-            # P0-1: 严格区分模型输出中断/截断与完整交付，未完成绝不落盘正式版本、绝不扣次
-            if finish_reason in ("length", "content_filter", "error", "max_tokens"):
+            # P0-1: 若因 length/max_tokens 截断但已输出大量有效镜头，先尝试自动抢救合法 JSON；抢救失败绝不落盘、绝不扣次
+            truncated_by_length = finish_reason in ("length", "max_tokens")
+            if finish_reason in ("content_filter", "error"):
                 yield _sse_event(
                     "incomplete",
-                    {"detail": f"模型输出被截断（{finish_reason}），未生成正式版本，本次未扣次。", "partial_text": raw_out[:2000]},
+                    {"detail": f"模型输出异常中断（{finish_reason}），未生成正式版本，本次未扣次。", "partial_text": raw_out[:2000]},
                 )
                 return
-            if not saw_done_marker and finish_reason not in ("stop", "end_turn", "eos"):
+            if not truncated_by_length and not saw_done_marker and finish_reason not in ("stop", "end_turn", "eos"):
                 yield _sse_event(
                     "incomplete",
                     {"detail": "模型连接提前中断，未收到完成信号，本次未扣次。", "partial_text": raw_out[:2000]},
@@ -1298,6 +1301,10 @@ def generate_drama_stream_endpoint(req: DramaEpisodeGenerateRequest, request: Re
             _record_invite_usage(invite_code, "drama_storyboard", model, usage_info, sys_p + user_p, raw_out)
             try:
                 plan, warnings = parse_and_validate_drama_plan(raw_out)
+                if truncated_by_length:
+                    if not plan.shots:
+                        raise ValueError("模型输出被截断且未能抢救出有效镜头")
+                    warnings.append(f"模型输出达到单次长度上限（{finish_reason}），已自动抢救保留 {len(plan.shots)} 个完整镜头。")
                 md = render_drama_plan_markdown(plan, project.name, ep_lbl, warnings)
                 saved = _save_episode_version(project, req, plan, md)
                 saved["episode_file"] = saved.get("filename", "")

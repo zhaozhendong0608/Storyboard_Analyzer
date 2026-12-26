@@ -241,3 +241,91 @@ main.sw-main { min-height: calc(100vh - 160px); padding: 28px 0 56px; }
   .sw-brand span { font-size: 15px; }
   .sw-btn.sm { padding: 7px 10px; font-size: 12.5px; }
 }
+
+/* 参考视频关键帧自动解析网格（纯前端 0 Token） */
+.sw-kf-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 12px;
+}
+.sw-kf-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--soft);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: border-color .16s ease, box-shadow .16s ease;
+}
+.sw-kf-card.starred {
+  border-color: var(--ac);
+  box-shadow: 0 0 0 1px var(--ac);
+}
+.sw-kf-thumb-wrap {
+  position: relative;
+  background: #141715;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  cursor: pointer;
+}
+.sw-kf-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.sw-kf-badge {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(15, 18, 16, 0.78);
+  color: #fff;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.sw-kf-star {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: rgba(15, 18, 16, 0.72);
+  color: #f4f4f4;
+  cursor: pointer;
+}
+.sw-kf-star.on {
+  background: var(--ac);
+  border-color: var(--ac);
+  color: #fff;
+}
+.sw-kf-body {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sw-kf-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.sw-kf-tag {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.sw-kf-tag.on,
+.sw-kf-tag:hover {
+  border-color: var(--ac);
+  color: var(--ac);
+}

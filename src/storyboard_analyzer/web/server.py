@@ -520,8 +520,23 @@ class SettingsRequest(BaseModel):
     llm_base_url: str | None = None
     llm_api_key: str | None = None
     llm_model: str | None = None
+    vision_base_url: str | None = None
+    vision_api_key: str | None = None
+    vision_model: str | None = None
+    qwen_video_base_url: str | None = None
+    qwen_video_api_key: str | None = None
+    qwen_video_model: str | None = None
     pexels_api_key: str | None = None
     pixabay_api_key: str | None = None
+
+
+class VisionAnalyzeStyleRequest(BaseModel):
+    image_data_url: str
+    video_name: str = ""
+    duration_sec: float = 0.0
+    scene_count: int = 0
+    frame_times: list[float] = Field(default_factory=list)
+    user_highlights: str = ""
 
 
 class ExportObsidianRequest(BaseModel):
@@ -1347,10 +1362,38 @@ def _resolve_pixabay_api_key(settings: dict[str, Any] | None = None) -> tuple[st
     return "", "none"
 
 
+def _resolve_vision_api_key(settings: dict[str, Any] | None = None) -> tuple[str, str]:
+    """解析多模态视觉模型 API Key（优先本地设置，其次环境变量）。"""
+    s = settings if settings is not None else _load_settings()
+    saved = str(s.get("vision_api_key", "") or "").strip()
+    if saved and "****" not in saved:
+        return saved, "settings"
+    for env_name in ("FRAMEMIND_VISION_API_KEY", "ZHIPU_API_KEY", "DASHSCOPE_API_KEY"):
+        val = os.environ.get(env_name, "").strip()
+        if val:
+            return val, f"env:{env_name}"
+    return "", "none"
+
+
+def _resolve_qwen_video_api_key(settings: dict[str, Any] | None = None) -> tuple[str, str]:
+    """解析通义千问原生视频模型 API Key（阿里云百炼 DashScope）。"""
+    s = settings if settings is not None else _load_settings()
+    saved = str(s.get("qwen_video_api_key", "") or "").strip()
+    if saved and "****" not in saved:
+        return saved, "settings"
+    for env_name in ("FRAMEMIND_QWEN_VIDEO_API_KEY", "DASHSCOPE_API_KEY"):
+        val = os.environ.get(env_name, "").strip()
+        if val:
+            return val, f"env:{env_name}"
+    return "", "none"
+
+
 @app.get("/api/settings")
 def get_settings() -> dict[str, Any]:
     s = _load_settings()
     raw_key, key_source = _resolve_llm_api_key(s)
+    vision_key, vision_source = _resolve_vision_api_key(s)
+    qwen_v_key, qwen_v_source = _resolve_qwen_video_api_key(s)
     pexels_key, pexels_source = _resolve_pexels_api_key(s)
     pixabay_key, pixabay_source = _resolve_pixabay_api_key(s)
     return {
@@ -1361,6 +1404,18 @@ def get_settings() -> dict[str, Any]:
         "llm_api_key_configured": bool(raw_key),
         "llm_api_key_source": key_source,
         "llm_model": s.get("llm_model", "deepseek-chat"),
+        "vision_base_url": s.get("vision_base_url", "https://open.bigmodel.cn/api/paas/v4"),
+        "vision_api_key": "",
+        "vision_api_key_masked": _mask_api_key(vision_key),
+        "vision_api_key_configured": bool(vision_key),
+        "vision_api_key_source": vision_source,
+        "vision_model": s.get("vision_model", "glm-4v-flash"),
+        "qwen_video_base_url": s.get("qwen_video_base_url", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
+        "qwen_video_api_key": "",
+        "qwen_video_api_key_masked": _mask_api_key(qwen_v_key),
+        "qwen_video_api_key_configured": bool(qwen_v_key),
+        "qwen_video_api_key_source": qwen_v_source,
+        "qwen_video_model": s.get("qwen_video_model", "qwen3.5-omni-flash"),
         "pexels_api_key": "",
         "pexels_api_key_masked": _mask_api_key(pexels_key),
         "pexels_api_key_configured": bool(pexels_key),
@@ -1397,6 +1452,22 @@ def update_settings(req: SettingsRequest, request: Request) -> dict[str, Any]:
             settings["llm_api_key"] = new_key
     if req.llm_model is not None:
         settings["llm_model"] = req.llm_model.strip()
+    if req.vision_base_url is not None:
+        settings["vision_base_url"] = req.vision_base_url.strip().rstrip("/")
+    if req.vision_api_key is not None:
+        new_vk = req.vision_api_key.strip()
+        if new_vk and "****" not in new_vk:
+            settings["vision_api_key"] = new_vk
+    if req.vision_model is not None:
+        settings["vision_model"] = req.vision_model.strip()
+    if req.qwen_video_base_url is not None:
+        settings["qwen_video_base_url"] = req.qwen_video_base_url.strip().rstrip("/")
+    if req.qwen_video_api_key is not None:
+        new_qk = req.qwen_video_api_key.strip()
+        if new_qk and "****" not in new_qk:
+            settings["qwen_video_api_key"] = new_qk
+    if req.qwen_video_model is not None:
+        settings["qwen_video_model"] = req.qwen_video_model.strip()
     if req.pexels_api_key is not None:
         new_pk = req.pexels_api_key.strip()
         if new_pk and "****" not in new_pk:
@@ -1407,6 +1478,293 @@ def update_settings(req: SettingsRequest, request: Request) -> dict[str, Any]:
             settings["pixabay_api_key"] = new_px
     _save_settings(settings)
     return get_settings()
+
+
+@app.post("/api/vision/analyze-style")
+def analyze_video_style_by_vision(req: VisionAnalyzeStyleRequest) -> dict[str, Any]:
+    """调用通用 OpenAI 兼容多模态视觉模型分析 3x3 关键帧拼图，返回经 Schema 校验的结构化视频拆解报告。"""
+    import urllib.error
+    import urllib.request
+
+    from storyboard_analyzer.prompts.simple_video_analysis import (
+        build_simple_video_analysis_prompt,
+        parse_simple_video_analysis,
+    )
+
+    img_url = (req.image_data_url or "").strip()
+    if not img_url.startswith("data:image/"):
+        raise HTTPException(status_code=400, detail="请提供有效的关键帧拼图图片数据")
+
+    s = _load_settings()
+    api_key, _ = _resolve_vision_api_key(s)
+    base_url = str(s.get("vision_base_url") or "https://open.bigmodel.cn/api/paas/v4").strip().rstrip("/")
+    model = str(s.get("vision_model") or "glm-4v-flash").strip()
+
+    if not api_key:
+        raise HTTPException(
+            status_code=400,
+            detail="尚未配置多模态视觉模型 API Key。请在设置中心或环境变量 FRAMEMIND_VISION_API_KEY / ZHIPU_API_KEY 中配置（推荐使用免费 glm-4v-flash 或低价 qwen-vl-plus）。",
+        )
+
+    prompt = build_simple_video_analysis_prompt(
+        video_name=req.video_name,
+        duration_sec=req.duration_sec,
+        scene_count=req.scene_count,
+        frame_times=req.frame_times,
+        user_highlights=req.user_highlights,
+        has_audio_track=False,
+    )
+
+    endpoint = f"{base_url}/chat/completions"
+    payload = {
+        "model": model,
+        "temperature": 0.3,
+        "max_tokens": 1024,
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt},
+                    {"type": "image_url", "image_url": {"url": img_url}},
+                ],
+            }
+        ],
+    }
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+
+    try:
+        http_req = urllib.request.Request(
+            endpoint,
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        with urllib.request.urlopen(http_req, timeout=60) as resp:
+            raw_body = resp.read().decode("utf-8", errors="replace")
+        data = json.loads(raw_body)
+        content = (
+            data.get("choices", [{}])[0]
+            .get("message", {})
+            .get("content", "")
+            .strip()
+        )
+        if not content:
+            raise HTTPException(status_code=502, detail="视觉模型返回内容为空，请稍后重试")
+
+        report = parse_simple_video_analysis(
+            content,
+            model=model,
+            duration_sec=req.duration_sec,
+            scene_count=req.scene_count,
+            frame_times=req.frame_times,
+            has_audio_track=False,
+        )
+        return {
+            "report": report.model_dump(),
+            "model": model,
+            "prompt_version": report.prompt_version,
+        }
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="replace")[:240]
+        try:
+            err_json = json.loads(err_body)
+            err_body = err_json.get("error", {}).get("message") or err_json.get("detail") or err_body
+        except Exception:
+            pass
+        raise HTTPException(status_code=502, detail=f"视觉模型调用失败（HTTP {exc.code}）：{err_body}")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"视觉模型请求异常：{exc}")
+
+
+@app.post("/api/vision/analyze-native-video")
+async def analyze_native_video_by_qwen(
+    file: UploadFile = File(...),
+    video_title: str = Form(""),
+    duration_sec: float = Form(0.0),
+    scene_count: int = Form(0),
+) -> StreamingResponse:
+    """对接通义千问原生视频+音频模型（默认 qwen3.5-omni-flash），SSE 流式输出四模块视听风格报告。"""
+    import base64
+    import subprocess
+    import tempfile
+    import urllib.error
+    import urllib.request
+
+    from storyboard_analyzer.prompts.simple_video_analysis import (
+        NATIVE_VIDEO_PROMPT_VERSION,
+        NATIVE_VIDEO_SYSTEM_PROMPT,
+        build_native_video_style_prompt,
+    )
+
+    s = _load_settings()
+    api_key, _ = _resolve_qwen_video_api_key(s)
+    base_url = str(s.get("qwen_video_base_url") or "https://dashscope.aliyuncs.com/compatible-mode/v1").strip().rstrip("/")
+    model = str(s.get("qwen_video_model") or "qwen3.5-omni-flash").strip()
+
+    if not api_key:
+        raise HTTPException(
+            status_code=400,
+            detail="尚未配置通义千问原生视频模型 API Key。请在环境变量 DASHSCOPE_API_KEY 或 .framemind_settings.json（qwen_video_api_key）中配置阿里云百炼 API Key。",
+        )
+
+    content_bytes = await file.read()
+    if not content_bytes:
+        raise HTTPException(status_code=400, detail="上传的视频文件为空")
+    orig_filename = file.filename or "video.mp4"
+    suffix = Path(orig_filename).suffix or ".mp4"
+
+    def _sse(event: str, payload: dict[str, Any]) -> str:
+        return f"event: {event}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+    def event_stream():
+        try:
+            yield _sse("status", {"message": "正在本地轻量压缩视频（保留画面与完整音轨）..."})
+            with tempfile.TemporaryDirectory(prefix="fm_qwen_vid_") as tmp_dir:
+                src_path = Path(tmp_dir) / f"src{suffix}"
+                out_path = Path(tmp_dir) / "compressed.mp4"
+                src_path.write_bytes(content_bytes)
+
+                ff_cmd = [
+                    "ffmpeg",
+                    "-y",
+                    "-i",
+                    str(src_path),
+                    "-vf",
+                    "scale='min(480,iw)':-2,fps=1",
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "veryfast",
+                    "-crf",
+                    "34",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "24k",
+                    "-ac",
+                    "1",
+                    "-movflags",
+                    "+faststart",
+                    str(out_path),
+                ]
+                try:
+                    proc = subprocess.run(ff_cmd, capture_output=True, text=True, timeout=120)
+                    if proc.returncode != 0 or not out_path.exists():
+                        yield _sse("error", {"detail": f"FFmpeg 视频压缩失败：{proc.stderr[-240:]}"})
+                        return
+                except FileNotFoundError:
+                    yield _sse("error", {"detail": "服务器未安装 ffmpeg，无法压缩原生视频"})
+                    return
+                except subprocess.TimeoutExpired:
+                    yield _sse("error", {"detail": "视频压缩超时，请尝试更短的视频"})
+                    return
+
+                comp_bytes = out_path.read_bytes()
+                size_mb = round(len(comp_bytes) / (1024 * 1024), 2)
+                if len(comp_bytes) > 7.5 * 1024 * 1024:
+                    yield _sse(
+                        "error",
+                        {"detail": f"压缩后视频仍为 {size_mb} MB（超过 7.5 MB Base64 直传限制），请裁剪为 5 分钟以内后再试。"},
+                    )
+                    return
+                video_b64 = base64.b64encode(comp_bytes).decode("ascii")
+
+            yield _sse("status", {"message": f"压缩完成（{size_mb} MB），正在调用 {model} 流式深度拆解..."})
+
+            mins = int(duration_sec // 60)
+            secs = int(duration_sec % 60)
+            dur_label = f"{mins:02d}:{secs:02d}" if duration_sec > 0 else "未知"
+            extra_meta = (
+                f"前端算法检测切镜次数：{scene_count} 次（仅供参考，请结合完整视频画面与音轨判断真实节奏）。"
+                if scene_count > 0
+                else ""
+            )
+            user_prompt = build_native_video_style_prompt(
+                video_title=video_title or orig_filename,
+                video_duration=dur_label,
+                extra_meta=extra_meta,
+            )
+
+            endpoint = f"{base_url}/chat/completions"
+            payload: dict[str, Any] = {
+                "model": model,
+                "stream": True,
+                "temperature": 0.4,
+                "max_tokens": 1600,
+                "messages": [
+                    {"role": "system", "content": NATIVE_VIDEO_SYSTEM_PROMPT},
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "video_url", "video_url": {"url": f"data:video/mp4;base64,{video_b64}"}},
+                            {"type": "text", "text": user_prompt},
+                        ],
+                    },
+                ],
+            }
+            if "omni" in model.lower():
+                payload["modalities"] = ["text"]
+
+            headers = {
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            }
+
+            chunks: list[str] = []
+            http_req = urllib.request.Request(
+                endpoint,
+                data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                headers=headers,
+                method="POST",
+            )
+            with urllib.request.urlopen(http_req, timeout=180) as resp:
+                for raw_line in resp:
+                    line = raw_line.decode("utf-8", errors="ignore").strip()
+                    if not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        obj = json.loads(data_str)
+                        delta = (obj.get("choices") or [{}])[0].get("delta") or {}
+                        txt = delta.get("content") or ""
+                        if txt:
+                            chunks.append(txt)
+                            yield _sse("delta", {"text": txt})
+                    except Exception:
+                        continue
+
+            markdown = "".join(chunks).strip()
+            if not markdown:
+                yield _sse("error", {"detail": "通义千问原生视频模型返回内容为空，请稍后重试"})
+                return
+            yield _sse(
+                "done",
+                {
+                    "markdown": markdown,
+                    "model": model,
+                    "prompt_version": NATIVE_VIDEO_PROMPT_VERSION,
+                    "compressed_mb": size_mb,
+                },
+            )
+        except urllib.error.HTTPError as exc:
+            err_body = exc.read().decode("utf-8", errors="replace")[:300]
+            try:
+                err_json = json.loads(err_body)
+                err_body = err_json.get("error", {}).get("message") or err_json.get("detail") or err_body
+            except Exception:
+                pass
+            yield _sse("error", {"detail": f"通义千问原生视频模型调用失败（HTTP {exc.code}）：{err_body}"})
+        except Exception as exc:
+            yield _sse("error", {"detail": f"通义千问原生视频模型请求异常：{exc}"})
+
+    return StreamingResponse(event_stream(), media_type="text/event-stream")
 
 
 @app.get("/api/cache/stats")

@@ -20,6 +20,8 @@
     demoTimer: null,
     generating: false,
     genStatus: "idle", // idle | running | success | error | aborted | incomplete
+    genStreamText: "",
+    genStageText: "",
     abortCtrl: null,
     lastError: "",
     pendingClientTaskId: "",
@@ -39,10 +41,26 @@
       result: "",
       incomplete: false,
     },
-    // 本地视频观察笔记状态（按视频指纹隔离）
+    // 本地视频自动场景切镜与观察笔记状态（按视频指纹隔离，纯前端 0 Token）
     videoKey: "default",
     videoName: "",
+    videoFile: null,
     videoObjectUrl: "",
+    videoDuration: 0,
+    videoSensitivity: "standard", // loose | standard | fine
+    videoExtracting: false,
+    videoExtractProgress: "",
+    videoExtractToken: 0,
+    videoFrames: [],
+    videoStyleCard: "",
+    videoReport: null,
+    videoStyleLoading: false,
+    videoStyleModel: "",
+    videoNativeMarkdown: "",
+    videoNativeLoading: false,
+    videoNativeModel: "",
+    videoNativeStatus: "",
+    videoNativeError: "",
     videoNotes: [],
     worksQuery: "",
     worksComposing: false,
@@ -291,6 +309,307 @@
       localStorage.setItem(videoNotesStorageKey(SW.videoKey), JSON.stringify(SW.videoNotes));
     } catch (_) {
       toast("视频观察笔记保存失败");
+    }
+  }
+
+  function videoFramesMetaStorageKey(videoKey) {
+    return `fm_simple_vframes_v1_${currentUidKey()}_${videoKey || "default"}`;
+  }
+
+  function loadVideoFrameMeta(videoKey) {
+    try {
+      const raw = localStorage.getItem(videoFramesMetaStorageKey(videoKey));
+      const obj = raw ? JSON.parse(raw) : {};
+      return obj && typeof obj === "object" ? obj : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function saveVideoFrameMeta() {
+    try {
+      const meta = {};
+      SW.videoFrames.forEach((f) => {
+        if (f.starred || (f.tag && f.tag.trim()) || (f.note && f.note.trim())) {
+          meta[String(f.timeSec)] = {
+            starred: !!f.starred,
+            tag: f.tag || "",
+            note: f.note || "",
+          };
+        }
+      });
+      localStorage.setItem(videoFramesMetaStorageKey(SW.videoKey), JSON.stringify(meta));
+    } catch (_) {}
+  }
+
+  function videoReportStorageKey(videoKey) {
+    return `fm_simple_vreport_v1_${currentUidKey()}_${videoKey || "default"}`;
+  }
+
+  function loadVideoReport(videoKey) {
+    try {
+      const raw = localStorage.getItem(videoReportStorageKey(videoKey));
+      if (!raw) {
+        SW.videoReport = null;
+        SW.videoStyleModel = "";
+        SW.videoNativeMarkdown = "";
+        SW.videoNativeModel = "";
+        return;
+      }
+      const parsed = JSON.parse(raw);
+      SW.videoReport = parsed && parsed.report ? parsed.report : null;
+      SW.videoStyleModel = (parsed && parsed.model) || "";
+      SW.videoNativeMarkdown = (parsed && parsed.nativeMarkdown) || "";
+      SW.videoNativeModel = (parsed && parsed.nativeModel) || "";
+    } catch (_) {
+      SW.videoReport = null;
+      SW.videoStyleModel = "";
+      SW.videoNativeMarkdown = "";
+      SW.videoNativeModel = "";
+    }
+  }
+
+  function saveVideoReport() {
+    try {
+      if (!SW.videoReport && !SW.videoNativeMarkdown) return;
+      localStorage.setItem(
+        videoReportStorageKey(SW.videoKey),
+        JSON.stringify({
+          report: SW.videoReport,
+          model: SW.videoStyleModel || "",
+          nativeMarkdown: SW.videoNativeMarkdown || "",
+          nativeModel: SW.videoNativeModel || "",
+        })
+      );
+    } catch (_) {}
+  }
+
+  const VIDEO_SENSITIVITY_MAP = {
+    loose: { label: "宽松（大场景）", threshold: 0.25 },
+    standard: { label: "标准切镜", threshold: 0.16 },
+    fine: { label: "精细（抓快剪）", threshold: 0.10 },
+  };
+
+  function calcFrameDiff(prevData, currData) {
+    if (!prevData || !currData || prevData.length !== currData.length) return 1;
+    let sum = 0;
+    const pixels = currData.length / 4;
+    for (let i = 0; i < currData.length; i += 4) {
+      sum +=
+        Math.abs(currData[i] - prevData[i]) +
+        Math.abs(currData[i + 1] - prevData[i + 1]) +
+        Math.abs(currData[i + 2] - prevData[i + 2]);
+    }
+    return sum / (pixels * 3 * 255);
+  }
+
+  // 纯前端浏览器智能场景切换检测（0 Token，不上传服务器）
+  async function extractLocalVideoFrames(objectUrl, sensitivity) {
+    if (!objectUrl) return;
+    const token = ++SW.videoExtractToken;
+    const sensKey = VIDEO_SENSITIVITY_MAP[sensitivity] ? sensitivity : "standard";
+    const threshold = VIDEO_SENSITIVITY_MAP[sensKey].threshold;
+    const MAX_FRAMES = 48;
+
+    SW.videoExtracting = true;
+    SW.videoExtractProgress = "正在读取视频信息...";
+    SW.videoFrames = [];
+    const framesBox = document.getElementById("swVideoFramesArea");
+    if (framesBox) framesBox.innerHTML = renderVideoFramesHtml();
+
+    const probe = document.createElement("video");
+    probe.muted = true;
+    probe.playsInline = true;
+    probe.preload = "auto";
+    probe.src = objectUrl;
+
+    const cleanup = () => {
+      try {
+        probe.pause();
+        probe.removeAttribute("src");
+        probe.load();
+      } catch (_) {}
+    };
+
+    try {
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("读取视频超时")), 15000);
+        probe.onloadedmetadata = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        probe.onerror = () => {
+          clearTimeout(timer);
+          reject(new Error("浏览器无法解码该视频格式，请尝试 MP4 / WebM"));
+        };
+      });
+
+      if (token !== SW.videoExtractToken) {
+        cleanup();
+        return;
+      }
+
+      const duration = Number(probe.duration) || 0;
+      SW.videoDuration = duration;
+      if (duration <= 0 || !isFinite(duration)) {
+        throw new Error("无法获取视频时长");
+      }
+
+      // 根据视频时长自适应扫描步长，兼顾短片精细度与长片速度
+      let stepSec = 0.5;
+      if (duration <= 30) stepSec = Math.max(0.4, duration / 55);
+      else if (duration <= 120) stepSec = duration / 85;
+      else stepSec = duration / 110;
+
+      const startSec = duration > 1.5 ? Math.min(0.3, duration * 0.02) : 0.05;
+      const endSec = Math.max(startSec, duration - 0.15);
+      const scanTimes = [];
+      for (let t = startSec; t <= endSec; t += stepSec) {
+        scanTimes.push(Math.round(t * 10) / 10);
+      }
+      if (!scanTimes.length) scanTimes.push(0);
+
+      // 检测用极小画布（64x36，计算极快）
+      const detW = 64;
+      const detH = 36;
+      const detCanvas = document.createElement("canvas");
+      detCanvas.width = detW;
+      detCanvas.height = detH;
+      const detCtx = detCanvas.getContext("2d", { willReadFrequently: true });
+
+      // 展示用缩略图画布（最大宽 320px）
+      const vw = probe.videoWidth || 640;
+      const vh = probe.videoHeight || 360;
+      const maxW = 320;
+      const scale = vw > maxW ? maxW / vw : 1;
+      const thumbCanvas = document.createElement("canvas");
+      thumbCanvas.width = Math.max(120, Math.round(vw * scale));
+      thumbCanvas.height = Math.max(68, Math.round(vh * scale));
+      const thumbCtx = thumbCanvas.getContext("2d");
+
+      const savedMeta = loadVideoFrameMeta(SW.videoKey);
+      const captured = [];
+      let prevKeptData = null;
+      let lastKeptTime = -99;
+
+      const seekTo = (t) =>
+        new Promise((resolve) => {
+          const timer = setTimeout(resolve, 3500);
+          probe.onseeked = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+          try {
+            probe.currentTime = Math.min(Math.max(0, t), Math.max(0, duration - 0.05));
+          } catch (_) {
+            clearTimeout(timer);
+            resolve();
+          }
+        });
+
+      const snapThumb = () => {
+        try {
+          thumbCtx.drawImage(probe, 0, 0, thumbCanvas.width, thumbCanvas.height);
+          return thumbCanvas.toDataURL("image/jpeg", 0.72);
+        } catch (_) {
+          return "";
+        }
+      };
+
+      for (let i = 0; i < scanTimes.length; i++) {
+        if (token !== SW.videoExtractToken) {
+          cleanup();
+          return;
+        }
+        const t = scanTimes[i];
+        if (i % 3 === 0 || i === scanTimes.length - 1) {
+          const pct = Math.round(((i + 1) / scanTimes.length) * 100);
+          SW.videoExtractProgress = `正在智能检测场景切换 ${pct}%（已发现 ${captured.length} 个场景）...`;
+          const progEl = document.getElementById("swVideoExtractProgress");
+          if (progEl) progEl.textContent = SW.videoExtractProgress;
+        }
+
+        await seekTo(t);
+        detCtx.drawImage(probe, 0, 0, detW, detH);
+        const currData = detCtx.getImageData(0, 0, detW, detH).data;
+        const diff = calcFrameDiff(prevKeptData, currData);
+
+        const isFirst = captured.length === 0;
+        const isSceneChange = diff >= threshold && t - lastKeptTime >= 0.6;
+        if (isFirst || isSceneChange) {
+          const meta = savedMeta[String(t)] || {};
+          captured.push({
+            id: captured.length,
+            timeSec: t,
+            dataUrl: snapThumb(),
+            diffScore: isFirst ? 1 : Math.round(diff * 100) / 100,
+            starred: !!meta.starred,
+            tag: meta.tag || "",
+            note: meta.note || "",
+          });
+          prevKeptData = new Uint8ClampedArray(currData);
+          lastKeptTime = t;
+        }
+      }
+
+      // 全片扫描完成后，若场景数超过上限，则必保首尾帧并按画面变化幅度优先精选，确保 100% 覆盖全片
+      if (captured.length > MAX_FRAMES) {
+        const firstItem = captured[0];
+        const lastItem = captured[captured.length - 1];
+        const middle = captured.slice(1, -1).sort((a, b) => (b.diffScore || 0) - (a.diffScore || 0));
+        const selected = [firstItem, ...middle.slice(0, MAX_FRAMES - 2), lastItem].sort(
+          (a, b) => a.timeSec - b.timeSec
+        );
+        captured.length = 0;
+        captured.push(...selected);
+      }
+
+      // 一镜到底兜底：若检测出的场景少于 4 帧且视频超过 4 秒，补充均匀关键帧
+      if (captured.length < 4 && duration >= 4) {
+        const targetFill = Math.min(6, Math.max(4, Math.floor(duration / 2)));
+        const fillStep = (endSec - startSec) / (targetFill - 1);
+        for (let k = 0; k < targetFill; k++) {
+          if (token !== SW.videoExtractToken) {
+            cleanup();
+            return;
+          }
+          const ft = Math.round((startSec + fillStep * k) * 10) / 10;
+          if (captured.some((c) => Math.abs(c.timeSec - ft) < 0.8)) continue;
+          await seekTo(ft);
+          const meta = savedMeta[String(ft)] || {};
+          captured.push({
+            id: captured.length,
+            timeSec: ft,
+            dataUrl: snapThumb(),
+            diffScore: 0,
+            starred: !!meta.starred,
+            tag: meta.tag || "",
+            note: meta.note || "",
+          });
+        }
+        captured.sort((a, b) => a.timeSec - b.timeSec);
+      }
+
+      if (token !== SW.videoExtractToken) {
+        cleanup();
+        return;
+      }
+
+      SW.videoFrames = captured.map((item, idx) => ({ ...item, id: idx }));
+      SW.videoExtracting = false;
+      SW.videoExtractProgress = "";
+      cleanup();
+      const box = document.getElementById("swVideoFramesArea");
+      if (box) box.innerHTML = renderVideoFramesHtml();
+      toast(`已自动检测到 ${SW.videoFrames.length} 个场景关键帧`);
+    } catch (err) {
+      cleanup();
+      if (token !== SW.videoExtractToken) return;
+      SW.videoExtracting = false;
+      SW.videoExtractProgress = "";
+      const box = document.getElementById("swVideoFramesArea");
+      if (box) box.innerHTML = renderVideoFramesHtml();
+      toast(err && err.message ? err.message : "场景检测失败，请手动播放预览");
     }
   }
 
@@ -750,6 +1069,60 @@
     `;
   }
 
+  // 将流式输出中的半成品 JSON 实时格式化为普通创作者易读的中文分镜卡片
+  function formatStreamShotsHtml(rawText) {
+    const src = String(rawText || "");
+    if (!src.trim()) {
+      return `<div class="muted" style="font-size:13px;">正在等待大模型返回首个镜头...</div>`;
+    }
+    // 按 shot_number 或 time_range 拆出已生成的镜头块
+    const blocks = src.split(/(?="shot_number"\s*:)/g).filter((b) => /"(?:shot_number|time_range|visual_and_acting)"\s*:/.test(b));
+    if (!blocks.length) {
+      return `<div class="muted" style="font-size:13px;">正在规划整体结构与景别节奏（已接收 ${src.length} 字）...</div>`;
+    }
+
+    const pickStr = (block, key) => {
+      const m = block.match(new RegExp(`"${key}"\\s*:\\s*"((?:\\\\.|[^"\\\\])*)"`));
+      if (!m) return "";
+      try {
+        return JSON.parse(`"${m[1]}"`);
+      } catch (_) {
+        return m[1].replace(/\\n/g, " ").replace(/\\"/g, '"');
+      }
+    };
+    const pickNum = (block, key) => {
+      const m = block.match(new RegExp(`"${key}"\\s*:\\s*(\\d+(?:\\.\\d+)?)`));
+      return m ? m[1] : "";
+    };
+
+    return blocks
+      .map((blk, idx) => {
+        const num = pickNum(blk, "shot_number") || String(idx + 1);
+        const timeRange = pickStr(blk, "time_range");
+        const scene = pickStr(blk, "scene_block");
+        const shotSizeCode = pickStr(blk, "shot_size");
+        const shotSizeLabel = SHOT_SIZE_CN[shotSizeCode] || shotSizeCode;
+        const cam = pickStr(blk, "camera_angle_and_movement");
+        const visual = pickStr(blk, "visual_and_acting");
+        const dialogue = pickStr(blk, "dialogue");
+        const audio = pickStr(blk, "audio_and_rhythm");
+
+        return `
+          <div style="padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:var(--card, #fff); margin-bottom:8px;">
+            <div class="spread" style="gap:8px; margin-bottom:6px; flex-wrap:wrap;">
+              <strong style="font-size:13px;">第 ${esc(num)} 镜${timeRange ? ` · ${esc(timeRange)}` : ""}</strong>
+              <span class="micro">${esc(shotSizeLabel || "生成中...")}${scene ? ` · ${esc(scene)}` : ""}</span>
+            </div>
+            ${visual ? `<div style="font-size:13px; margin-bottom:4px;"><b>画面与动作：</b>${esc(visual)}</div>` : ""}
+            ${cam ? `<div style="font-size:12.5px; color:var(--muted); margin-bottom:3px;"><b>机位与运镜：</b>${esc(cam)}</div>` : ""}
+            ${dialogue && !/无台词|静默/.test(dialogue) ? `<div style="font-size:12.5px; color:var(--muted); margin-bottom:3px;"><b>台词/口播：</b>${esc(dialogue)}</div>` : ""}
+            ${audio ? `<div style="font-size:12px; color:var(--muted);"><b>声音与节奏：</b>${esc(audio)}</div>` : ""}
+          </div>
+        `;
+      })
+      .join("");
+  }
+
   function renderScriptEditor() {
     const d = SW.scriptDraft;
     const trimmedLen = (d.text || "").trim().length;
@@ -784,13 +1157,18 @@
         ${SW.lastError ? `<div class="sw-notice err">${esc(SW.lastError)}</div>` : ""}
 
         <div>
-          <div class="spread" style="margin-bottom:6px;">
+          <div class="spread" style="margin-bottom:6px; flex-wrap:wrap; gap:8px;">
             <label class="sw-label" for="swScriptText" style="margin:0;">文案内容 *</label>
-            <span class="micro" id="swScriptCharHint">${
-              missing > 0 ? `还差 ${missing} 字即可开始生成（至少 10 字）` : `已输入 ${trimmedLen} 字 · 草稿已自动暂存`
-            }</span>
+            <div class="row" style="gap:8px; flex-wrap:wrap;">
+              <button type="button" class="sw-btn sm" onclick="SWApp.expandFullCopyAndBgm()" ${
+                SW.generating || trimmedLen < 5 ? "disabled" : ""
+              } title="先根据你的简短行程/想法，流式生成全量口播文案与整体 BGM 推荐，满意后再拆逐镜">✨ 先扩写全量口播文案 + 推荐 BGM</button>
+              <span class="micro" id="swScriptCharHint">${
+                missing > 0 ? `还差 ${missing} 字即可开始生成（至少 10 字）` : `已输入 ${trimmedLen} 字 · 草稿已自动暂存`
+              }</span>
+            </div>
           </div>
-          <textarea id="swScriptText" class="sw-textarea" rows="7" placeholder="例如：雨夜打烊，我刚翻过门牌，门缝里就滑进来一把旧钥匙……" oninput="SWApp.onScriptInput(this.value)">${esc(d.text)}</textarea>
+          <textarea id="swScriptText" class="sw-textarea" rows="8" placeholder="例如：雨夜打烊，我刚翻过门牌，门缝里就滑进来一把旧钥匙……（也可先写几句行程大纲，点右上角让 AI 先扩写全量口播文案和 BGM 推荐）" oninput="SWApp.onScriptInput(this.value)">${esc(d.text)}</textarea>
         </div>
 
         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:14px;">
@@ -832,23 +1210,41 @@
           </div>
         </div>
 
-        <details style="border:1px solid var(--line); border-radius:11px; padding:10px 14px; background:var(--soft);">
-          <summary style="cursor:pointer; font-size:13.5px; font-weight:650;">可选：自定义作品标题与额外拍摄要求</summary>
+        <details ${d.notes || d.title ? "open" : ""} style="border:1px solid var(--line); border-radius:11px; padding:10px 14px; background:var(--soft);">
+          <summary style="cursor:pointer; font-size:13.5px; font-weight:650;">可选：自定义作品标题与额外拍摄要求${d.notes ? "（已带入拍摄参考）" : ""}</summary>
           <div class="stack" style="margin-top:12px;">
             <div>
               <label class="sw-label" for="swScriptTitle">作品标题（留空自动取文案前段）</label>
               <input id="swScriptTitle" class="sw-input" value="${esc(d.title)}" oninput="SWApp.setScriptOpt('title', this.value, true)" placeholder="如：雨夜旧钥匙" />
             </div>
             <div>
-              <label class="sw-label" for="swScriptNotes">额外拍摄要求</label>
-              <input id="swScriptNotes" class="sw-input" value="${esc(d.notes)}" oninput="SWApp.setScriptOpt('notes', this.value, true)" placeholder="如：尽量固定机位、多给手部与道具特写" />
+              <label class="sw-label" for="swScriptNotes">额外拍摄要求 / 参考视频要点</label>
+              <textarea id="swScriptNotes" class="sw-textarea" rows="3" oninput="SWApp.setScriptOpt('notes', this.value, true)" placeholder="如：尽量固定机位、多给手部与道具特写">${esc(d.notes)}</textarea>
             </div>
           </div>
         </details>
 
+        ${
+          SW.generating || SW.genStreamText
+            ? `
+          <div style="border:1px solid var(--line); border-radius:12px; padding:12px 14px; background:var(--soft);">
+            <div class="spread" style="margin-bottom:8px;">
+              <strong style="font-size:13.5px;">${SW.generating ? "⚡ AI 正在实时流式生成拍摄清单..." : "最近一次生成流式预览"}</strong>
+              <span class="micro" id="swGenCharCount">已输出 ${SW.genStreamText.length} 字</span>
+            </div>
+            <div id="swGenStreamBox" style="max-height:280px; overflow:auto; padding-right:4px;">${formatStreamShotsHtml(
+              SW.genStreamText
+            )}</div>
+          </div>
+        `
+            : ""
+        }
+
         <div class="sw-submit-bar spread">
           <span class="muted" id="swGenProgress">${
-            SW.generating ? "正在为你拆解逐镜机位、动作与台词，请稍候..." : "提交后将直接进入逐镜拍摄视图"
+            SW.generating
+              ? esc(SW.genStageText || "正在为你拆解逐镜机位、动作与台词，请稍候...")
+              : "提交后将实时流式生成，完成后自动进入逐镜拍摄视图"
           }</span>
           <div class="row">
             ${
@@ -963,9 +1359,477 @@
     `;
   }
 
+  const VIDEO_FRAME_TAGS = ["开场钩子", "景别切换", "运镜/转场", "特写细节", "情绪/反转"];
+
+  // 从已提取的场景关键帧中精选 9 帧，纯前端拼成 1 张 3x3 拼图（极省视觉 Token）
+  async function buildVideoCollageDataUrl() {
+    const valid = SW.videoFrames.filter((f) => f && f.dataUrl);
+    if (!valid.length) return "";
+    // 优先包含用户标了重点的帧，不足 9 帧则从全片均匀补齐
+    const starred = valid.filter((f) => f.starred || f.tag || (f.note && f.note.trim()));
+    const picked = [];
+    const addUnique = (f) => {
+      if (picked.length < 9 && !picked.some((x) => x.timeSec === f.timeSec)) picked.push(f);
+    };
+    starred.slice(0, 9).forEach(addUnique);
+    if (picked.length < 9) {
+      const need = 9 - picked.length;
+      const step = valid.length / Math.min(valid.length, need + picked.length);
+      for (let i = 0; i < valid.length && picked.length < 9; i++) {
+        const idx = Math.min(valid.length - 1, Math.floor(i * step));
+        addUnique(valid[idx]);
+      }
+      for (const f of valid) addUnique(f);
+    }
+    picked.sort((a, b) => a.timeSec - b.timeSec);
+
+    const cellW = 320;
+    const cellH = 180;
+    const canvas = document.createElement("canvas");
+    canvas.width = cellW * 3;
+    canvas.height = cellH * 3;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#141715";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    for (let i = 0; i < picked.length; i++) {
+      const col = i % 3;
+      const row = Math.floor(i / 3);
+      const x = col * cellW;
+      const y = row * cellH;
+      try {
+        const img = await new Promise((resolve, reject) => {
+          const im = new Image();
+          im.onload = () => resolve(im);
+          im.onerror = reject;
+          im.src = picked[i].dataUrl;
+        });
+        const scale = Math.min(cellW / img.width, cellH / img.height);
+        const dw = img.width * scale;
+        const dh = img.height * scale;
+        ctx.drawImage(img, x + (cellW - dw) / 2, y + (cellH - dh) / 2, dw, dh);
+        ctx.fillStyle = "rgba(0,0,0,0.74)";
+        ctx.fillRect(x + 6, y + 6, 98, 22);
+        ctx.fillStyle = "#ffffff";
+        ctx.font = "bold 12px sans-serif";
+        ctx.fillText(`#${i + 1} ${formatTimecode(picked[i].timeSec)}`, x + 10, y + 21);
+      } catch (_) {}
+    }
+    return {
+      dataUrl: canvas.toDataURL("image/jpeg", 0.78),
+      frameTimes: picked.map((p) => Number(p.timeSec) || 0),
+    };
+  }
+
+  function buildVideoReferenceText() {
+    const lines = [];
+    if (SW.videoName) {
+      const durText = SW.videoDuration > 0 ? `（时长约 ${Math.round(SW.videoDuration)} 秒）` : "";
+      lines.push(`参考视频：${SW.videoName}${durText}`);
+    }
+    // 单一数据源：优先引用原生视频+音频深度拆解报告，其次引用 9 帧报告，避免重复输出
+    if (SW.videoNativeMarkdown && SW.videoNativeMarkdown.trim()) {
+      lines.push(SW.videoNativeMarkdown.trim());
+    } else if (SW.videoReport) {
+      const r = SW.videoReport;
+      const ov = r.overview || {};
+      const segs = Array.isArray(r.content_segments) ? r.content_segments : [];
+      const vs = r.visual_style || {};
+      const es = r.editing_style || {};
+      const hl = Array.isArray(r.highlights) ? r.highlights : [];
+      if (ov.theme || ov.content) lines.push(`视频内容：${ov.theme ? `${ov.theme} — ` : ""}${ov.content || ""}`);
+      if (segs.length) {
+        lines.push("内容脉络：");
+        segs.forEach((sg) => {
+          lines.push(`- ${formatTimecode(sg.start_time)} · ${sg.title}：${sg.description}`);
+        });
+      }
+      if (vs.overall) lines.push(`画面风格：${vs.overall}（色调：${vs.color || "未知"}；光线：${vs.lighting || "未知"}；构图：${vs.composition || "未知"}）`);
+      if (es.pace) lines.push(`剪辑特点：${es.pace}`);
+      if (es.structure) lines.push(`结构参考：${es.structure}`);
+      if (hl.length) {
+        lines.push("值得借鉴的 3 个技巧：");
+        hl.forEach((h, i) => lines.push(`${i + 1}. ${h}`));
+      }
+    } else if (SW.videoFrames.length) {
+      const avgSec =
+        SW.videoDuration > 0
+          ? Math.max(0.5, Math.round((SW.videoDuration / SW.videoFrames.length) * 10) / 10)
+          : 0;
+      const pts = SW.videoFrames.map((f) => formatTimecode(f.timeSec)).join(" → ");
+      lines.push(
+        `场景切换节奏：共检测到 ${SW.videoFrames.length} 个场景关键帧${avgSec ? `（平均约 ${avgSec} 秒切换一次画面）` : ""}，切点：${pts}`
+      );
+    }
+    const starredOrNoted = SW.videoFrames.filter(
+      (f) => f.starred || (f.tag && f.tag.trim()) || (f.note && f.note.trim())
+    );
+    if (starredOrNoted.length) {
+      lines.push("重点场景参考说明：");
+      starredOrNoted.forEach((f) => {
+        const tagPart = f.tag ? `【${f.tag}】` : "";
+        const notePart = f.note && f.note.trim() ? f.note.trim() : "参考该场景的画面构图与切换节奏";
+        lines.push(`- [${formatTimecode(f.timeSec)}] ${tagPart}${notePart}`);
+      });
+    } else if (SW.videoFrames.length) {
+      lines.push("拍摄参考：请参考上述场景切换节奏安排景别变化与画面推进。");
+    }
+    if (SW.videoNotes.length) {
+      lines.push("补充时间码笔记：");
+      SW.videoNotes.forEach((n) => {
+        if (typeof n === "string") lines.push(`- ${n}`);
+        else lines.push(`- ${n.timeSec !== null && n.timeSec !== undefined ? `[${formatTimecode(n.timeSec)}] ` : ""}${n.text}`);
+      });
+    }
+    return lines.join("\n").trim();
+  }
+
+  function renderVideoReportHtml() {
+    const r = SW.videoReport;
+    if (!r) return "";
+    const ov = r.overview || {};
+    const segs = Array.isArray(r.content_segments) ? r.content_segments : [];
+    const vs = r.visual_style || {};
+    const es = r.editing_style || {};
+    const as = r.audio_style || {};
+    const hl = Array.isArray(r.highlights) ? r.highlights : [];
+    const shots = Array.isArray(r.shots) ? r.shots : [];
+    const warnings = Array.isArray(r.warnings) ? r.warnings : [];
+
+    // 为 AI 拆解的每个镜头匹配最接近的关键帧缩略图
+    const findNearestThumb = (sec) => {
+      if (!SW.videoFrames.length) return "";
+      let best = SW.videoFrames[0];
+      let minDiff = Math.abs(best.timeSec - sec);
+      for (const f of SW.videoFrames) {
+        const d = Math.abs(f.timeSec - sec);
+        if (d < minDiff) {
+          minDiff = d;
+          best = f;
+        }
+      }
+      return best && best.dataUrl ? best.dataUrl : "";
+    };
+
+    return `
+      <div class="stack" style="gap:12px; border:1px solid var(--ac); border-radius:14px; padding:16px; background:var(--soft);">
+        <div class="spread" style="flex-wrap:wrap; gap:8px;">
+          <strong style="font-size:16px;">✨ 视频智能拆解报告${SW.videoStyleModel ? `（${esc(SW.videoStyleModel)}）` : ""}</strong>
+          <span class="micro">已自动纳入拍摄参考 · 点击下方镜头可跳转原视频播放</span>
+        </div>
+
+        ${
+          warnings.length
+            ? `<div class="micro" style="color:var(--muted); background:rgba(0,0,0,0.03); padding:6px 10px; border-radius:8px;">提示：${esc(
+                warnings.join("；")
+              )}</div>`
+            : ""
+        }
+
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:10px;">
+          <div style="padding:12px; border:1px solid var(--line); border-radius:10px; background:var(--card, #fff);">
+            <div style="font-weight:700; font-size:13.5px; margin-bottom:6px;">1. 视频内容</div>
+            <div style="font-size:13px; margin-bottom:4px;"><b>主题：</b>${esc(ov.theme || "未知")}</div>
+            <div style="font-size:12.5px; color:var(--muted); line-height:1.55;">${esc(ov.content || "未知")}</div>
+          </div>
+
+          <div style="padding:12px; border:1px solid var(--line); border-radius:10px; background:var(--card, #fff);">
+            <div style="font-weight:700; font-size:13.5px; margin-bottom:6px;">2. 画面风格</div>
+            <div style="font-size:12.5px; color:var(--muted); line-height:1.55;">
+              <div><b>整体：</b>${esc(vs.overall || "未知")}</div>
+              <div><b>色调：</b>${esc(vs.color || "未知")}</div>
+              <div><b>光线：</b>${esc(vs.lighting || "未知")}</div>
+              <div><b>构图：</b>${esc(vs.composition || "未知")}</div>
+            </div>
+          </div>
+
+          <div style="padding:12px; border:1px solid var(--line); border-radius:10px; background:var(--card, #fff);">
+            <div style="font-weight:700; font-size:13.5px; margin-bottom:6px;">3. 剪辑风格</div>
+            <div style="font-size:12.5px; color:var(--muted); line-height:1.55;">
+              <div><b>节奏：</b>${esc(es.pace || "未知")}</div>
+              <div><b>转场：</b>${esc(es.transition || "未知")}</div>
+              <div><b>结构：</b>${esc(es.structure || "未知")}</div>
+            </div>
+          </div>
+
+          <div style="padding:12px; border:1px solid var(--line); border-radius:10px; background:var(--card, #fff);">
+            <div style="font-weight:700; font-size:13.5px; margin-bottom:6px;">4. 音乐与声音</div>
+            <div style="font-size:12.5px; color:var(--muted); line-height:1.55;">
+              <div><b>背景音乐：</b>${esc(as.music || "无法判断（未接入音轨）")}</div>
+              <div><b>环境/对白：</b>${esc(as.dialogue || "无法判断（未接入音轨）")}</div>
+            </div>
+          </div>
+        </div>
+
+        ${
+          segs.length
+            ? `
+          <div style="padding:12px; border:1px solid var(--line); border-radius:10px; background:var(--card, #fff);">
+            <div style="font-weight:700; font-size:13.5px; margin-bottom:8px;">内容脉络（点击时间点跳转原视频）</div>
+            <div class="stack" style="gap:8px;">
+              ${segs
+                .map((sg) => {
+                  const tLabel =
+                    sg.end_time !== null && sg.end_time !== undefined && sg.time_type === "exact_range"
+                      ? `${formatTimecode(sg.start_time)} - ${formatTimecode(sg.end_time)}`
+                      : formatTimecode(sg.start_time);
+                  return `
+                    <div style="display:flex; gap:10px; align-items:flex-start;">
+                      <button type="button" class="sw-btn sm" style="flex-shrink:0; padding:3px 8px; font-size:12px;" onclick="SWApp.seekVideoTo(${Number(sg.start_time) || 0})" title="点击跳转到该时间点">⏱ ${esc(tLabel)}</button>
+                      <div class="grow" style="font-size:12.5px; line-height:1.5;">
+                        <strong>${esc(sg.title || "内容段落")}</strong>
+                        <div style="color:var(--muted); margin-top:2px;">${esc(sg.description || "")}</div>
+                      </div>
+                    </div>
+                  `;
+                })
+                .join("")}
+            </div>
+          </div>
+        `
+            : ""
+        }
+
+        ${
+          hl.length
+            ? `
+          <div style="padding:12px; border:1px solid var(--line); border-radius:10px; background:var(--card, #fff);">
+            <div style="font-weight:700; font-size:13.5px; margin-bottom:6px;">5. 值得学习的 3 个技巧</div>
+            <ol style="margin:0; padding-left:18px; font-size:13px; line-height:1.65;">
+              ${hl.map((item) => `<li>${esc(item)}</li>`).join("")}
+            </ol>
+          </div>
+        `
+            : ""
+        }
+
+        ${
+          shots.length
+            ? `
+          <div class="stack" style="gap:8px;">
+            <div style="font-weight:700; font-size:13.5px;">镜头拆解时间轴（共 ${shots.length} 镜 · 点击定位播放）</div>
+            ${shots
+              .map((sh) => {
+                const thumb = findNearestThumb(Number(sh.start_time) || 0);
+                return `
+                  <div onclick="SWApp.seekVideoTo(${Number(sh.start_time) || 0})" style="cursor:pointer; display:flex; gap:12px; align-items:flex-start; padding:10px; border:1px solid var(--line); border-radius:10px; background:var(--card, #fff);">
+                    ${
+                      thumb
+                        ? `<img src="${thumb}" alt="镜头 ${sh.shot_number}" style="width:112px; height:64px; object-fit:cover; border-radius:6px; flex-shrink:0; background:#141715;" />`
+                        : ""
+                    }
+                    <div class="grow" style="min-width:0;">
+                      <div class="spread" style="gap:8px; margin-bottom:4px; flex-wrap:wrap;">
+                        <strong style="font-size:13px;">第 ${esc(sh.shot_number)} 镜 · ${esc(formatTimecode(sh.start_time))} - ${esc(formatTimecode(sh.end_time))}</strong>
+                        <span class="micro">${esc(sh.shot_size || "未知")} · ${esc(sh.camera_angle || "未知")} · ${esc(sh.camera_movement || "未知")}</span>
+                      </div>
+                      <div style="font-size:12.5px; margin-bottom:2px;">${esc(sh.description || "")}</div>
+                      ${sh.action ? `<div class="micro">动作：${esc(sh.action)}</div>` : ""}
+                    </div>
+                  </div>
+                `;
+              })
+              .join("")}
+          </div>
+        `
+            : ""
+        }
+
+      </div>
+    `;
+  }
+
+  // 将四模块视听风格 Markdown 实时格式化为清爽易读的排版，并把 MM:SS 时间码变为可点击跳转徽章（文末 JSON 数据轨自动折叠）
+  function renderNativeMarkdownHtml(md) {
+    const raw = String(md || "").trim();
+    if (!raw) {
+      return `<div class="muted" style="font-size:13px;">正在等待模型流式输出...</div>`;
+    }
+    let displayPart = raw;
+    let jsonPart = "";
+    const jsonMatch = raw.match(/```json\s*([\s\S]*?)(?:```|$)/i);
+    if (jsonMatch) {
+      displayPart = raw.slice(0, jsonMatch.index).trim();
+      jsonPart = (jsonMatch[1] || "").trim();
+    }
+
+    const formatInline = (text) => {
+      let s = esc(text);
+      s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      // 将 MM:SS 或 MM:SS.s 转为可点击跳转原视频的时间码按钮
+      s = s.replace(/\b(\d{2}):(\d{2}(?:\.\d)?)\b/g, (full, mm, ss) => {
+        const totalSec = Math.round((Number(mm) * 60 + Number(ss)) * 10) / 10;
+        return `<button type="button" class="sw-btn sm" style="padding:1px 6px; font-size:11.5px; margin:0 2px; vertical-align:baseline;" onclick="SWApp.seekVideoTo(${totalSec})" title="点击跳转到 ${full} 播放">⏱ ${full}</button>`;
+      });
+      return s;
+    };
+
+    const lines = displayPart.split(/\r?\n/);
+    const out = [];
+    for (const line of lines) {
+      const t = line.trim();
+      if (!t) continue;
+      if (/^#{1,4}\s+/.test(t)) {
+        const title = t.replace(/^#{1,4}\s+/, "");
+        out.push(
+          `<div style="font-size:15px; font-weight:750; margin:14px 0 8px; padding-left:10px; border-left:3px solid var(--ac);">${formatInline(
+            title
+          )}</div>`
+        );
+      } else if (/^[-*•]\s+/.test(t)) {
+        const body = t.replace(/^[-*•]\s+/, "");
+        out.push(
+          `<div style="display:flex; gap:8px; align-items:flex-start; margin:5px 0; font-size:13.5px; line-height:1.68;"><span style="color:var(--ac); font-weight:700;">•</span><div class="grow">${formatInline(
+            body
+          )}</div></div>`
+        );
+      } else {
+        out.push(`<div style="margin:6px 0; font-size:13.5px; line-height:1.68;">${formatInline(t)}</div>`);
+      }
+    }
+    if (jsonPart) {
+      out.push(
+        `<details style="margin-top:12px; border-top:1px solid var(--line); padding-top:8px;">
+          <summary style="cursor:pointer; font-size:12px; color:var(--muted);">展开下游自动化剪辑 JSON 数据轨（pyJianYingDraft 兼容）</summary>
+          <pre style="margin:8px 0 0; padding:10px; border-radius:8px; background:var(--soft); font-size:12px; overflow:auto; max-height:200px;">${esc(jsonPart)}</pre>
+        </details>`
+      );
+    }
+    return out.join("");
+  }
+
+  function renderVideoFramesHtml() {
+    if (!SW.videoObjectUrl) {
+      return `<p class="muted" style="margin:0;">选择本地视频后，浏览器将自动检测每次场景切换并截取关键帧（纯本地运行、0 Token、不上传服务器）。</p>`;
+    }
+    if (SW.videoExtracting) {
+      return `
+        <div class="sw-notice" style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
+          <span id="swVideoExtractProgress">${esc(SW.videoExtractProgress || "正在智能检测场景切换...")}</span>
+          <span class="micro">纯浏览器本地检测 · 0 Token</span>
+        </div>
+      `;
+    }
+    if (!SW.videoFrames.length) {
+      return `<p class="muted" style="margin:0;">暂未检测到关键帧，可点击「重新检测」重试，或直接播放下方视频。</p>`;
+    }
+    const starredCount = SW.videoFrames.filter(
+      (f) => f.starred || (f.tag && f.tag.trim()) || (f.note && f.note.trim())
+    ).length;
+    const avgSec =
+      SW.videoDuration > 0
+        ? Math.max(0.5, Math.round((SW.videoDuration / SW.videoFrames.length) * 10) / 10)
+        : 0;
+    return `
+      <div class="stack" style="gap:12px;">
+        <div class="spread" style="flex-wrap:wrap; gap:10px;">
+          <div class="row" style="gap:8px; flex-wrap:wrap;">
+            <strong style="font-size:15px;">智能检测场景关键帧（${SW.videoFrames.length} 个场景${avgSec ? ` · 约 ${avgSec}s/镜` : ""}）</strong>
+            <span class="micro">${starredCount > 0 ? `已标记 ${starredCount} 个重点场景` : "点选重点场景可补充说明，不写也能直接带入创作"}</span>
+          </div>
+          <div class="row" style="gap:6px; flex-wrap:wrap;">
+            ${Object.entries(VIDEO_SENSITIVITY_MAP)
+              .map(
+                ([key, item]) =>
+                  `<button type="button" class="sw-choice ${SW.videoSensitivity === key ? "on" : ""}" style="padding:4px 10px; font-size:12px;" onclick="SWApp.setVideoSensitivity('${key}')">${item.label}</button>`
+              )
+              .join("")}
+            <button type="button" class="sw-btn sm" onclick="SWApp.captureCurrentVideoFrame()" title="把播放器当前画面补充进关键帧列表">+ 截取当前帧</button>
+            <button type="button" class="sw-btn sm" onclick="SWApp.reExtractVideoFrames()">重新检测</button>
+            <button type="button" class="sw-btn sm" onclick="SWApp.analyzeVideoStyleByVision()" ${
+              SW.videoStyleLoading || SW.videoNativeLoading ? "disabled" : ""
+            } title="前端自动拼 1 张 3x3 关键帧拼图，免费快速分析画面风格">${
+              SW.videoStyleLoading ? "⏳ 9帧分析中..." : "✨ 9帧快速看图"
+            }</button>
+            <button type="button" class="sw-btn main sm" onclick="SWApp.analyzeNativeVideoByQwen()" ${
+              SW.videoNativeLoading || SW.videoStyleLoading ? "disabled" : ""
+            } title="调用通义千问原生视频模型（qwen-omni-turbo），同时分析完整视频画面与音轨，输出四模块视听风格报告">${
+              SW.videoNativeLoading ? "⏳ 原生视频深度拆解中..." : "🎬 原生视频深度拆解（画面+音频）"
+            }</button>
+          </div>
+        </div>
+
+        ${SW.videoNativeError ? `<div class="sw-notice err">${esc(SW.videoNativeError)}</div>` : ""}
+
+        ${
+          SW.videoNativeLoading || SW.videoNativeMarkdown
+            ? `
+          <div class="stack" style="gap:10px; border:1px solid var(--ac); border-radius:14px; padding:16px; background:var(--soft);">
+            <div class="spread" style="flex-wrap:wrap; gap:8px;">
+              <strong style="font-size:16px;">🎬 原生视频深度视听拆解报告${SW.videoNativeModel ? `（${esc(SW.videoNativeModel)}）` : ""}</strong>
+              <span class="micro" id="swVideoNativeStatus">${
+                SW.videoNativeLoading
+                  ? esc(SW.videoNativeStatus || "正在流式生成中...")
+                  : "画面 + 音频联合分析 · 点击时间码可跳转原视频 · 已自动纳入拍摄参考"
+              }</span>
+            </div>
+            <div id="swVideoNativeBody" style="padding:12px 16px; border:1px solid var(--line); border-radius:10px; background:var(--card, #fff);">${renderNativeMarkdownHtml(
+              SW.videoNativeMarkdown
+            )}</div>
+          </div>
+        `
+            : ""
+        }
+
+        ${
+          SW.videoReport
+            ? renderVideoReportHtml()
+            : SW.videoStyleCard
+            ? `
+          <div style="border:1px solid var(--ac); border-radius:12px; padding:12px 14px; background:var(--soft);">
+            <div class="spread" style="margin-bottom:6px; gap:8px;">
+              <strong style="font-size:13.5px;">✨ 参考片风格与剪辑基因卡${SW.videoStyleModel ? `（${esc(SW.videoStyleModel)}）` : ""}</strong>
+              <span class="micro">已自动纳入拍摄参考，可随时微调</span>
+            </div>
+            <textarea class="sw-textarea" rows="5" style="font-size:12.5px;" oninput="SWApp.onVideoStyleCardInput(this.value)">${esc(
+              SW.videoStyleCard
+            )}</textarea>
+          </div>
+        `
+            : ""
+        }
+
+        <div class="sw-kf-grid">
+          ${SW.videoFrames
+            .map((f, idx) => {
+              const isStar = !!(f.starred || (f.tag && f.tag.trim()) || (f.note && f.note.trim()));
+              return `
+                <div class="sw-kf-card ${isStar ? "starred" : ""}">
+                  <div class="sw-kf-thumb-wrap" onclick="SWApp.seekVideoTo(${Number(f.timeSec)})" title="点击跳转到 ${esc(formatTimecode(f.timeSec))} 播放">
+                    ${f.dataUrl ? `<img class="sw-kf-thumb" src="${f.dataUrl}" alt="关键帧 ${esc(formatTimecode(f.timeSec))}" />` : ""}
+                    <span class="sw-kf-badge">⏱ ${esc(formatTimecode(f.timeSec))}</span>
+                    <button type="button" class="sw-kf-star ${isStar ? "on" : ""}" onclick="event.stopPropagation(); SWApp.toggleFrameStar(${idx})">${isStar ? "★ 重点" : "☆ 标重点"}</button>
+                  </div>
+                  <div class="sw-kf-body">
+                    <div class="sw-kf-tags">
+                      ${VIDEO_FRAME_TAGS.map(
+                        (tag) =>
+                          `<button type="button" class="sw-kf-tag ${f.tag === tag ? "on" : ""}" onclick="SWApp.setFrameTag(${idx}, '${tag}')">${tag}</button>`
+                      ).join("")}
+                    </div>
+                    <input class="sw-input" style="padding:6px 9px; font-size:12.5px;" value="${esc(f.note || "")}" placeholder="可选：给这帧写一句说明..." oninput="SWApp.onFrameNoteInput(${idx}, this.value)" />
+                  </div>
+                </div>
+              `;
+            })
+            .join("")}
+        </div>
+
+        <div class="spread" style="flex-wrap:wrap; gap:10px; padding-top:4px; border-top:1px solid var(--line);">
+          <span class="micro">无需逐帧记笔记：不写说明也可直接一键带入创作</span>
+          <div class="row" style="gap:8px; flex-wrap:wrap;">
+            <button type="button" class="sw-btn sm" onclick="SWApp.copyVideoRef()">复制参考要点</button>
+            <button type="button" class="sw-btn sm" onclick="SWApp.sendVideoRefToScript('text')">作为文案草稿带入</button>
+            <button type="button" class="sw-btn main sm" onclick="SWApp.sendVideoRefToScript('notes')">作为拍摄参考带入创作 →</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   function renderVideoNotesHtml() {
     if (!SW.videoNotes.length) {
-      return `<p class="muted">暂无观察笔记。记下的思路可一键带入文案创作，点击时间码可跳转视频位置。</p>`;
+      return `<p class="muted" style="margin:0;">暂无手动补充笔记（可选）。点击时间码可跳转视频位置。</p>`;
     }
     return `
       <div class="stack" style="gap:8px;">
@@ -988,10 +1852,6 @@
           </div>`
           )
           .join("")}
-        <div class="row">
-          <button type="button" class="sw-btn sm" onclick="SWApp.copyVideoNotes()">复制全部笔记</button>
-          <button type="button" class="sw-btn main sm" onclick="SWApp.sendNotesToScript()">把笔记带入文案创作 →</button>
-        </div>
       </div>
     `;
   }
@@ -1000,28 +1860,33 @@
     return `
       <div class="row" style="margin-bottom:14px;">
         <button class="sw-btn sm" onclick="SWApp.go('home')">← 返回工作台</button>
-        <span class="muted">参考视频本地预览与镜头观察笔记</span>
+        <span class="muted">参考视频自动解析关键帧与重点标注</span>
       </div>
       <div class="sw-card stack">
-        <h2 style="margin:0; font-size:24px;">参考视频本地预览与观察笔记</h2>
+        <h2 style="margin:0; font-size:24px;">参考视频关键帧自动解析</h2>
         <div class="sw-notice">
-          ${
-            SW.deployMode === "public"
-              ? "说明：当前简约版支持纯浏览器本地预览视频与记录带时间码的镜头观察笔记（视频不上传服务器，按视频文件自动隔离保存笔记）。"
-              : "说明：当前简约版支持本地即时预览与时间码笔记；如需完整自动切镜与 3x3 拼图拆解，可切换至专业工作台使用。"
-          }
+          纯浏览器本地自动抽关键帧（<strong>不上传服务器 · 0 Token</strong>）。选完视频后自动铺开关键画面，你只需对喜欢的几帧顺手点选标签或补一句说明，即可一键作为拍摄参考带入创作。
         </div>
         <div>
-          <label class="sw-label" for="swLocalVideoFile">选择参考视频（本地浏览器即时预览）</label>
+          <label class="sw-label" for="swLocalVideoFile">1. 选择本地参考视频（选中后自动解析关键帧）</label>
           <input id="swLocalVideoFile" type="file" accept="video/mp4,video/quicktime,video/webm,video/x-matroska" class="sw-input" onchange="SWApp.onLocalVideoSelected(this)" />
           ${SW.videoName ? `<div class="micro" style="margin-top:6px;">当前视频：${esc(SW.videoName)}</div>` : ""}
         </div>
-        <video id="swVideoPreview" controls style="${SW.videoObjectUrl ? "display:block;" : "display:none;"} width:100%; max-height:360px; border-radius:12px; background:#141715;" ${SW.videoObjectUrl ? `src="${esc(SW.videoObjectUrl)}"` : ""}></video>
-        <div class="row">
-          <input id="swVideoNoteInput" class="sw-input grow" placeholder="记一条镜头观察（自动附带当前播放时间码，如：推近特写配合音效转场）" onkeydown="if(event.key==='Enter'){event.preventDefault();SWApp.addVideoNote();}" />
-          <button type="button" class="sw-btn main sm" onclick="SWApp.addVideoNote()">记一条笔记</button>
-        </div>
-        <div id="swVideoNotesArea">${renderVideoNotesHtml()}</div>
+
+        <video id="swVideoPreview" controls style="${SW.videoObjectUrl ? "display:block;" : "display:none;"} width:100%; max-height:320px; border-radius:12px; background:#141715;" ${SW.videoObjectUrl ? `src="${esc(SW.videoObjectUrl)}"` : ""}></video>
+
+        <div id="swVideoFramesArea">${renderVideoFramesHtml()}</div>
+
+        <details ${SW.videoNotes.length ? "open" : ""} style="border:1px solid var(--line); border-radius:11px; padding:10px 14px; background:var(--soft);">
+          <summary style="cursor:pointer; font-size:13.5px; font-weight:650;">可选：手动补充任意时间码笔记${SW.videoNotes.length ? `（已记 ${SW.videoNotes.length} 条）` : ""}</summary>
+          <div class="stack" style="margin-top:10px;">
+            <div class="row">
+              <input id="swVideoNoteInput" class="sw-input grow" placeholder="记一条自由观察（自动附带当前播放时间码）" onkeydown="if(event.key==='Enter'){event.preventDefault();SWApp.addVideoNote();}" />
+              <button type="button" class="sw-btn main sm" onclick="SWApp.addVideoNote()">记一条笔记</button>
+            </div>
+            <div id="swVideoNotesArea">${renderVideoNotesHtml()}</div>
+          </div>
+        </details>
       </div>
     `;
   }
@@ -1720,9 +2585,12 @@
     }
     SW.generating = true;
     SW.genStatus = "running";
+    SW.genStreamText = "";
+    SW.genStageText = "正在连接大模型，准备拆解逐镜拍摄清单...";
     SW.lastError = "";
     SW.abortCtrl = new AbortController();
     const inputSig = JSON.stringify({
+      promptVer: "simple_v5",
       text,
       duration: Number(SW.scriptDraft.duration) || 30,
       people: SW.scriptDraft.people || "",
@@ -1768,6 +2636,16 @@
       }
 
       // 2. 流式调用真实导演分镜生成接口（携带稳定 client_task_id 防止重复扣费）
+      const simpleGuide = [
+        "【简约模式·高级Vlog呼吸感 + 大白话省Token规范】",
+        `1. 告别流水账：严禁每镜都拍人对着镜头说话！必须交替穿插「环境空镜（建立氛围）」「食物/手部/脚步等细节特写」「人物自然状态/口播」「空镜或动作转场」，制造景别呼吸感；若下方带有【参考片风格与剪辑基因卡】，必须严格按其空镜比例与剪辑手法编排。`,
+        `2. 面向普通人用${SW.scriptDraft.device}（${SW.scriptDraft.people}）直接开拍，严禁晦涩剧组术语（如机位A/B、推轨、J-cut等），用大白话写清手机怎么拿/放哪、拍什么、做什么。`,
+        "3. 口播与BGM要求：主要叙事镜必须在 dialogue 配一句自然口语化的口播/旁白（10~25字），纯空镜/氛围特写可留空字符串\"\"配环境音或音乐；第1镜的 audio_and_rhythm 必须写明【整体BGM推荐：曲风+情绪+切歌建议】。",
+        "4. 精简防截断省Token：全片严格合并控制在10~18镜以内（绝不超过20镜）；除口播外，每个字段控制在8~18字以内，无道具/无需表演提示的字段直接留空字符串\"\"。",
+      ].join("\n");
+      const userNotes = (SW.scriptDraft.notes || "").trim();
+      const mergedExtraNotes = userNotes ? `${simpleGuide}\n\n【用户拍摄参考与要求】\n${userNotes}` : simpleGuide;
+
       const genRes = await fetch("/api/drama/generate/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1780,7 +2658,7 @@
           raw_script: text,
           camera_setup: `${SW.scriptDraft.people}，${SW.scriptDraft.device}`,
           gear: SW.scriptDraft.device,
-          extra_notes: SW.scriptDraft.notes || `请给出适合${SW.scriptDraft.people}用${SW.scriptDraft.device}直接开拍的通俗机位、距离、高度、站位与动作说明`,
+          extra_notes: mergedExtraNotes,
           client_task_id: SW.pendingClientTaskId,
           task_mode: SW.scriptDraft.taskMode || "drama",
           task_meta: SW.scriptDraft.taskMeta || {},
@@ -1788,6 +2666,12 @@
       });
       if (!genRes.ok) {
         const e = await genRes.json().catch(() => ({}));
+        if (genRes.status === 409 && !String(e.detail || "").includes("正在进行中")) {
+          SW.pendingClientTaskId = "";
+          SW.scriptDraft.pendingClientTaskId = "";
+          SW.scriptDraft.pendingInputSig = "";
+          saveLocalDraft();
+        }
         throw new Error(e.detail || `生成失败（HTTP ${genRes.status}）`);
       }
 
@@ -1812,6 +2696,30 @@
           if (!dataStr) continue;
           const obj = JSON.parse(dataStr);
           if (evt === "meta" && obj.replayed) isReplayed = true;
+          if (evt === "chunk" && obj.text) {
+            SW.genStreamText += obj.text;
+            SW.genStageText = `AI 正在实时流式输出（已生成 ${SW.genStreamText.length} 字）...`;
+            const nowTs = Date.now();
+            if (!SW._lastStreamRenderTs || nowTs - SW._lastStreamRenderTs >= 120) {
+              SW._lastStreamRenderTs = nowTs;
+              const box = document.getElementById("swGenStreamBox");
+              if (box) {
+                box.innerHTML = formatStreamShotsHtml(SW.genStreamText);
+                box.scrollTop = box.scrollHeight;
+              }
+            }
+            const cntEl = document.getElementById("swGenCharCount");
+            if (cntEl) cntEl.textContent = `已输出 ${SW.genStreamText.length} 字`;
+            const progEl = document.getElementById("swGenProgress");
+            if (progEl) progEl.textContent = SW.genStageText;
+          } else if (evt === "status" || evt === "progress") {
+            const msg = obj.message || obj.status || "";
+            if (msg) {
+              SW.genStageText = msg;
+              const progEl = document.getElementById("swGenProgress");
+              if (progEl) progEl.textContent = msg;
+            }
+          }
           if (evt === "error" || evt === "incomplete") throw new Error(obj.detail || obj.message || "模型生成未完成，本次未扣次");
           if (evt === "done") donePayload = obj;
         }
@@ -1819,6 +2727,9 @@
       if (!donePayload || !donePayload.plan) {
         throw new Error("连接提前结束，未收到完整分镜结果；请刷新或前往「我的作品」核对是否已生成。");
       }
+
+      SW.genStreamText = "";
+      SW.genStageText = "";
 
       const epFilename = donePayload.episode_file || donePayload.filename || "";
       SW.pendingClientTaskId = "";
@@ -1863,6 +2774,109 @@
         SW.lastError = err.message || "生成失败，请稍后重试。";
       }
       await loadUserAndProjects();
+      renderAll();
+    }
+  }
+
+  // 先流式生成全量口播文案 + 整体 BGM 推荐，满意后再拆逐镜（极省 Token）
+  async function expandFullCopyAndBgm() {
+    if (SW.generating) return;
+    if (SW.deployMode === "public" && !SW.user) {
+      if (window.FMAuth && typeof window.FMAuth.openAuth === "function") {
+        window.FMAuth.openAuth("login", window.location.pathname + window.location.hash);
+      }
+      return;
+    }
+    const rawText = (SW.scriptDraft.text || "").trim();
+    if (rawText.length < 5) {
+      toast("请先输入至少 5 个字的行程或想法大纲");
+      return;
+    }
+    const dur = Number(SW.scriptDraft.duration) || 60;
+    const notesPart = (SW.scriptDraft.notes || "").trim();
+    const userPrompt = [
+      `请把下面这段简短想法/行程，扩写成一篇适合约 ${dur} 秒（${SW.scriptDraft.people} / ${SW.scriptDraft.device}）拍摄的【全量口播/旁白文案 + 整体 BGM 推荐】。`,
+      "要求：",
+      "1. 第一部分先写【整体 BGM 推荐】：1~2 句话给出具体曲风、情绪、节奏及前后段切歌建议。",
+      "2. 第二部分写【全量口播/旁白文案】：按段落写出自然、松弛、接地气的口语文案（每段标注大概画面/场景，方便后续直接拆逐镜）。",
+      "3. 语言简练易懂、不要输出 JSON 代码块、不要写废话开场白。",
+      notesPart ? `\n参考风格与节奏：\n${notesPart.slice(0, 600)}` : "",
+      `\n我的想法/行程：\n${rawText}`,
+    ].join("\n");
+
+    SW.generating = true;
+    SW.genStatus = "running";
+    SW.genStageText = "正在流式扩写全量口播文案与 BGM 推荐...";
+    SW.lastError = "";
+    SW.abortCtrl = new AbortController();
+    renderAll();
+
+    let reply = "";
+    try {
+      const res = await fetch("/api/drama/assistant/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: SW.abortCtrl.signal,
+        body: JSON.stringify({
+          preset_id: "chief_writer",
+          include_project_context: false,
+          messages: [{ role: "user", content: userPrompt }],
+        }),
+      });
+      if (!res.ok) {
+        const e = await res.json().catch(() => ({}));
+        throw new Error(e.detail || `扩写失败（HTTP ${res.status}）`);
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buf = "";
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const parts = buf.split("\n\n");
+        buf = parts.pop() || "";
+        for (const part of parts) {
+          let evt = "message";
+          let dataStr = "";
+          for (const line of part.split("\n")) {
+            if (line.startsWith("event:")) evt = line.slice(6).trim();
+            else if (line.startsWith("data:")) dataStr += line.slice(5).trim();
+          }
+          if (!dataStr) continue;
+          const obj = JSON.parse(dataStr);
+          if (evt === "error" || evt === "incomplete") throw new Error(obj.message || obj.detail || "扩写未完成");
+          if (evt === "delta" && obj.content) {
+            reply += obj.content;
+            const ta = document.getElementById("swScriptText");
+            if (ta) {
+              ta.value = reply;
+              ta.scrollTop = ta.scrollHeight;
+            }
+          }
+        }
+      }
+      const cleaned = reply.replace(/```json[\s\S]*?(```|$)/gi, "").trim();
+      if (cleaned) {
+        SW.scriptDraft.text = cleaned;
+        SW.scriptDraft.pendingClientTaskId = "";
+        SW.scriptDraft.pendingInputSig = "";
+        saveLocalDraft();
+        toast("已生成全量口播文案与 BGM 推荐，可直接修改后再生成拍摄清单");
+      }
+      SW.genStatus = "success";
+    } catch (err) {
+      if (err && err.name === "AbortError") {
+        SW.genStatus = "aborted";
+        toast("已停止扩写");
+      } else {
+        SW.genStatus = "error";
+        SW.lastError = (err && err.message) || "扩写失败，请稍后重试";
+      }
+    } finally {
+      SW.generating = false;
+      SW.genStageText = "";
+      SW.abortCtrl = null;
       renderAll();
     }
   }
@@ -2051,6 +3065,7 @@
     getIdeaResult() {
       return SW.ideaDraft.result || "";
     },
+    expandFullCopyAndBgm,
     generateIdeaDraft,
     sendIdeaToScript() {
       if ((SW.scriptDraft.text || "").trim() && !window.confirm("带入剧本草稿将创建新草稿并替换「我有文案」中已有内容，是否继续？")) return;
@@ -2082,13 +3097,280 @@
         } catch (_) {}
       }
       SW.videoObjectUrl = URL.createObjectURL(file);
+      SW.videoFile = file;
       SW.videoName = file.name || "本地视频";
       SW.videoKey = `${file.name}_${file.size}_${file.lastModified}`;
+      SW.videoDuration = 0;
+      SW.videoStyleCard = "";
+      loadVideoReport(SW.videoKey);
       loadVideoNotes(SW.videoKey);
       video.src = SW.videoObjectUrl;
       video.style.display = "block";
       const notesBox = document.getElementById("swVideoNotesArea");
       if (notesBox) notesBox.innerHTML = renderVideoNotesHtml();
+      extractLocalVideoFrames(SW.videoObjectUrl, SW.videoSensitivity);
+    },
+    setVideoSensitivity(sensKey) {
+      if (!VIDEO_SENSITIVITY_MAP[sensKey]) return;
+      SW.videoSensitivity = sensKey;
+      if (SW.videoObjectUrl) {
+        extractLocalVideoFrames(SW.videoObjectUrl, SW.videoSensitivity);
+      }
+    },
+    reExtractVideoFrames() {
+      if (SW.videoObjectUrl) {
+        extractLocalVideoFrames(SW.videoObjectUrl, SW.videoSensitivity);
+      }
+    },
+    onVideoStyleCardInput(val) {
+      SW.videoStyleCard = val;
+    },
+    async analyzeVideoStyleByVision() {
+      if (SW.videoStyleLoading) return;
+      if (!SW.videoFrames.length) {
+        toast("请先选择参考视频并完成关键帧检测");
+        return;
+      }
+      SW.videoStyleLoading = true;
+      const box = document.getElementById("swVideoFramesArea");
+      if (box) box.innerHTML = renderVideoFramesHtml();
+
+      try {
+        const collage = await buildVideoCollageDataUrl();
+        if (!collage || !collage.dataUrl) throw new Error("未能生成关键帧拼图");
+
+        const highlights = SW.videoFrames
+          .filter((f) => f.starred || f.tag || (f.note && f.note.trim()))
+          .map((f) => `[${formatTimecode(f.timeSec)}] ${f.tag ? `【${f.tag}】` : ""}${f.note || ""}`)
+          .join("；");
+
+        const res = await fetch("/api/vision/analyze-style", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            image_data_url: collage.dataUrl,
+            video_name: SW.videoName || "",
+            duration_sec: Number(SW.videoDuration) || 0,
+            scene_count: SW.videoFrames.length,
+            frame_times: collage.frameTimes || [],
+            user_highlights: highlights,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.detail || `风格分析失败（HTTP ${res.status}）`);
+        }
+        SW.videoStyleCard = "";
+        SW.videoReport = data.report || null;
+        SW.videoStyleModel = data.model || "";
+        saveVideoReport();
+        toast("已完成视频智能拆解（含内容脉络），带入创作时将自动生效");
+      } catch (err) {
+        toast((err && err.message) || "视觉风格分析失败");
+      } finally {
+        SW.videoStyleLoading = false;
+        const b = document.getElementById("swVideoFramesArea");
+        if (b) b.innerHTML = renderVideoFramesHtml();
+      }
+    },
+    async analyzeNativeVideoByQwen() {
+      if (SW.videoNativeLoading) return;
+      if (!SW.videoFile) {
+        toast("请先选择本地参考视频文件");
+        return;
+      }
+      SW.videoNativeLoading = true;
+      SW.videoNativeError = "";
+      SW.videoNativeMarkdown = "";
+      SW.videoNativeStatus = "正在上传并轻量压缩视频...";
+      const box = document.getElementById("swVideoFramesArea");
+      if (box) box.innerHTML = renderVideoFramesHtml();
+
+      try {
+        const fd = new FormData();
+        fd.append("file", SW.videoFile, SW.videoFile.name || "video.mp4");
+        fd.append("video_title", SW.videoName || "");
+        fd.append("duration_sec", String(Number(SW.videoDuration) || 0));
+        fd.append("scene_count", String(SW.videoFrames.length || 0));
+
+        const res = await fetch("/api/vision/analyze-native-video", {
+          method: "POST",
+          body: fd,
+        });
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.detail || `原生视频深度拆解失败（HTTP ${res.status}）`);
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder("utf-8");
+        let buf = "";
+        let lastRenderTs = 0;
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const parts = buf.split("\n\n");
+          buf = parts.pop() || "";
+          for (const part of parts) {
+            let evt = "message";
+            let dataStr = "";
+            for (const line of part.split("\n")) {
+              if (line.startsWith("event:")) evt = line.slice(6).trim();
+              else if (line.startsWith("data:")) dataStr += line.slice(5).trim();
+            }
+            if (!dataStr) continue;
+            const obj = JSON.parse(dataStr);
+            if (evt === "error") {
+              throw new Error(obj.detail || "原生视频深度拆解失败");
+            }
+            if (evt === "status" && obj.message) {
+              SW.videoNativeStatus = obj.message;
+              const stEl = document.getElementById("swVideoNativeStatus");
+              if (stEl) stEl.textContent = obj.message;
+            }
+            if (evt === "delta" && obj.text) {
+              SW.videoNativeMarkdown += obj.text;
+              const nowTs = Date.now();
+              if (nowTs - lastRenderTs >= 80) {
+                lastRenderTs = nowTs;
+                const bodyEl = document.getElementById("swVideoNativeBody");
+                if (bodyEl) bodyEl.innerHTML = renderNativeMarkdownHtml(SW.videoNativeMarkdown);
+                const stEl = document.getElementById("swVideoNativeStatus");
+                if (stEl) stEl.textContent = `正在流式生成（已输出 ${SW.videoNativeMarkdown.length} 字）...`;
+              }
+            }
+            if (evt === "done") {
+              if (obj.markdown) SW.videoNativeMarkdown = obj.markdown.trim();
+              if (obj.model) SW.videoNativeModel = obj.model;
+            }
+          }
+        }
+
+        if (!SW.videoNativeMarkdown.trim()) {
+          throw new Error("未收到模型返回内容，请稍后重试");
+        }
+        saveVideoReport();
+        toast("已完成原生视频深度视听拆解，已自动纳入拍摄参考");
+      } catch (err) {
+        SW.videoNativeError = (err && err.message) || "原生视频深度拆解失败";
+        toast(SW.videoNativeError);
+      } finally {
+        SW.videoNativeLoading = false;
+        SW.videoNativeStatus = "";
+        const b = document.getElementById("swVideoFramesArea");
+        if (b) b.innerHTML = renderVideoFramesHtml();
+      }
+    },
+    captureCurrentVideoFrame() {
+      const video = document.getElementById("swVideoPreview");
+      if (!video || !video.src || !video.videoWidth) {
+        toast("请先选择并加载参考视频");
+        return;
+      }
+      const t = Math.round((Number(video.currentTime) || 0) * 10) / 10;
+      const vw = video.videoWidth || 640;
+      const vh = video.videoHeight || 360;
+      const maxW = 320;
+      const scale = vw > maxW ? maxW / vw : 1;
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(120, Math.round(vw * scale));
+      canvas.height = Math.max(68, Math.round(vh * scale));
+      let dataUrl = "";
+      try {
+        canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+        dataUrl = canvas.toDataURL("image/jpeg", 0.72);
+      } catch (_) {}
+      const existed = SW.videoFrames.find((f) => Math.abs(f.timeSec - t) < 0.3);
+      if (existed) {
+        existed.starred = true;
+        if (dataUrl) existed.dataUrl = dataUrl;
+      } else {
+        SW.videoFrames.push({
+          id: SW.videoFrames.length,
+          timeSec: t,
+          dataUrl,
+          diffScore: 1,
+          starred: true,
+          tag: "",
+          note: "",
+        });
+        SW.videoFrames.sort((a, b) => a.timeSec - b.timeSec);
+        SW.videoFrames.forEach((item, idx) => {
+          item.id = idx;
+        });
+      }
+      saveVideoFrameMeta();
+      const box = document.getElementById("swVideoFramesArea");
+      if (box) box.innerHTML = renderVideoFramesHtml();
+      toast(`已截取 ${formatTimecode(t)} 画面并标为重点`);
+    },
+    toggleFrameStar(idx) {
+      const f = SW.videoFrames[idx];
+      if (!f) return;
+      const curStar = !!(f.starred || (f.tag && f.tag.trim()) || (f.note && f.note.trim()));
+      if (curStar) {
+        f.starred = false;
+        f.tag = "";
+        f.note = "";
+      } else {
+        f.starred = true;
+      }
+      saveVideoFrameMeta();
+      const box = document.getElementById("swVideoFramesArea");
+      if (box) box.innerHTML = renderVideoFramesHtml();
+    },
+    setFrameTag(idx, tag) {
+      const f = SW.videoFrames[idx];
+      if (!f) return;
+      f.tag = f.tag === tag ? "" : tag;
+      if (f.tag) f.starred = true;
+      saveVideoFrameMeta();
+      const box = document.getElementById("swVideoFramesArea");
+      if (box) box.innerHTML = renderVideoFramesHtml();
+    },
+    onFrameNoteInput(idx, val) {
+      const f = SW.videoFrames[idx];
+      if (!f) return;
+      f.note = val;
+      if (val && val.trim()) f.starred = true;
+      saveVideoFrameMeta();
+    },
+    copyVideoRef() {
+      const txt = buildVideoReferenceText();
+      if (!txt) {
+        toast("请先选择参考视频");
+        return;
+      }
+      this.copyText(txt);
+    },
+    sendVideoRefToScript(mode) {
+      const txt = buildVideoReferenceText();
+      if (!txt) {
+        toast("请先选择参考视频");
+        return;
+      }
+      if (mode === "text") {
+        if ((SW.scriptDraft.text || "").trim() && !window.confirm("「文案内容」中已有文本，点击确定将替换为参考要点，点击取消保留原文。")) {
+          return;
+        }
+        SW.scriptDraft.text = txt;
+        SW.scriptDraft.title = "";
+        SW.scriptDraft.projectId = "";
+        SW.scriptDraft.pendingClientTaskId = "";
+        SW.scriptDraft.pendingInputSig = "";
+        SW.pendingClientTaskId = "";
+        saveLocalDraft();
+        go("script");
+        toast("已作为文案草稿带入");
+        return;
+      }
+      // 默认模式：作为「额外拍摄要求 / 参考视频要点」带入，不覆盖用户原有文案
+      SW.scriptDraft.notes = txt;
+      saveLocalDraft();
+      go("script");
+      toast("已作为拍摄参考带入「额外拍摄要求」");
     },
     addVideoNote() {
       const inp = document.getElementById("swVideoNoteInput");
