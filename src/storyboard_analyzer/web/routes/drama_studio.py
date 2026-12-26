@@ -91,6 +91,8 @@ class DramaEpisodeGenerateRequest(BaseModel):
     previous_episode_files: list[str] = Field(default_factory=list)
     version_tag: str = ""  # 如 "AI修复"，用于标识版本来源
     client_task_id: str = ""  # 稳定请求标识，用于幂等防重复扣费
+    task_mode: str = "drama"  # drama | knowledge | enrollment | animation
+    task_meta: dict[str, Any] = Field(default_factory=dict)  # 场景结构化参数（教学对象、课程事实、角色外观等）
 
 
 class DramaEpisodeRenderRequest(BaseModel):
@@ -1134,6 +1136,8 @@ def generate_drama_stream_endpoint(req: DramaEpisodeGenerateRequest, request: Re
         gear=req.gear,
         extra_notes=req.extra_notes,
         previous_episodes=prev_eps,
+        task_mode=req.task_mode,
+        task_meta=req.task_meta,
     )
 
     import hashlib
@@ -1157,6 +1161,9 @@ def generate_drama_stream_endpoint(req: DramaEpisodeGenerateRequest, request: Re
                 "camera_setup": req.camera_setup.strip(),
                 "gear": req.gear.strip(),
                 "extra_notes": req.extra_notes.strip(),
+                "previous_episode_files": req.previous_episode_files,
+                "task_mode": req.task_mode,
+                "task_meta": req.task_meta,
             },
             ensure_ascii=False,
             sort_keys=True,
@@ -1236,6 +1243,8 @@ def generate_drama_stream_endpoint(req: DramaEpisodeGenerateRequest, request: Re
         )
         full_chunks: list[str] = []
         usage_info: dict[str, Any] | None = None
+        saw_done_marker = False
+        finish_reason: str | None = None
         settled = False
         try:
             try:
@@ -1246,12 +1255,17 @@ def generate_drama_stream_endpoint(req: DramaEpisodeGenerateRequest, request: Re
                             continue
                         data_str = line[5:].strip()
                         if data_str == "[DONE]":
+                            saw_done_marker = True
                             break
                         try:
                             chunk = json.loads(data_str)
                             if chunk.get("usage"):
                                 usage_info = chunk["usage"]
-                            delta = (chunk.get("choices") or [{}])[0].get("delta") or {}
+                            choices = chunk.get("choices") or [{}]
+                            fr = choices[0].get("finish_reason")
+                            if fr:
+                                finish_reason = str(fr).strip().lower()
+                            delta = choices[0].get("delta") or {}
                             text = delta.get("content") or ""
                             if text:
                                 full_chunks.append(text)
@@ -1267,29 +1281,47 @@ def generate_drama_stream_endpoint(req: DramaEpisodeGenerateRequest, request: Re
                 return
 
             raw_out = "".join(full_chunks)
+            # P0-1: 严格区分模型输出中断/截断与完整交付，未完成绝不落盘正式版本、绝不扣次
+            if finish_reason in ("length", "content_filter", "error", "max_tokens"):
+                yield _sse_event(
+                    "incomplete",
+                    {"detail": f"模型输出被截断（{finish_reason}），未生成正式版本，本次未扣次。", "partial_text": raw_out[:2000]},
+                )
+                return
+            if not saw_done_marker and finish_reason not in ("stop", "end_turn", "eos"):
+                yield _sse_event(
+                    "incomplete",
+                    {"detail": "模型连接提前中断，未收到完成信号，本次未扣次。", "partial_text": raw_out[:2000]},
+                )
+                return
+
             _record_invite_usage(invite_code, "drama_storyboard", model, usage_info, sys_p + user_p, raw_out)
             try:
                 plan, warnings = parse_and_validate_drama_plan(raw_out)
                 md = render_drama_plan_markdown(plan, project.name, ep_lbl, warnings)
                 saved = _save_episode_version(project, req, plan, md)
                 saved["episode_file"] = saved.get("filename", "")
+                saved["task_mode"] = req.task_mode
+                saved["task_meta"] = req.task_meta
                 saved["warnings"] = warnings
-                settle_for_ai_task(credit_uid, task_key, f"剧情分镜生成完成:{project.name}")
-                settled = True
-                store.complete_ai_task(
-                    task_uid,
-                    "drama_gen",
-                    req.project_id,
-                    effective_tid,
-                    attempt_seq,
-                    "succeeded",
-                    {"filename": saved["filename"], "episode_file": saved["episode_file"]},
+                # P0-3: 在同一 SQLite 事务内原子完成额度结算与任务状态置为 succeeded
+                store.settle_and_complete_ai_task(
+                    user_id=task_uid,
+                    action="drama_gen",
+                    project_id=req.project_id,
+                    client_task_id=effective_tid,
+                    attempt_seq=attempt_seq,
+                    result={"filename": saved["filename"], "episode_file": saved["episode_file"]},
+                    credit_user_id=credit_uid,
+                    credit_task_key=task_key,
+                    reason=f"剧情分镜生成完成:{project.name}",
                 )
+                settled = True
                 yield _sse_event("done", saved)
             except Exception as exc:
                 yield _sse_event(
                     "error",
-                    {"detail": f"生成完成但 JSON 校验失败: {exc}。可复制原始内容排查。"},
+                    {"detail": f"生成完成但校验或保存失败: {exc}。本次未扣次，可稍后重试。"},
                 )
         finally:
             if not settled:
@@ -1421,6 +1453,9 @@ def save_shooting_progress_endpoint(
     safe_ep = Path(episode_file).name
     if not safe_ep or safe_ep == "demo":
         raise HTTPException(status_code=400, detail="无效的分集版本标识")
+    ep_path = _project_dir(project_id) / "episodes" / safe_ep
+    if not ep_path.is_file():
+        raise HTTPException(status_code=404, detail="目标分集已被删除，无法保存拍摄进度")
     user = get_current_user_optional(request)
     if not user:
         return {
@@ -1486,14 +1521,15 @@ def update_single_shot_endpoint(
     for k, v in updates.items():
         found[k] = v
 
-    # 重算每镜连续 time_range 与总时长
+    # 重算每镜连续 time_range（0.1 秒精度）与总时长
+    from ...drama_studio import _fmt_precise_tc
+
     cursor = 0.0
     for s in shots:
-        dur = float(s.get("estimated_duration_sec") or 0)
-        start_s = int(round(cursor))
-        end_s = int(round(cursor + dur))
-        s["time_range"] = f"{start_s // 60:02d}:{start_s % 60:02d}-{end_s // 60:02d}:{end_s % 60:02d}"
-        cursor += dur
+        dur = round(float(s.get("estimated_duration_sec") or 0), 1)
+        s["estimated_duration_sec"] = dur
+        s["time_range"] = f"{_fmt_precise_tc(cursor)}-{_fmt_precise_tc(cursor + dur)}"
+        cursor = round(cursor + dur, 1)
     total_sec = round(cursor, 1)
     plan_dict["total_estimated_sec"] = total_sec
 
@@ -1519,15 +1555,18 @@ def update_single_shot_endpoint(
 
     write_target = target
     if is_starred and req.save_as_new:
-        # 另存为新的未定稿版本，原定稿完全保留
-        existing_vers = [
-            int(json.loads(f.read_text(encoding="utf-8")).get("version") or 1)
-            for f in ep_dir.glob(f"{ep_lbl}_*.json")
-            if f.is_file()
-        ]
+        # 另存为新的未定稿版本，与普通生成共用大小写不敏感的版本号递增逻辑，统一小写前缀
+        ep_prefix_lower = ep_lbl.lower()
+        existing_vers = []
+        for f in ep_dir.glob("*.json"):
+            if f.name.lower().startswith(f"{ep_prefix_lower}_"):
+                try:
+                    existing_vers.append(int(json.loads(f.read_text(encoding="utf-8")).get("version") or 1))
+                except Exception:
+                    pass
         next_ver = (max(existing_vers) if existing_vers else int(data.get("version") or 1)) + 1
         ts_slug = datetime.now().strftime("%Y%m%d_%H%M%S")
-        new_fname = f"{ep_lbl}_v{next_ver}_{ts_slug}.json"
+        new_fname = f"{ep_prefix_lower}_v{next_ver}_{ts_slug}.json"
         write_target = ep_dir / new_fname
         new_data["filename"] = new_fname
         new_data["version"] = next_ver

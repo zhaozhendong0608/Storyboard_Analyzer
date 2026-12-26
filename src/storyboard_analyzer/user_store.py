@@ -2485,3 +2485,83 @@ class UserStore:
                 )
             finally:
                 conn.close()
+
+    def settle_and_complete_ai_task(
+        self,
+        user_id: int,
+        action: str,
+        project_id: str,
+        client_task_id: str,
+        attempt_seq: int,
+        result: dict[str, Any],
+        credit_user_id: int | None,
+        credit_task_key: str,
+        reason: str = "生成完成结算",
+    ) -> None:
+        """在同一 SQLite 事务内原子完成额度结算与任务状态置为 succeeded，防止半成功悬挂 running。"""
+        ts = now_iso()
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute("BEGIN IMMEDIATE")
+                if credit_user_id is not None:
+                    res = conn.execute(
+                        "SELECT * FROM credit_reservations WHERE user_id = ? AND task_key = ?",
+                        (int(credit_user_id), str(credit_task_key)),
+                    ).fetchone()
+                    if res and res["status"] == "reserved":
+                        conn.execute(
+                            "UPDATE credit_reservations SET status = 'settled', updated_at = ? WHERE id = ?",
+                            (ts, int(res["id"])),
+                        )
+                        if res["tier"] == "free" and res["entitlement_id"]:
+                            ent = conn.execute(
+                                "SELECT id, total_credits, used_credits, reserved_credits FROM entitlements WHERE id = ?",
+                                (int(res["entitlement_id"]),),
+                            ).fetchone()
+                            if ent:
+                                new_used = int(ent["used_credits"]) + 1
+                                new_res = max(0, int(ent["reserved_credits"]) - 1)
+                                balance = max(0, int(ent["total_credits"]) - new_used - new_res)
+                                conn.execute(
+                                    "UPDATE entitlements SET used_credits = ?, reserved_credits = ?, updated_at = ? WHERE id = ?",
+                                    (new_used, new_res, ts, int(ent["id"])),
+                                )
+                                conn.execute(
+                                    """
+                                    INSERT OR IGNORE INTO credit_ledger (
+                                        user_id, task_key, action, delta, balance_after, reason, created_at
+                                    ) VALUES (?, ?, 'settle', -1, ?, ?, ?)
+                                    """,
+                                    (int(credit_user_id), f"settle:{credit_task_key}", balance, reason, ts),
+                                )
+                        conn.execute(
+                            "UPDATE users SET updated_at = ? WHERE id = ?",
+                            (ts, int(credit_user_id)),
+                        )
+                conn.execute(
+                    """
+                    UPDATE ai_generation_tasks
+                    SET status = 'succeeded', result_json = ?, updated_at = ?
+                    WHERE user_id = ? AND action = ? AND project_id = ?
+                      AND client_task_id = ? AND attempt_seq = ?
+                    """,
+                    (
+                        json.dumps(result or {}, ensure_ascii=False),
+                        ts,
+                        int(user_id),
+                        str(action),
+                        str(project_id),
+                        str(client_task_id),
+                        int(attempt_seq),
+                    ),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+            finally:
+                conn.close()

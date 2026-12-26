@@ -48,6 +48,39 @@
     worksComposing: false,
     // 当前分集的内存进度缓存（服务端 + localStorage 双写）
     progressCache: {},
+    // 第二阶段：三类公式化创作任务草稿与剪辑清单
+    readFontSize: 18,
+    knowledgeDraft: {
+      audience: "",
+      topic: "",
+      goal: "",
+      recordMode: "纸笔俯拍",
+      duration: 60,
+      extra: "",
+    },
+    enrollmentDraft: {
+      audience: "",
+      practice: "",
+      parentFaq: "",
+      contact: "",
+      facts: "",
+      duration: 60,
+    },
+    animationSubTab: "story", // story | clips
+    animationDraft: {
+      story: "",
+      duration: 15,
+      ratio: "9:16 竖屏",
+      style: "3D 温暖皮克斯绘本风",
+      characterSpec: "",
+      propSpec: "",
+      sceneSpec: "",
+    },
+    clipList: [
+      { id: 1, fileName: "clip_01_approach.mp4", inSec: 1.2, outSec: 5.2, voiceover: "蓝色小机器人慢慢走向桌上的红盒子", subtitle: "它发现了一个神秘红盒" },
+      { id: 2, fileName: "clip_02_open.mp4", inSec: 0.8, outSec: 5.8, voiceover: "它小心翼翼地用右手抬起盒盖", subtitle: "轻轻抬起盒盖" },
+      { id: 3, fileName: "clip_03_star.mp4", inSec: 2.0, outSec: 8.0, voiceover: "一颗发光的金色星星从盒子里缓缓升起", subtitle: "金色星星缓缓升起" },
+    ],
   };
 
   // 专业景别缩写 -> 普通创作者易懂的中文名称
@@ -71,10 +104,15 @@
   }
 
   function formatTimecode(sec) {
-    const s = Math.max(0, Math.floor(Number(sec) || 0));
-    const m = Math.floor(s / 60);
-    const r = s % 60;
-    return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+    const val = Math.max(0, Math.round((Number(sec) || 0) * 10) / 10);
+    const m = Math.floor(val / 60);
+    const r = Math.round((val - m * 60) * 10) / 10;
+    if (Math.abs(r - Math.round(r)) < 1e-6) {
+      return `${String(m).padStart(2, "0")}:${String(Math.round(r)).padStart(2, "0")}`;
+    }
+    const whole = Math.floor(r);
+    const frac = Math.round((r - whole) * 10);
+    return `${String(m).padStart(2, "0")}:${String(whole).padStart(2, "0")}.${frac}`;
   }
 
   function parseEpisodeLabel(ep) {
@@ -270,6 +308,7 @@
             retake_shots: p.retake_shots || {},
             current_shot_idx: Number(p.current_shot_idx || 0),
             view_mode: p.view_mode || "one",
+            pendingSync: Boolean(p.pendingSync),
           };
           SW.progressCache[key] = st;
           return st;
@@ -402,7 +441,7 @@
       const restored = await tryRestoreLastShot();
       if (restored) return true;
       SW.view = "works";
-    } else if (["home", "script", "idea", "actor", "video", "works"].includes(hashBase)) {
+    } else if (["home", "script", "idea", "actor", "video", "works", "knowledge", "enrollment", "animation"].includes(hashBase)) {
       SW.view = hashBase;
     } else {
       SW.view = "home";
@@ -662,6 +701,41 @@
           <div class="spread" style="margin-top:12px;">
             <span style="font-size:12.5px; opacity:0.8;">${esc(OFFICIAL_DEMO.title)}</span>
             <button class="sw-btn main sm" onclick="SWApp.openOfficialDemo()">体验逐镜拍摄</button>
+          </div>
+        </div>
+      </section>
+
+      <section style="border-top:1px solid var(--line); padding-top:24px; margin-bottom:24px;">
+        <div class="spread" style="margin-bottom:14px;">
+          <div>
+            <h2 style="margin:0; font-size:21px;">这次想做什么？（公式化快捷创作）</h2>
+            <p class="muted" style="margin:4px 0 0; font-size:13.5px;">按任务填空即可直接生成专属结构与可复制/导出的拍摄、录制或动画素材清单</p>
+          </div>
+        </div>
+        <div class="sw-grid">
+          <div class="sw-card" style="padding:18px; display:flex; flex-direction:column; gap:8px;">
+            <div class="spread"><strong>🎓 讲清一个知识点</strong><span class="micro">老师 / 知识博主</span></div>
+            <p class="muted" style="margin:0; font-size:13px;">自动套用「提问→演示→解释→自测含答案」，一键复制纯口播与板书步骤。</p>
+            <div class="row" style="margin-top:auto; padding-top:8px;">
+              <button class="sw-btn main sm" onclick="SWApp.go('knowledge')">开始写知识讲解</button>
+              <button class="sw-btn sm" onclick="SWApp.openKnowledgeDemo()">看分数课示例</button>
+            </div>
+          </div>
+          <div class="sw-card" style="padding:18px; display:flex; flex-direction:column; gap:8px;">
+            <div class="spread"><strong>📢 介绍一门课</strong><span class="micro">招生宣传</span></div>
+            <p class="muted" style="margin:0; font-size:13px;">严格基于老师确认的真实课堂做法与事实，绝不凭空编造价格、限额或提分承诺。</p>
+            <div class="row" style="margin-top:auto; padding-top:8px;">
+              <button class="sw-btn main sm" onclick="SWApp.go('enrollment')">开始写课程介绍</button>
+              <button class="sw-btn sm" onclick="SWApp.fillEnrollmentDemo(); SWApp.go('enrollment');">看试听课示例</button>
+            </div>
+          </div>
+          <div class="sw-card" style="padding:18px; display:flex; flex-direction:column; gap:8px;">
+            <div class="spread"><strong>🎨 制作 AI 动画与剪辑表</strong><span class="micro">动画 / 剪辑</span></div>
+            <p class="muted" style="margin:0; font-size:13px;">固定角色外观输出独立首帧/动作提示词，或安排已有 AI 片段入出点导出 CSV 剪辑表。</p>
+            <div class="row" style="margin-top:auto; padding-top:8px;">
+              <button class="sw-btn main sm" onclick="SWApp.go('animation')">进入动画与剪辑</button>
+              <button class="sw-btn sm" onclick="SWApp.openAnimationDemo()">看机器人示例</button>
+            </div>
           </div>
         </div>
       </section>
@@ -1256,12 +1330,237 @@
           <button class="sw-choice ${SW.shotTab === "actor" ? "on" : ""}" onclick="SWApp.setShotTab('actor')">演员台本</button>
         </div>
         <div class="row" style="gap:8px; flex-wrap:wrap;">
+          <button class="sw-btn sm" onclick="SWApp.copyPureVoiceover()">复制纯口播稿</button>
           <button class="sw-btn sm" onclick="SWApp.copyFullPlanText()">复制清单文字</button>
           ${!isDemo ? `<button class="sw-btn sm" onclick="SWApp.exportDirectorXlsx()">导出完整导演分镜 Excel</button>` : ""}
         </div>
       </div>
 
       ${bodyHtml}
+    `;
+  }
+
+  function renderKnowledgeView() {
+    const d = SW.knowledgeDraft;
+    const quota = getQuotaSummary();
+    return `
+      <div class="row" style="margin-bottom:14px;">
+        <button class="sw-btn sm" onclick="SWApp.go('home')">← 返回工作台</button>
+        <span class="muted">🎓 讲清一个知识点 · 自动套用「提问 → 演示 → 解释 → 自测含答案」</span>
+      </div>
+      <div class="sw-card stack">
+        <div class="spread" style="flex-wrap:wrap; gap:10px;">
+          <div>
+            <h2 style="margin:0; font-size:24px;">讲清一个知识点</h2>
+            <p class="muted" style="margin:4px 0 0;">产出可直接朗读的纯口播稿、分段板书/画面提示与自测题标准答案。</p>
+          </div>
+          <div class="row">
+            <button class="sw-btn sm" onclick="SWApp.fillKnowledgeDemo()">填入三年级分数课示例</button>
+            <button class="sw-btn sm" onclick="SWApp.openKnowledgeDemo()">直接体验示例成品</button>
+          </div>
+        </div>
+        ${
+          SW.user && !quota.isUnlimited
+            ? `<div class="sw-notice">本次一步生成教学录制清单消耗 <strong>1 次</strong>额度（当前剩余 <strong>${quota.remaining} 次</strong>）。带入示例、编辑与复制全部免费。</div>`
+            : ""
+        }
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
+          <div>
+            <label class="sw-label">教学对象 *</label>
+            <input class="sw-input" value="${esc(d.audience)}" oninput="SWApp.setKnowledgeField('audience', this.value)" placeholder="如：小学三年级学生" />
+          </div>
+          <div>
+            <label class="sw-label">核心知识点 *</label>
+            <input class="sw-input" value="${esc(d.topic)}" oninput="SWApp.setKnowledgeField('topic', this.value)" placeholder="如：为什么同样大的饼，1/3 比 1/4 大" />
+          </div>
+          <div>
+            <label class="sw-label">目标时长（秒）</label>
+            <input class="sw-input" type="number" min="15" max="600" value="${Number(d.duration || 60)}" oninput="SWApp.setKnowledgeField('duration', Number(this.value) || 60)" />
+          </div>
+        </div>
+        <div>
+          <label class="sw-label">希望学生学会什么 *</label>
+          <input class="sw-input" value="${esc(d.goal)}" oninput="SWApp.setKnowledgeField('goal', this.value)" placeholder="如：理解同样大小、平均分、各取一份三个条件，会比较 1/5 和 1/6" />
+        </div>
+        <div>
+          <label class="sw-label">录制方式</label>
+          <div class="choices">
+            ${["纸笔俯拍", "真人讲解", "课件录屏"]
+              .map(
+                (m) => `<button type="button" class="sw-choice ${d.recordMode === m ? "on" : ""}" onclick="SWApp.setKnowledgeField('recordMode', '${m}', true)">${m}</button>`
+              )
+              .join("")}
+          </div>
+        </div>
+        <div>
+          <label class="sw-label">可选：教案要点、例题或学生常见误区</label>
+          <textarea class="sw-textarea" rows="3" oninput="SWApp.setKnowledgeField('extra', this.value)" placeholder="如：学生容易只看分母数字 4 > 3，误以为 1/4 更大">${esc(d.extra)}</textarea>
+        </div>
+        <div class="row" style="justify-content:space-between; flex-wrap:wrap;">
+          <button class="sw-btn sm" onclick="SWApp.copyKnowledgeToEnrollment()">另存为招生介绍（复用例题）→</button>
+          <button class="sw-btn main" onclick="SWApp.submitKnowledgeTask()" ${SW.user && !quota.canGenerate ? "disabled" : ""}>生成教学录制清单${SW.user && !quota.isUnlimited ? "（消耗 1 次）" : ""}</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderEnrollmentView() {
+    const d = SW.enrollmentDraft;
+    const quota = getQuotaSummary();
+    return `
+      <div class="row" style="margin-bottom:14px;">
+        <button class="sw-btn sm" onclick="SWApp.go('home')">← 返回工作台</button>
+        <span class="muted">📢 介绍一门课 · 严格基于老师确认的真实事实，零虚假承诺</span>
+      </div>
+      <div class="sw-card stack">
+        <div class="spread" style="flex-wrap:wrap; gap:10px;">
+          <div>
+            <h2 style="margin:0; font-size:24px;">介绍一门课（招生宣传）</h2>
+            <p class="muted" style="margin:4px 0 0;">输出「家长的问题 → 课堂示范 → 适合谁 → 下一步」，未填的价格/名额绝不凭空编造。</p>
+          </div>
+          <button class="sw-btn sm" onclick="SWApp.fillEnrollmentDemo()">填入试听课示例</button>
+        </div>
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
+          <div>
+            <label class="sw-label">适用对象 *</label>
+            <input class="sw-input" value="${esc(d.audience)}" oninput="SWApp.setEnrollmentField('audience', this.value)" placeholder="如：小学三年级数学基础薄弱的孩子" />
+          </div>
+          <div>
+            <label class="sw-label">真实课堂做法 *</label>
+            <input class="sw-input" value="${esc(d.practice)}" oninput="SWApp.setEnrollmentField('practice', this.value)" placeholder="如：用画圆涂色直观讲清分数大小" />
+          </div>
+          <div>
+            <label class="sw-label">可选咨询方式（留空则正文不提及）</label>
+            <input class="sw-input" value="${esc(d.contact)}" oninput="SWApp.setEnrollmentField('contact', this.value)" placeholder="如：私信咨询免费试听" />
+          </div>
+        </div>
+        <div>
+          <label class="sw-label">家长常问的问题</label>
+          <input class="sw-input" value="${esc(d.parentFaq)}" oninput="SWApp.setEnrollmentField('parentFaq', this.value)" placeholder="如：孩子总记不住分数比大小，刷题也没用怎么办？" />
+        </div>
+        <div>
+          <label class="sw-label">已确认的课程事实（仅写确认过的事实，缺项请留空）</label>
+          <textarea class="sw-textarea" rows="3" oninput="SWApp.setEnrollmentField('facts', this.value)" placeholder="例如：每周六上午 9:00 直播互动小班（未确认的价格/提分案例请留空）">${esc(d.facts)}</textarea>
+        </div>
+        <div class="row" style="justify-content:flex-end;">
+          <button class="sw-btn main" onclick="SWApp.submitEnrollmentTask()" ${SW.user && !quota.canGenerate ? "disabled" : ""}>生成招生介绍清单${SW.user && !quota.isUnlimited ? "（消耗 1 次）" : ""}</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderAnimationView() {
+    const d = SW.animationDraft;
+    const quota = getQuotaSummary();
+    let totalClipSec = 0;
+    const clipRows = SW.clipList.map((c, i) => {
+      const dur = Math.max(0, Math.round((Number(c.outSec) - Number(c.inSec)) * 10) / 10);
+      const start = Math.round(totalClipSec * 10) / 10;
+      const end = Math.round((start + dur) * 10) / 10;
+      totalClipSec = end;
+      return { ...c, dur, start, end, idx: i };
+    });
+
+    const subHtml =
+      SW.animationSubTab === "story"
+        ? `<div class="stack">
+            <div class="spread" style="flex-wrap:wrap; gap:8px;">
+              <span class="muted">每镜独立输出完整首帧提示词（含固定角色外观，不写“同上”）、动作提示词与结束状态。</span>
+              <div class="row">
+                <button class="sw-btn sm" onclick="SWApp.fillAnimationDemo()">填入机器人开礼盒示例</button>
+                <button class="sw-btn sm" onclick="SWApp.openAnimationDemo()">直接体验示例成品</button>
+              </div>
+            </div>
+            <div>
+              <label class="sw-label">故事内容 *</label>
+              <textarea class="sw-textarea" rows="3" oninput="SWApp.setAnimationField('story', this.value)" placeholder="如：蓝色圆头机器人靠近闭合的红盒子，右手抬起盒盖，一颗金色星星从盒中缓缓升起。">${esc(d.story)}</textarea>
+            </div>
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px;">
+              <div>
+                <label class="sw-label">总时长（秒）</label>
+                <input class="sw-input" type="number" min="5" max="180" value="${Number(d.duration || 15)}" oninput="SWApp.setAnimationField('duration', Number(this.value) || 15)" />
+              </div>
+              <div>
+                <label class="sw-label">画幅比例</label>
+                <input class="sw-input" value="${esc(d.ratio)}" oninput="SWApp.setAnimationField('ratio', this.value)" />
+              </div>
+              <div>
+                <label class="sw-label">画风</label>
+                <input class="sw-input" value="${esc(d.style)}" oninput="SWApp.setAnimationField('style', this.value)" />
+              </div>
+            </div>
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
+              <div>
+                <label class="sw-label">固定主角外观设定 *</label>
+                <input class="sw-input" value="${esc(d.characterSpec)}" oninput="SWApp.setAnimationField('characterSpec', this.value)" placeholder="如：蓝色圆头小机器人，胸口有发光黄色圆灯" />
+              </div>
+              <div>
+                <label class="sw-label">固定道具设定</label>
+                <input class="sw-input" value="${esc(d.propSpec)}" oninput="SWApp.setAnimationField('propSpec', this.value)" placeholder="如：红色方形礼盒，盒内有发光金色星星" />
+              </div>
+              <div>
+                <label class="sw-label">固定场景与光影</label>
+                <input class="sw-input" value="${esc(d.sceneSpec)}" oninput="SWApp.setAnimationField('sceneSpec', this.value)" placeholder="如：暖光木质桌面，柔和景深" />
+              </div>
+            </div>
+            <div class="row" style="justify-content:flex-end;">
+              <button class="sw-btn main" onclick="SWApp.submitAnimationTask()" ${SW.user && !quota.canGenerate ? "disabled" : ""}>生成逐镜 AI 提示词清单${SW.user && !quota.isUnlimited ? "（消耗 1 次）" : ""}</button>
+            </div>
+          </div>`
+        : `<div class="stack">
+            <div class="spread" style="flex-wrap:wrap; gap:8px;">
+              <div>
+                <strong>已有 AI 片段剪辑清单（成片总长：${totalClipSec.toFixed(1)} 秒）</strong>
+                <div class="muted" style="font-size:13px;">入/出点使用源片时间（0.1 秒精度），调换顺序只重算成片时间，不改源片截取点。</div>
+              </div>
+              <div class="row">
+                <button class="sw-btn sm" onclick="SWApp.addClipRow()">+ 添加片段</button>
+                <button class="sw-btn main sm" onclick="SWApp.exportClipsCsv()">导出 CSV 剪辑表</button>
+              </div>
+            </div>
+            <div class="stack" style="gap:10px;">
+              ${clipRows
+                .map(
+                  (c) => `
+                <div class="sw-card" style="padding:12px; background:var(--soft);">
+                  <div class="spread" style="margin-bottom:8px; flex-wrap:wrap; gap:6px;">
+                    <strong>镜 #${c.idx + 1} · 成片 ${formatTimecode(c.start)}–${formatTimecode(c.end)}（${c.dur.toFixed(1)}s）</strong>
+                    <div class="row" style="gap:6px;">
+                      ${c.idx > 0 ? `<button class="sw-btn sm" onclick="SWApp.moveClip(${c.idx}, -1)">↑ 上移</button>` : ""}
+                      ${c.idx < clipRows.length - 1 ? `<button class="sw-btn sm" onclick="SWApp.moveClip(${c.idx}, 1)">↓ 下移</button>` : ""}
+                      <button class="sw-btn danger sm" onclick="SWApp.removeClip(${c.idx})">删除</button>
+                    </div>
+                  </div>
+                  <div style="display:grid; grid-template-columns:2fr 1fr 1fr; gap:8px; margin-bottom:8px;">
+                    <input class="sw-input" value="${esc(c.fileName)}" onchange="SWApp.updateClip(${c.idx}, 'fileName', this.value)" placeholder="本地素材文件名" />
+                    <input class="sw-input" type="number" step="0.1" min="0" value="${c.inSec}" onchange="SWApp.updateClip(${c.idx}, 'inSec', Number(this.value))" placeholder="入点(秒)" />
+                    <input class="sw-input" type="number" step="0.1" min="0.1" value="${c.outSec}" onchange="SWApp.updateClip(${c.idx}, 'outSec', Number(this.value))" placeholder="出点(秒)" />
+                  </div>
+                  <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+                    <input class="sw-input" value="${esc(c.voiceover)}" onchange="SWApp.updateClip(${c.idx}, 'voiceover', this.value)" placeholder="配音/旁白" />
+                    <input class="sw-input" value="${esc(c.subtitle)}" onchange="SWApp.updateClip(${c.idx}, 'subtitle', this.value)" placeholder="画面字幕" />
+                  </div>
+                </div>`
+                )
+                .join("")}
+            </div>
+          </div>`;
+
+    return `
+      <div class="row" style="margin-bottom:14px;">
+        <button class="sw-btn sm" onclick="SWApp.go('home')">← 返回工作台</button>
+        <span class="muted">🎨 AI 动画与剪辑辅助</span>
+      </div>
+      <div class="sw-card stack">
+        <div class="spread" style="flex-wrap:wrap; gap:10px;">
+          <h2 style="margin:0; font-size:24px;">AI 动画与剪辑辅助</h2>
+          <div class="choices">
+            <button class="sw-choice ${SW.animationSubTab === "story" ? "on" : ""}" onclick="SWApp.setAnimationSubTab('story')">1. 从故事准备生成素材</button>
+            <button class="sw-choice ${SW.animationSubTab === "clips" ? "on" : ""}" onclick="SWApp.setAnimationSubTab('clips')">2. 已有片段，安排剪辑</button>
+          </div>
+        </div>
+        ${subHtml}
+      </div>
     `;
   }
 
@@ -1275,6 +1574,9 @@
     else if (SW.view === "actor") root.innerHTML = renderActorEntryView();
     else if (SW.view === "video") root.innerHTML = renderVideoView();
     else if (SW.view === "works") root.innerHTML = renderWorksView();
+    else if (SW.view === "knowledge") root.innerHTML = renderKnowledgeView();
+    else if (SW.view === "enrollment") root.innerHTML = renderEnrollmentView();
+    else if (SW.view === "animation") root.innerHTML = renderAnimationView();
     else if (SW.view === "shot") root.innerHTML = renderShotWorkspace();
     else root.innerHTML = renderHome();
   }
@@ -1420,9 +1722,23 @@
     SW.genStatus = "running";
     SW.lastError = "";
     SW.abortCtrl = new AbortController();
-    if (!SW.pendingClientTaskId) {
-      SW.pendingClientTaskId = `sw_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const inputSig = JSON.stringify({
+      text,
+      duration: Number(SW.scriptDraft.duration) || 30,
+      people: SW.scriptDraft.people || "",
+      device: SW.scriptDraft.device || "",
+      title: (SW.scriptDraft.title || "").trim(),
+      notes: (SW.scriptDraft.notes || "").trim(),
+      taskMode: SW.scriptDraft.taskMode || "drama",
+      taskMeta: SW.scriptDraft.taskMeta || {},
+    });
+    // 若输入内容变化则生成新任务 ID，原样刷新重试则复用持久化的任务 ID
+    if (!SW.scriptDraft.pendingClientTaskId || SW.scriptDraft.pendingInputSig !== inputSig) {
+      SW.scriptDraft.pendingClientTaskId = `sw_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      SW.scriptDraft.pendingInputSig = inputSig;
+      saveLocalDraft();
     }
+    SW.pendingClientTaskId = SW.scriptDraft.pendingClientTaskId;
     renderAll();
 
     try {
@@ -1466,6 +1782,8 @@
           gear: SW.scriptDraft.device,
           extra_notes: SW.scriptDraft.notes || `请给出适合${SW.scriptDraft.people}用${SW.scriptDraft.device}直接开拍的通俗机位、距离、高度、站位与动作说明`,
           client_task_id: SW.pendingClientTaskId,
+          task_mode: SW.scriptDraft.taskMode || "drama",
+          task_meta: SW.scriptDraft.taskMeta || {},
         }),
       });
       if (!genRes.ok) {
@@ -1477,6 +1795,7 @@
       const decoder = new TextDecoder("utf-8");
       let buf = "";
       let donePayload = null;
+      let isReplayed = false;
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
@@ -1492,7 +1811,8 @@
           }
           if (!dataStr) continue;
           const obj = JSON.parse(dataStr);
-          if (evt === "error") throw new Error(obj.detail || obj.message || "模型生成失败");
+          if (evt === "meta" && obj.replayed) isReplayed = true;
+          if (evt === "error" || evt === "incomplete") throw new Error(obj.detail || obj.message || "模型生成未完成，本次未扣次");
           if (evt === "done") donePayload = obj;
         }
       }
@@ -1502,6 +1822,8 @@
 
       const epFilename = donePayload.episode_file || donePayload.filename || "";
       SW.pendingClientTaskId = "";
+      SW.scriptDraft.pendingClientTaskId = "";
+      SW.scriptDraft.pendingInputSig = "";
       SW.scriptDraft.projectId = "";
       saveLocalDraft();
       await loadUserAndProjects();
@@ -1514,17 +1836,22 @@
         project_name: autoTitle,
         episode_file: epFilename,
         episode_label: donePayload.episode_label || parseEpisodeLabel({ filename: epFilename }),
-        version_label: donePayload.version_tag || "",
+        version_label: parseEpisodeVersion({ filename: epFilename, version: donePayload.version }),
+        task_mode: donePayload.task_mode || SW.scriptDraft.taskMode || "drama",
+        task_meta: donePayload.task_meta || SW.scriptDraft.taskMeta || {},
         title: donePayload.plan.episode_title || autoTitle,
         plan: donePayload.plan,
       };
-      SW.activeEpisodeList = epFilename ? [{ filename: epFilename, episode_title: SW.activeEpisode.title, episode_label: SW.activeEpisode.episode_label }] : [];
+      SW.activeEpisodeList = epFilename ? [{ filename: epFilename, episode_title: SW.activeEpisode.title, episode_label: SW.activeEpisode.episode_label, version: donePayload.version || 1 }] : [];
       SW.activeShotIdx = 0;
       SW.shotTab = targetTab;
       SW.generating = false;
       SW.genStatus = "success";
-      saveProgressState(pid, epFilename, { done_shots: {}, retake_shots: {}, current_shot_idx: 0, view_mode: targetTab }, true);
-      toast("拍摄清单已生成！");
+      // 重放已有结果时保留原拍摄进度，绝不写入空进度覆盖！
+      if (!isReplayed) {
+        saveProgressState(pid, epFilename, { done_shots: {}, retake_shots: {}, current_shot_idx: 0, view_mode: targetTab }, true);
+      }
+      toast(isReplayed ? "已为你恢复原生成结果！" : "拍摄清单已生成！");
       go("shot");
     } catch (err) {
       SW.generating = false;
@@ -1726,12 +2053,19 @@
     },
     generateIdeaDraft,
     sendIdeaToScript() {
-      if ((SW.scriptDraft.text || "").trim() && !window.confirm("带入剧本草稿将替换「我有文案」中已有内容，是否继续？")) return;
+      if ((SW.scriptDraft.text || "").trim() && !window.confirm("带入剧本草稿将创建新草稿并替换「我有文案」中已有内容，是否继续？")) return;
       SW.scriptDraft.text = SW.ideaDraft.result;
+      // 换题材新建草稿时，清空旧标题、旧额外要求、旧项目绑定与旧任务 ID，防止跨作品污染
+      SW.scriptDraft.title = "";
+      SW.scriptDraft.notes = "";
       SW.scriptDraft.projectId = "";
+      SW.scriptDraft.pendingClientTaskId = "";
+      SW.scriptDraft.pendingInputSig = "";
+      SW.scriptDraft.taskMode = "drama";
+      SW.scriptDraft.taskMeta = {};
       SW.pendingClientTaskId = "";
       saveLocalDraft();
-      toast("已带入剧本草稿，确认参数后点击生成即可");
+      toast("已带入新草稿，确认参数后点击生成即可");
       go("script");
     },
     goScriptForActor() {
@@ -1761,7 +2095,7 @@
       const v = (inp && inp.value || "").trim();
       if (!v) return;
       const video = document.getElementById("swVideoPreview");
-      const curSec = video && !isNaN(video.currentTime) && video.src ? Math.floor(video.currentTime) : null;
+      const curSec = video && !isNaN(video.currentTime) && video.src ? Math.round(video.currentTime * 10) / 10 : null;
       SW.videoNotes.push({ timeSec: curSec, text: v });
       saveVideoNotes();
       inp.value = "";
@@ -1804,7 +2138,16 @@
       const txt = SW.videoNotes
         .map((n) => (typeof n === "string" ? n : `${n.timeSec !== null && n.timeSec !== undefined ? `[${formatTimecode(n.timeSec)}] ` : ""}${n.text}`))
         .join("\n");
+      if ((SW.scriptDraft.text || "").trim() && !window.confirm("「我有文案」中已有内容，点击确定将替换为观察笔记，点击取消保留原文。")) {
+        return;
+      }
       SW.scriptDraft.text = txt;
+      SW.scriptDraft.title = "";
+      SW.scriptDraft.notes = "";
+      SW.scriptDraft.projectId = "";
+      SW.scriptDraft.pendingClientTaskId = "";
+      SW.scriptDraft.pendingInputSig = "";
+      SW.pendingClientTaskId = "";
       saveLocalDraft();
       go("script");
     },
@@ -1997,6 +2340,250 @@
       } catch (_) {
         toast("自动复制受限，请手动选中复制");
       }
+    },
+    copyPureVoiceover() {
+      const shots = (SW.activeEpisode && SW.activeEpisode.plan && SW.activeEpisode.plan.shots) || [];
+      const lines = shots
+        .map((s) => String(s.dialogue || "").trim())
+        .filter((d) => d && !d.includes("无台词"));
+      this.copyText(lines.join("\n\n"));
+    },
+    setKnowledgeField(k, v, rerender = false) {
+      SW.knowledgeDraft[k] = v;
+      if (rerender) renderAll();
+    },
+    fillKnowledgeDemo() {
+      SW.knowledgeDraft = {
+        audience: "小学三年级学生",
+        topic: "为什么同样大的饼，1/3 比 1/4 大",
+        goal: "理解同样大小、平均分、各取一份三个条件，并能独立判断 1/5 和 1/6 哪块大",
+        recordMode: "纸笔俯拍",
+        duration: 60,
+        extra: "0-5秒提问引入，5-25秒画两个一样大的圆，25-45秒分别三等分与四等分并涂色比较，45-60秒自测：同样大的饼，1/5 和 1/6 哪块大？（答案：1/5）",
+      };
+      renderAll();
+    },
+    openKnowledgeDemo() {
+      SW.activeEpisode = {
+        isDemo: true,
+        project_id: "official_demo",
+        episode_file: "knowledge_demo",
+        episode_label: "EP01",
+        version_label: "v1",
+        task_mode: "knowledge",
+        title: "三年级分数课：为什么同样大的饼 1/3 比 1/4 大",
+        plan: {
+          episode_title: "三年级分数课：为什么同样大的饼 1/3 比 1/4 大",
+          total_estimated_sec: 60,
+          shots: [
+            { shot_id: 1, shot_size: "MS", estimated_duration_sec: 5, camera_angle_and_movement: "纸笔俯拍固定，露出白纸和彩笔", visual_and_acting: "在白纸顶部写下：1/3 ○ 1/4", speaker: "老师", dialogue: "同样大的一张饼，1/3 和 1/4 哪块更大？很多同学看到 4 比 3 大就选了 1/4，其实正好相反！", acting_cue: "语速放慢，制造悬念停顿 1 秒", audio_and_rhythm: "清晰人声" },
+            { shot_id: 2, shot_size: "CU", estimated_duration_sec: 20, camera_angle_and_movement: "纸笔俯拍近景，清晰展示画圆过程", visual_and_acting: "用圆规或杯盖在纸上画出两个一模一样大的圆，标上“同样大小”", speaker: "老师", dialogue: "我们先记住第一个条件：两张饼必须同样大小。现在纸上这两个圆是一模一样大的。", acting_cue: "手指点一下两个圆的边缘，强调同样大", audio_and_rhythm: "笔尖沙沙声与人声" },
+            { shot_id: 3, shot_size: "CU", estimated_duration_sec: 20, camera_angle_and_movement: "纸笔俯拍特写，展示平均分与涂色", visual_and_acting: "左边圆平均分 3 份涂 1 份标 1/3；右边圆平均分 4 份涂 1 份标 1/4", speaker: "老师", dialogue: "第二个条件是平均分，第三个条件是各取一份。左边平均分给 3 个人，右边分给 4 个人。分的人越多，每人拿到的那一份就越小，所以 1/3 大于 1/4！", acting_cue: "用红笔圈出两块涂色扇形做对比", audio_and_rhythm: "重音落在“分的人越多，每份越小”" },
+            { shot_id: 4, shot_size: "MS", estimated_duration_sec: 15, camera_angle_and_movement: "纸笔俯拍固定，底部写出自测题", visual_and_acting: "写出自测题：同样大的饼，1/5 和 1/6 哪块大？", speaker: "老师", dialogue: "现在考考你：同样大的饼，1/5 和 1/6 哪块更大？把答案写在评论区吧！", acting_cue: "【自测标准答案：1/5 更大。因为同样大小、平均分、各取一份，分的份数越少每份越大】", audio_and_rhythm: "留 2 秒停顿给学生思考" },
+          ],
+        },
+      };
+      SW.activeShotIdx = 0;
+      SW.shotTab = "one";
+      go("shot");
+    },
+    copyKnowledgeToEnrollment() {
+      const k = SW.knowledgeDraft;
+      SW.enrollmentDraft = {
+        audience: k.audience || "小学三年级学生",
+        practice: k.topic ? `用${k.recordMode || "画圆"}直观讲清「${k.topic}」` : "用画圆涂色直观讲清分数大小",
+        parentFaq: "孩子总记不住分数比大小，刷题也没用怎么办？",
+        contact: "私信咨询试听",
+        facts: "",
+        duration: 60,
+      };
+      toast("已复用例题与课堂做法到招生介绍，原讲解草稿保留");
+      go("enrollment");
+    },
+    submitKnowledgeTask() {
+      const d = SW.knowledgeDraft;
+      if (!(d.topic || "").trim()) {
+        toast("请先填写核心知识点");
+        return;
+      }
+      SW.scriptDraft = {
+        ...SW.scriptDraft,
+        title: `知识讲解_${d.topic.slice(0, 12)}`,
+        text: `教学对象：${d.audience || "学生"}\n知识点：${d.topic}\n学习目标：${d.goal || "听懂并会做自测题"}\n录制方式：${d.recordMode}\n补充要求：${d.extra || "按提问、演示、解释、自测含答案四段展开"}`,
+        duration: Number(d.duration || 60),
+        people: "单人自拍",
+        device: d.recordMode === "课件录屏" ? "电脑录屏" : "手机竖屏",
+        notes: `录制方式：${d.recordMode}；需要输出可直接朗读的纯口播稿和自测标准答案`,
+        projectId: "",
+        pendingClientTaskId: "",
+        pendingInputSig: "",
+        taskMode: "knowledge",
+        taskMeta: { ...d },
+      };
+      saveLocalDraft();
+      submitScriptGeneration();
+    },
+    setEnrollmentField(k, v) {
+      SW.enrollmentDraft[k] = v;
+    },
+    fillEnrollmentDemo() {
+      SW.enrollmentDraft = {
+        audience: "小学三年级数学需要打牢基础的孩子",
+        practice: "用画圆涂色三步法直观讲清分数大小",
+        parentFaq: "孩子总是把分数和整数混在一起，刷很多题还是错怎么办？",
+        contact: "私信咨询试听",
+        facts: "每节课先动手画图再总结规律，不搞死记硬背。",
+        duration: 60,
+      };
+      renderAll();
+    },
+    submitEnrollmentTask() {
+      const d = SW.enrollmentDraft;
+      if (!(d.practice || "").trim()) {
+        toast("请先填写真实课堂做法");
+        return;
+      }
+      SW.scriptDraft = {
+        ...SW.scriptDraft,
+        title: `课程介绍_${(d.audience || "试听课").slice(0, 10)}`,
+        text: `适用对象：${d.audience}\n真实课堂做法：${d.practice}\n家长常问：${d.parentFaq}\n咨询方式：${d.contact || "（未提供，正文省略）"}\n已确认事实：${d.facts || "（仅使用以上已确认信息，严禁编造价格、名额或提分承诺）"}`,
+        duration: Number(d.duration || 60),
+        people: "单人自拍",
+        device: "手机竖屏",
+        notes: "严禁凭空编造课程价格、限额、提分承诺或未提供的联系方式",
+        projectId: "",
+        pendingClientTaskId: "",
+        pendingInputSig: "",
+        taskMode: "enrollment",
+        taskMeta: { ...d },
+      };
+      saveLocalDraft();
+      submitScriptGeneration();
+    },
+    setAnimationSubTab(t) {
+      SW.animationSubTab = t;
+      renderAll();
+    },
+    setAnimationField(k, v) {
+      SW.animationDraft[k] = v;
+    },
+    fillAnimationDemo() {
+      SW.animationDraft = {
+        story: "0-4秒：蓝色圆头机器人靠近闭合的红色方盒；4-9秒：机器人右手抬起红盒盖；9-15秒：一颗发光的金色星星从已打开的红盒中缓缓升起。",
+        duration: 15,
+        ratio: "9:16 竖屏",
+        style: "3D 温暖皮克斯绘本风",
+        characterSpec: "蓝色圆头小机器人，光滑金属质感，胸口有发光黄色圆灯",
+        propSpec: "红色方形礼盒，金色丝带，盒内藏有发光金色五角星",
+        sceneSpec: "暖光木质桌面，柔和室内散景光斑",
+      };
+      renderAll();
+    },
+    openAnimationDemo() {
+      SW.activeEpisode = {
+        isDemo: true,
+        project_id: "official_demo",
+        episode_file: "animation_demo",
+        episode_label: "EP01",
+        version_label: "v1",
+        task_mode: "animation",
+        title: "AI 动画示例：蓝色圆头机器人开红色礼盒（15s 9:16）",
+        plan: {
+          episode_title: "AI 动画示例：蓝色圆头机器人开红色礼盒（15s 9:16）",
+          total_estimated_sec: 15,
+          shots: [
+            { shot_id: 1, shot_size: "MS", estimated_duration_sec: 4, camera_angle_and_movement: "缓推中景，镜头从木桌边缘平缓推进至机器人", visual_and_acting: "【首帧提示词】3D 温暖皮克斯绘本风，9:16 竖屏，暖光木质桌面，一只蓝色圆头小机器人（胸口有发光黄色圆灯）站在闭合的红色方形礼盒旁，眼神好奇", speaker: "旁白", dialogue: "在温暖的木桌上，蓝色小机器人发现了一个神秘的红盒子。", acting_cue: "【结束状态】机器人停在闭合红盒前 10cm，右手微微抬起准备触碰盒盖", audio_and_rhythm: "轻快八音盒背景音" },
+            { shot_id: 2, shot_size: "CU", estimated_duration_sec: 5, camera_angle_and_movement: "特写固定微摇，聚焦机器人右手抬起红盒盖的动作", visual_and_acting: "【首帧提示词】3D 温暖皮克斯绘本风，9:16 竖屏，暖光木质桌面，蓝色圆头小机器人（胸口发光黄色圆灯）正用右手扶住闭合的红色方形礼盒盖边缘", speaker: "旁白", dialogue: "它小心翼翼地用右手缓缓抬起了盒盖。", acting_cue: "【结束状态】红色方盒盖已被完全掀开，盒内透出温暖金色微光", audio_and_rhythm: "轻柔木盒开启声与微光音效" },
+            { shot_id: 3, shot_size: "CU", estimated_duration_sec: 6, camera_angle_and_movement: "缓慢仰拍跟镜，跟随金色星星从已打开的红盒中升起", visual_and_acting: "【首帧提示词】3D 温暖皮克斯绘本风，9:16 竖屏，暖光木质桌面，红色方形礼盒盖已完全打开，蓝色圆头小机器人（胸口发光黄色圆灯）惊喜仰头，一颗发光金色五角星正从盒内缓缓升起", speaker: "旁白", dialogue: "一颗闪耀的金色星星，从打开的盒子里缓缓升上了半空。", acting_cue: "【结束状态】金色星星悬停在半空散发暖光，机器人微笑注视", audio_and_rhythm: "梦幻星光闪烁音效渐弱收尾" },
+          ],
+        },
+      };
+      SW.activeShotIdx = 0;
+      SW.shotTab = "one";
+      go("shot");
+    },
+    submitAnimationTask() {
+      const d = SW.animationDraft;
+      if (!(d.story || "").trim()) {
+        toast("请先输入动画故事内容");
+        return;
+      }
+      SW.scriptDraft = {
+        ...SW.scriptDraft,
+        title: `AI动画_${d.story.slice(0, 10)}`,
+        text: `故事：${d.story}\n画幅：${d.ratio}\n画风：${d.style}\n主角固定外观：${d.characterSpec}\n固定道具：${d.propSpec}\n固定场景：${d.sceneSpec}`,
+        duration: Number(d.duration || 15),
+        people: "单人自拍",
+        device: d.ratio || "9:16 竖屏",
+        notes: `每镜首帧提示词必须完整包含主角外观（${d.characterSpec}）、道具（${d.propSpec}）与场景（${d.sceneSpec}），严禁写“同上”`,
+        projectId: "",
+        pendingClientTaskId: "",
+        pendingInputSig: "",
+        taskMode: "animation",
+        taskMeta: { ...d },
+      };
+      saveLocalDraft();
+      submitScriptGeneration();
+    },
+    addClipRow() {
+      SW.clipList.push({ id: Date.now(), fileName: `clip_0${SW.clipList.length + 1}.mp4`, inSec: 0, outSec: 4.0, voiceover: "", subtitle: "" });
+      renderAll();
+    },
+    updateClip(idx, field, val) {
+      const c = SW.clipList[idx];
+      if (!c) return;
+      if (field === "inSec" || field === "outSec") {
+        const num = Math.max(0, Math.round((Number(val) || 0) * 10) / 10);
+        c[field] = num;
+        if (c.outSec <= c.inSec) {
+          c.outSec = Math.round((c.inSec + 0.5) * 10) / 10;
+          toast("出点必须大于入点，已自动修正");
+        }
+      } else {
+        c[field] = val;
+      }
+      renderAll();
+    },
+    moveClip(idx, delta) {
+      const target = idx + delta;
+      if (target < 0 || target >= SW.clipList.length) return;
+      const tmp = SW.clipList[idx];
+      SW.clipList[idx] = SW.clipList[target];
+      SW.clipList[target] = tmp;
+      renderAll();
+    },
+    removeClip(idx) {
+      SW.clipList.splice(idx, 1);
+      renderAll();
+    },
+    exportClipsCsv() {
+      let cursor = 0;
+      const rows = [["镜号", "素材文件名", "源片入点(秒)", "源片出点(秒)", "成片开始", "成片结束", "时长(秒)", "配音旁白", "画面字幕"]];
+      SW.clipList.forEach((c, i) => {
+        const dur = Math.max(0, Math.round((Number(c.outSec) - Number(c.inSec)) * 10) / 10);
+        const start = Math.round(cursor * 10) / 10;
+        const end = Math.round((start + dur) * 10) / 10;
+        cursor = end;
+        rows.push([
+          `#${i + 1}`,
+          c.fileName,
+          c.inSec.toFixed(1),
+          c.outSec.toFixed(1),
+          formatTimecode(start),
+          formatTimecode(end),
+          dur.toFixed(1),
+          c.voiceover || "",
+          c.subtitle || "",
+        ]);
+      });
+      const csv = "\uFEFF" + rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(",")).join("\n");
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "FrameMind_AI片段剪辑清单.csv";
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+      toast("CSV 剪辑清单已导出");
     },
     copyFullPlanText() {
       const shots = (SW.activeEpisode && SW.activeEpisode.plan && SW.activeEpisode.plan.shots) || [];

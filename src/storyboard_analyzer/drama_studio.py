@@ -160,22 +160,66 @@ def build_drama_storyboard_prompt(
     gear: str = "",
     extra_notes: str = "",
     previous_episodes: list[dict[str, Any]] | None = None,
+    task_mode: str = "drama",
+    task_meta: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
-    """Build system & user prompts for drama script -> director storyboard generation."""
-    system_prompt = (
-        "你是拥有十年竖屏短剧、剧情短视频与电影分镜经验的执行导演兼摄影指导。\n"
-        "你的任务是将用户提供的【完整剧情剧本】拆解为可直接进组开拍的【导演级逐镜分镜表】，"
-        "并提炼供续集使用的【剧情与道具连续性档案】。\n\n"
-        "必须遵守以下硬性规则：\n"
-        "1. 严禁篡改原剧本的核心台词、人物关系与关键剧情节点；所有台词必须完整落到对应镜头中。\n"
-        "2. 严格保留原剧本中的动作提示、道具交互与表演节奏（例如“停两秒”、“钥匙啪地拍在桌上”、“避开视线”等），"
-        "并转化为具体的景别、机位、切点与静默留白。\n"
-        "3. 为每个镜头标注 `camera_setup_group`（如 `机位A-全景主镜头`、`机位B-CC过肩/特写`、`机位C-婆婆小姑子反打`、`机位D-桌面道具特写`），"
-        "以便剧组按机位归组高效实拍、不越轴。\n"
-        "4. 为每个镜头额外填写 `speaker`（本镜主要说话/表演角色名）与 `acting_cue`（纯给演员看的情绪、微表情、动作与停顿提示，严禁出现景别/运镜/布光等摄影术语），并在顶层填写 `actor_briefs`（各角色本集表演基调），以便一键生成演员走戏本。\n"
-        "5. 如果提供了【前作连续性档案】，必须在导演阐述与画面调度中保持场景、道具与人物状态连贯，绝不穿帮。\n"
-        "6. 只输出合法的纯 JSON 对象，不要输出任何 Markdown 代码块以外的解释文字。\n"
-    )
+    """根据任务类型（通用分镜 / 知识讲解 / 招生宣传 / AI 动画素材）构建专属系统提示词与用户提示词。"""
+    mode = (task_mode or "drama").strip().lower()
+    meta = task_meta or {}
+
+    if mode == "knowledge":
+        system_prompt = (
+            "你是拥有十年中小学与成人知识短视频教学经验的课程编导与口播教练。\n"
+            "你的任务是将老师提供的知识点与教学要求，拆解为可直接照着录制的【分段教学录制清单】。\n\n"
+            "必须遵守以下硬性规则：\n"
+            "1. 严格遵循「问题引入 → 演示/板书 → 解释原理 → 自测题（含标准答案）」四段结构。\n"
+            "2. `dialogue` 必须是老师可以直接张口朗读的纯口播稿，保留分数、单位、公式、停顿与自然换行，严禁混入镜号或机位词。\n"
+            "3. `visual_and_acting` 明确写出画面显示什么（板书内容、画图步骤或课件操作）；`acting_cue` 写出老师的演示与操作提示。\n"
+            "4. 自测题的标准答案请清晰标注在最后一个镜头的 `acting_cue` 或 `audio_and_rhythm` 中，方便老师单独核对。\n"
+            "5. 只输出合法的纯 JSON 对象，不要输出任何 Markdown 代码块以外的解释文字。\n"
+        )
+    elif mode == "enrollment":
+        system_prompt = (
+            "你是严谨、真诚的教育课程短视频编导。\n"
+            "你的任务是将老师提供的真实课程信息，拆解为【招生介绍分段录制清单】。\n\n"
+            "必须遵守以下硬性规则：\n"
+            "1. 严格遵循「家长的问题 → 真实课堂示范 → 适合谁 → 下一步行动」四段结构。\n"
+            "2. 严禁凭空编造课程价格、名额限制、提分承诺、学生成绩案例或未提供的联系方式；只使用用户明确确认的事实。\n"
+            "3. 如用户未提供某些可选事实（如价格或开班时间），在正文口播中自然省略，不要编造占位假数据。\n"
+            "4. `dialogue` 为老师可直接朗读的纯口播稿，`visual_and_acting` 为真实课堂演示画面。\n"
+            "5. 只输出合法的纯 JSON 对象，不要输出任何 Markdown 代码块以外的解释文字。\n"
+        )
+    elif mode == "animation":
+        system_prompt = (
+            "你是专业的 AI 动画分镜师与提示词导演（熟悉可灵、即梦、Runway、Midjourney 等外部生成工具）。\n"
+            "你的任务是将故事与固定角色设定拆解为【可直接复制给外部 AI 工具的逐镜素材清单】。\n\n"
+            "必须遵守以下硬性规则：\n"
+            "1. 每一镜的 `visual_and_acting` 必须写成完整的「首帧画面提示词」，**完整包含主角固定外观、颜色、固定道具与环境约束，严禁写“同上”或省略外观**。\n"
+            "2. 每一镜的 `camera_angle_and_movement` 必须写成清晰的「运动与动作提示词」（包含镜头运动与主体动作）。\n"
+            "3. 每一镜的 `acting_cue` 必须明确写出「本镜结束状态」，并与下一镜首帧严格衔接、不穿帮。\n"
+            "4. `dialogue` 写本镜旁白或角色配音，`audio_and_rhythm` 写音效与情绪节奏。\n"
+            "5. 只输出合法的纯 JSON 对象，不要输出任何 Markdown 代码块以外的解释文字。\n"
+        )
+    else:
+        system_prompt = (
+            "你是拥有十年竖屏短剧、剧情短视频与电影分镜经验的执行导演兼摄影指导。\n"
+            "你的任务是将用户提供的【完整剧情剧本】拆解为可直接进组开拍的【导演级逐镜分镜表】，"
+            "并提炼供续集使用的【剧情与道具连续性档案】。\n\n"
+            "必须遵守以下硬性规则：\n"
+            "1. 严禁篡改原剧本的核心台词、人物关系与关键剧情节点；所有台词必须完整落到对应镜头中。\n"
+            "2. 严格保留原剧本中的动作提示、道具交互与表演节奏（例如“停两秒”、“钥匙啪地拍在桌上”、“避开视线”等），"
+            "并转化为具体的景别、机位、切点与静默留白。\n"
+            "3. 为每个镜头标注 `camera_setup_group`（如 `机位A-全景主镜头`、`机位B-CC过肩/特写`、`机位C-婆婆小姑子反打`、`机位D-桌面道具特写`），"
+            "以便剧组按机位归组高效实拍、不越轴。\n"
+            "4. 为每个镜头额外填写 `speaker`（本镜主要说话/表演角色名）与 `acting_cue`（纯给演员看的情绪、微表情、动作与停顿提示，严禁出现景别/运镜/布光等摄影术语），并在顶层填写 `actor_briefs`（各角色本集表演基调），以便一键生成演员走戏本。\n"
+            "5. 如果提供了【前作连续性档案】，必须在导演阐述与画面调度中保持场景、道具与人物状态连贯，绝不穿帮。\n"
+            "6. 只输出合法的纯 JSON 对象，不要输出任何 Markdown 代码块以外的解释文字。\n"
+        )
+
+    if meta:
+        meta_lines = [f"- {k}：{v}" for k, v in meta.items() if str(v or "").strip()]
+        if meta_lines:
+            extra_notes = (extra_notes + "\n【本次任务结构化参数】\n" + "\n".join(meta_lines)).strip()
 
     prev_block = ""
     if previous_episodes:
@@ -279,8 +323,18 @@ def build_drama_storyboard_prompt(
     return system_prompt, user_prompt
 
 
+def _fmt_precise_tc(sec: float) -> str:
+    """将秒数格式化为带 0.1 秒精度的连续时间码（整秒省略小数，半秒保留 .5）。"""
+    val = max(0.0, round(float(sec), 1))
+    mins = int(val // 60)
+    rem = round(val - mins * 60, 1)
+    if abs(rem - round(rem)) < 1e-6:
+        return f"{mins:02d}:{int(round(rem)):02d}"
+    return f"{mins:02d}:{rem:04.1f}"
+
+
 def parse_and_validate_drama_plan(raw_text: str) -> tuple[DramaStoryboardPlan, list[str]]:
-    """Parse raw LLM JSON output into a validated DramaStoryboardPlan with truncation repair."""
+    """解析并校验大模型输出的分镜 JSON，强制按有效镜头累加总时长、去重镜号并规范连续时间码。"""
     cleaned = _extract_json_block(raw_text)
     warnings: list[str] = []
     try:
@@ -290,12 +344,40 @@ def parse_and_validate_drama_plan(raw_text: str) -> tuple[DramaStoryboardPlan, l
         if repaired:
             warnings.append("检测到模型输出被截断，已自动抢救并补全合法 JSON 结构。")
 
-    # Normalize total_estimated_sec if missing or invalid
     shots = data.get("shots") or []
-    if shots and not data.get("total_estimated_sec"):
-        data["total_estimated_sec"] = round(
-            sum(float(s.get("estimated_duration_sec") or 3.0) for s in shots), 1
-        )
+    # 1. 校验唯一镜号（重复镜号在首次落盘前无损顺延重编号）
+    seen_ids: set[int] = set()
+    next_id = 1
+    cursor = 0.0
+    for s in shots:
+        if not isinstance(s, dict):
+            continue
+        raw_id = s.get("shot_id")
+        try:
+            sid = int(raw_id)
+        except Exception:
+            sid = next_id
+        if sid <= 0 or sid in seen_ids:
+            while next_id in seen_ids:
+                next_id += 1
+            if sid in seen_ids:
+                warnings.append(f"检测到重复镜号 #{sid}，已自动顺延修正为 #{next_id}。")
+            sid = next_id
+        s["shot_id"] = sid
+        seen_ids.add(sid)
+        next_id = max(next_id, sid + 1)
+
+        dur = float(s.get("estimated_duration_sec") or 3.0)
+        if dur <= 0:
+            dur = 3.0
+        dur = round(dur, 1)
+        s["estimated_duration_sec"] = dur
+        s["time_range"] = f"{_fmt_precise_tc(cursor)}-{_fmt_precise_tc(cursor + dur)}"
+        cursor = round(cursor + dur, 1)
+
+    # 2. 始终以有效镜头累加作为真实预估总时长，不信任模型误报值
+    if shots:
+        data["total_estimated_sec"] = round(cursor, 1)
     if not data.get("episode_title"):
         data["episode_title"] = "未命名分集"
 
