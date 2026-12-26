@@ -530,8 +530,29 @@ def _register_chinese_pdf_font() -> str:
     return cid_name
 
 
+def _entry_belongs_to_actor(entry: str, target: str) -> bool:
+    """精确判断一条角色提示是否属于目标角色，避免同名前缀误命中（如 店主 vs 店主妈妈）。"""
+    txt = str(entry or "").strip()
+    if not txt or not target:
+        return False
+    # 常见格式：'店主：...' / '店主: ...' / '【店主】...' / '【店主（主角）】...' / '店主（...'
+    prefixes = (
+        f"{target}：",
+        f"{target}:",
+        f"{target}（",
+        f"{target}(",
+        f"{target} ",
+        f"【{target}】",
+        f"【{target}（",
+        f"【{target}(",
+    )
+    if txt == target or txt.startswith(prefixes):
+        return True
+    return False
+
+
 def filter_plan_for_actor(plan: DramaStoryboardPlan, actor_name: str = "") -> DramaStoryboardPlan:
-    """按单个角色筛选演员台本，仅保留该角色台词及必要公共动作提示，不修改原分镜。"""
+    """按单个角色筛选演员台本，仅保留该角色台词、专属表演提示及必要公共动作提示，不修改原分镜。"""
     target = (actor_name or "").strip()
     if not target:
         return plan
@@ -545,15 +566,23 @@ def filter_plan_for_actor(plan: DramaStoryboardPlan, actor_name: str = "") -> Dr
         elif is_silent and sp in ("", "动作", "动作/旁白", "无台词", "旁白", "全员"):
             filtered_shots.append(s.model_copy(deep=True))
 
-    filtered_briefs = [
-        b for b in (plan.actor_briefs or []) if target in str(b)
-    ]
+    filtered_briefs = [b for b in (plan.actor_briefs or []) if _entry_belongs_to_actor(b, target)]
+    # 同步过滤 continuity.character_states，防止 actor_briefs 为空时兜底带出他人私有提示
+    new_continuity = plan.continuity.model_copy(
+        deep=True,
+        update={
+            "character_states": [
+                st for st in (plan.continuity.character_states or []) if _entry_belongs_to_actor(st, target)
+            ]
+        },
+    )
     total_sec = sum(float(s.estimated_duration_sec or 0) for s in filtered_shots)
     return plan.model_copy(
         deep=True,
         update={
             "shots": filtered_shots,
             "actor_briefs": filtered_briefs,
+            "continuity": new_continuity,
             "total_estimated_sec": total_sec,
         },
     )
@@ -1063,8 +1092,29 @@ def _register_chinese_pdf_font() -> str:
     return cid_name
 
 
+def _entry_belongs_to_actor(entry: str, target: str) -> bool:
+    """精确判断一条角色提示是否属于目标角色，避免同名前缀误命中（如 店主 vs 店主妈妈）。"""
+    txt = str(entry or "").strip()
+    if not txt or not target:
+        return False
+    # 常见格式：'店主：...' / '店主: ...' / '【店主】...' / '【店主（主角）】...' / '店主（...'
+    prefixes = (
+        f"{target}：",
+        f"{target}:",
+        f"{target}（",
+        f"{target}(",
+        f"{target} ",
+        f"【{target}】",
+        f"【{target}（",
+        f"【{target}(",
+    )
+    if txt == target or txt.startswith(prefixes):
+        return True
+    return False
+
+
 def filter_plan_for_actor(plan: DramaStoryboardPlan, actor_name: str = "") -> DramaStoryboardPlan:
-    """按单个角色筛选演员台本，仅保留该角色台词及必要公共动作提示，不修改原分镜。"""
+    """按单个角色筛选演员台本，仅保留该角色台词、专属表演提示及必要公共动作提示，不修改原分镜。"""
     target = (actor_name or "").strip()
     if not target:
         return plan
@@ -1078,15 +1128,23 @@ def filter_plan_for_actor(plan: DramaStoryboardPlan, actor_name: str = "") -> Dr
         elif is_silent and sp in ("", "动作", "动作/旁白", "无台词", "旁白", "全员"):
             filtered_shots.append(s.model_copy(deep=True))
 
-    filtered_briefs = [
-        b for b in (plan.actor_briefs or []) if target in str(b)
-    ]
+    filtered_briefs = [b for b in (plan.actor_briefs or []) if _entry_belongs_to_actor(b, target)]
+    # 同步过滤 continuity.character_states，防止 actor_briefs 为空时兜底带出他人私有提示
+    new_continuity = plan.continuity.model_copy(
+        deep=True,
+        update={
+            "character_states": [
+                st for st in (plan.continuity.character_states or []) if _entry_belongs_to_actor(st, target)
+            ]
+        },
+    )
     total_sec = sum(float(s.estimated_duration_sec or 0) for s in filtered_shots)
     return plan.model_copy(
         deep=True,
         update={
             "shots": filtered_shots,
             "actor_briefs": filtered_briefs,
+            "continuity": new_continuity,
             "total_estimated_sec": total_sec,
         },
     )
@@ -1360,8 +1418,29 @@ def _register_chinese_pdf_font() -> str:
     return cid_name
 
 
+def _entry_belongs_to_actor(entry: str, target: str) -> bool:
+    """精确判断一条角色提示是否属于目标角色，避免同名前缀误命中（如 店主 vs 店主妈妈）。"""
+    txt = str(entry or "").strip()
+    if not txt or not target:
+        return False
+    # 常见格式：'店主：...' / '店主: ...' / '【店主】...' / '【店主（主角）】...' / '店主（...'
+    prefixes = (
+        f"{target}：",
+        f"{target}:",
+        f"{target}（",
+        f"{target}(",
+        f"{target} ",
+        f"【{target}】",
+        f"【{target}（",
+        f"【{target}(",
+    )
+    if txt == target or txt.startswith(prefixes):
+        return True
+    return False
+
+
 def filter_plan_for_actor(plan: DramaStoryboardPlan, actor_name: str = "") -> DramaStoryboardPlan:
-    """按单个角色筛选演员台本，仅保留该角色台词及必要公共动作提示，不修改原分镜。"""
+    """按单个角色筛选演员台本，仅保留该角色台词、专属表演提示及必要公共动作提示，不修改原分镜。"""
     target = (actor_name or "").strip()
     if not target:
         return plan
@@ -1375,15 +1454,23 @@ def filter_plan_for_actor(plan: DramaStoryboardPlan, actor_name: str = "") -> Dr
         elif is_silent and sp in ("", "动作", "动作/旁白", "无台词", "旁白", "全员"):
             filtered_shots.append(s.model_copy(deep=True))
 
-    filtered_briefs = [
-        b for b in (plan.actor_briefs or []) if target in str(b)
-    ]
+    filtered_briefs = [b for b in (plan.actor_briefs or []) if _entry_belongs_to_actor(b, target)]
+    # 同步过滤 continuity.character_states，防止 actor_briefs 为空时兜底带出他人私有提示
+    new_continuity = plan.continuity.model_copy(
+        deep=True,
+        update={
+            "character_states": [
+                st for st in (plan.continuity.character_states or []) if _entry_belongs_to_actor(st, target)
+            ]
+        },
+    )
     total_sec = sum(float(s.estimated_duration_sec or 0) for s in filtered_shots)
     return plan.model_copy(
         deep=True,
         update={
             "shots": filtered_shots,
             "actor_briefs": filtered_briefs,
+            "continuity": new_continuity,
             "total_estimated_sec": total_sec,
         },
     )

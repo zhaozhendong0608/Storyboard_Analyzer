@@ -85,6 +85,23 @@
     return "EP01";
   }
 
+  function parseEpisodeVersion(ep) {
+    if (ep && ep.version) return `v${ep.version}`;
+    const fname = String((ep && (ep.episode_file || ep.filename)) || "");
+    const m = fname.match(/_v(\d+)/i);
+    if (m) return `v${m[1]}`;
+    return "v1";
+  }
+
+  function formatEpisodeOptionLabel(item) {
+    const epLbl = item.episode_label || parseEpisodeLabel(item);
+    const title = item.episode_title || item.filename || "未命名分集";
+    const ver = parseEpisodeVersion(item);
+    const tag = item.version_tag ? ` · ${item.version_tag}` : "";
+    const star = item.starred ? " · 定稿" : "";
+    return `${epLbl} · ${title} · ${ver}${tag}${star}`;
+  }
+
   // 官方公开示例《CC 的店》（仅作示例展示，不伪造个人历史、不扣次）
   const OFFICIAL_DEMO = {
     title: "《CC 的店》示例 · 离婚三年，前婆婆来送钥匙",
@@ -275,11 +292,21 @@
   function saveProgressState(projectId, epFile, state, syncServer = true) {
     const key = progressStorageKey(projectId, epFile);
     if (!key) return;
+    // 强制 done 与 retake 互斥
+    const cleanRetake = {};
+    Object.keys(state.retake_shots || {}).forEach((k) => {
+      if (state.retake_shots[k]) cleanRetake[String(k)] = true;
+    });
+    const cleanDone = {};
+    Object.keys(state.done_shots || {}).forEach((k) => {
+      if (state.done_shots[k] && !cleanRetake[String(k)]) cleanDone[String(k)] = true;
+    });
     const clean = {
-      done_shots: state.done_shots || {},
-      retake_shots: state.retake_shots || {},
+      done_shots: cleanDone,
+      retake_shots: cleanRetake,
       current_shot_idx: Math.max(0, Number(state.current_shot_idx || 0)),
       view_mode: state.view_mode || "one",
+      pendingSync: Boolean(state.pendingSync),
     };
     SW.progressCache[key] = clean;
     try {
@@ -293,11 +320,31 @@
     } catch (_) {}
 
     if (syncServer && projectId && epFile && projectId !== "official_demo" && epFile !== "cc_demo") {
+      clean.pendingSync = true;
+      try {
+        localStorage.setItem(key, JSON.stringify(clean));
+      } catch (_) {}
       fetch(`/api/drama/projects/${encodeURIComponent(projectId)}/episodes/${encodeURIComponent(epFile)}/progress`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(clean),
-      }).catch(() => {});
+        body: JSON.stringify({
+          done_shots: cleanDone,
+          retake_shots: cleanRetake,
+          current_shot_idx: clean.current_shot_idx,
+          view_mode: clean.view_mode,
+        }),
+      })
+        .then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          clean.pendingSync = false;
+          SW.progressCache[key] = clean;
+          try {
+            localStorage.setItem(key, JSON.stringify(clean));
+          } catch (_) {}
+        })
+        .catch(() => {
+          toast("已保存在本机，联网后将自动重试同步");
+        });
     }
   }
 
@@ -968,7 +1015,7 @@
     const retakeMap = prog.retake_shots || {};
     const doneCount = shots.filter((s) => doneMap[String(s.shot_id)]).length;
     const retakeCount = shots.filter((s) => retakeMap[String(s.shot_id)]).length;
-    const allDone = doneCount === shots.length && shots.length > 0;
+    const allDone = doneCount === shots.length && shots.length > 0 && retakeCount === 0;
     const totalSec = shots.reduce((acc, s) => acc + (Number(s.estimated_duration_sec) || 0), 0);
 
     const idx = Math.max(0, Math.min(shots.length - 1, SW.activeShotIdx));
@@ -985,7 +1032,7 @@
             ${SW.activeEpisodeList
               .map((item) => {
                 const fn = item.filename || "";
-                const lbl = `${item.episode_label || parseEpisodeLabel(item)} · ${item.episode_title || fn}`;
+                const lbl = formatEpisodeOptionLabel(item);
                 return `<option value="${esc(fn)}" ${fn === epFile ? "selected" : ""}>${esc(lbl)}</option>`;
               })
               .join("")}
@@ -1305,16 +1352,20 @@
       } catch (_) {}
 
       const localProg = getProgressState(projectId, target.filename);
-      const mergedProg = epProg
+      // 弱网防旧进度复活：若本机有未同步修改，以本机为准并补传；否则以服务端最新状态覆盖本机，禁止并集合并
+      const mergedProg = localProg.pendingSync
+        ? { ...localProg, view_mode: tab || localProg.view_mode || "one" }
+        : epProg
         ? {
-            done_shots: { ...(localProg.done_shots || {}), ...(epProg.done_shots || {}) },
-            retake_shots: { ...(localProg.retake_shots || {}), ...(epProg.retake_shots || {}) },
-            current_shot_idx: Number(epProg.current_shot_idx ?? localProg.current_shot_idx ?? 0),
-            view_mode: tab || epProg.view_mode || localProg.view_mode || "one",
+            done_shots: epProg.done_shots || {},
+            retake_shots: epProg.retake_shots || {},
+            current_shot_idx: Number(epProg.current_shot_idx ?? 0),
+            view_mode: tab || epProg.view_mode || "one",
+            pendingSync: false,
           }
         : { ...localProg, view_mode: tab || localProg.view_mode || "one" };
 
-      saveProgressState(projectId, target.filename, mergedProg, false);
+      saveProgressState(projectId, target.filename, mergedProg, Boolean(localProg.pendingSync));
 
       const projMeta = SW.projects.find((p) => p.project_id === projectId);
       SW.activeEpisode = {
@@ -1548,7 +1599,7 @@
           }
           if (!dataStr) continue;
           const obj = JSON.parse(dataStr);
-          if (evt === "error") throw new Error(obj.message || obj.detail || "生成失败");
+          if (evt === "error" || evt === "incomplete") throw new Error(obj.message || obj.detail || "生成未完成，本次未扣次");
           if (evt === "delta" && obj.content) reply += obj.content;
           if (evt === "done") receivedDone = true;
         }
@@ -1886,7 +1937,7 @@
       SW.editingShotId = null;
       renderAll();
     },
-    async saveShotEdit(shotId) {
+    async saveShotEdit(shotId, saveAsNew = false) {
       const ep = SW.activeEpisode;
       if (!ep || ep.isDemo) return;
       const payload = {
@@ -1898,6 +1949,7 @@
         dialogue: (document.getElementById("swEditDialogue").value || "").trim(),
         acting_cue: (document.getElementById("swEditCue").value || "").trim(),
         audio_and_rhythm: (document.getElementById("swEditAudio").value || "").trim(),
+        save_as_new: Boolean(saveAsNew),
       };
       try {
         const res = await fetch(
@@ -1908,12 +1960,25 @@
             body: JSON.stringify(payload),
           }
         );
+        if (res.status === 409 && !saveAsNew) {
+          if (window.confirm("当前版本已定稿，为保护定稿不可直接覆盖。是否另存为新的未定稿版本？（原定稿将完整保留）")) {
+            return await this.saveShotEdit(shotId, true);
+          }
+          return;
+        }
         if (!res.ok) {
           const e = await res.json().catch(() => ({}));
           throw new Error(e.detail || "保存失败");
         }
         const data = await res.json();
         if (data.plan) ep.plan = data.plan;
+        if (data.saved_as_new && data.filename) {
+          ep.episode_file = data.filename;
+          ep.version_label = parseEpisodeVersion({ filename: data.filename });
+          await openProjectEpisode(ep.project_id, data.filename, SW.shotTab, false);
+          toast("已另存为新版本，原定稿完整保留");
+          return;
+        }
         SW.editingShotId = null;
         toast("本镜修改已保存并同步");
         renderAll();
@@ -1952,17 +2017,19 @@
       if (!SW.activeEpisode || SW.activeEpisode.isDemo) return;
       const ep = SW.activeEpisode;
       const epLbl = parseEpisodeLabel(ep);
+      const verLbl = parseEpisodeVersion(ep);
       const projName = ep.project_name || ep.title || "未命名作品";
       exportFile(
         "/api/drama/export-xlsx",
-        { project_name: projName, episode_label: epLbl, plan: ep.plan, version_label: ep.version_label || "" },
-        `${projName}_${epLbl}_完整导演分镜.xlsx`
+        { project_name: projName, episode_label: epLbl, plan: ep.plan, version_label: verLbl },
+        `${projName}_${epLbl}_${verLbl}_完整导演分镜.xlsx`
       );
     },
     exportActorPdf(onlySelectedActor = true) {
       if (!SW.activeEpisode || SW.activeEpisode.isDemo) return;
       const ep = SW.activeEpisode;
       const epLbl = parseEpisodeLabel(ep);
+      const verLbl = parseEpisodeVersion(ep);
       const projName = ep.project_name || ep.title || "未命名作品";
       const actorName = onlySelectedActor ? (SW.actorFilter || "") : "";
       const roleSuffix = actorName ? `_${actorName}` : "_全部演员";
@@ -1973,9 +2040,9 @@
           episode_label: epLbl,
           plan: ep.plan,
           actor_name: actorName,
-          version_label: ep.version_label || "",
+          version_label: verLbl,
         },
-        `${projName}_${epLbl}${roleSuffix}_台本.pdf`
+        `${projName}_${epLbl}_${verLbl}${roleSuffix}_台本.pdf`
       );
     },
   };
