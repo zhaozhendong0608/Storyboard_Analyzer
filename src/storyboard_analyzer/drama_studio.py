@@ -200,6 +200,24 @@ def build_drama_storyboard_prompt(
             "4. `dialogue` 写本镜旁白或角色配音，`audio_and_rhythm` 写音效与情绪节奏。\n"
             "5. 只输出合法的纯 JSON 对象，不要输出任何 Markdown 代码块以外的解释文字。\n"
         )
+    elif mode == "simple_shoot":
+        system_prompt = (
+            "你是顶级的短视频/Vlog「逆向拆解与风格迁移」导演。\n"
+            "你的核心任务不是把用户的文案按顺序切碎，而是：**以【参考片视听基因报告】为结构骨架，将用户的【新主题/地点/时长/文案】逆向重构为一部同款高级感、同款节奏的逐镜拍摄脚本**。\n\n"
+            "必须严格遵守以下硬性规则：\n"
+            "1. **以参考片结构为第一骨架（逆向重构，禁止平铺直叙）**：\n"
+            "   - 如果提供了参考片拆解报告，必须**逐幕复刻**它的叙事演进脉络（例如参考片开场是「黄金钩子：高能快剪混剪」，新脚本的第1~4镜就必须是新主题最高能的画面快剪，绝不能老老实实从“在机场推箱子自我介绍”平铺开始！）。\n"
+            "   - 允许且鼓励**打乱、重组、润色**用户的原始文案，使其完美贴合参考片的每一幕节奏；`scene_block` 必须明确标出对应的幕次与功能（如 `00:00–00:12｜第一幕：黄金钩子（高能快剪）`）。\n"
+            "2. **真实快慢节奏与呼吸感（彻底告别流水账）**：\n"
+            "   - 严禁每镜都 6~9 秒且每镜都有台词！全片必须有明显的**快慢节奏反差**：黄金钩子/转场混剪段落用 1.5~3 秒短镜快切，情绪沉淀/风景氛围段落用 4~7 秒舒缓镜头。\n"
+            "   - 全片至少 **30% 以上的镜头为纯氛围空镜、细节特写或动作转场**（这些镜头的 `dialogue` 必须留空字符串 `\"\"`，靠画面、环境音与 BGM 叙事）。\n"
+            "3. **复刻参考片的运镜、转场与声音设计**：\n"
+            "   - 把参考片报告里的景别组合、第一视角代入、动作匹配/遮挡转场、BGM情绪分区与音画避让，具体落实到每一镜的 `camera_angle_and_movement`、`visual_and_acting` 和 `audio_and_rhythm` 中。\n"
+            "   - 用普通人拿手机就能直接拍的大白话写清：手机怎么拿/放多高/怎么动、主体动作起止、以及与下一镜的衔接方式（拒绝剧组黑话，也拒绝“拍风景”“人物笑”这类空话）。\n"
+            "4. **BGM 与声音打点**：第 1 镜的 `audio_and_rhythm` 必须写明【整体BGM情绪分区方案】（参考片有几个音乐阶段就对应规划几个阶段），其余每镜写清环境干声、卡点音效或音画避让提示。\n"
+            "5. `camera_setup_group` 用拍摄场景/拍法分组（如 `手持第一视角`、`高能快剪素材组`、`固定桌面特写`、`环境空镜组`），方便同场景集中拍完。\n"
+            "6. 只输出合法的纯 JSON 对象，不要输出任何 Markdown 代码块以外的解释文字。\n"
+        )
     else:
         system_prompt = (
             "你是拥有十年竖屏短剧、剧情短视频与电影分镜经验的执行导演兼摄影指导。\n"
@@ -239,45 +257,85 @@ def build_drama_storyboard_prompt(
                 lines.append(f"  道具状态：{'；'.join(cont['key_props_state'])}")
         prev_block = "\n".join(lines) + "\n\n"
 
-    schema_example = {
-        "schema_version": "1.0.0",
-        "episode_title": episode_title,
-        "target_duration_sec": target_duration_sec,
-        "total_estimated_sec": float(target_duration_sec),
-        "cover_copy": "短视频封面文案",
-        "directing_notes": "整体导演阐述：表演节奏把控、180度轴线规划、室内布光与收音建议",
-        "actor_briefs": [
-            "角色A：全程克制冷静，压住火气，重点用停顿和眼神给压迫感",
-            "角色B：先理直气壮后心虚闪躲，语速偏快",
-        ],
-        "camera_setup_order": [
-            "1. 机位A-全景主镜头：先通拍一遍建立空间与人物位置",
-            "2. 机位B-女主单人/过肩：集中拍完女主所有台词与微表情反应",
-        ],
-        "continuity": {
-            "episode_summary": "一句话概括本集核心剧情",
-            "ending_hook": "本集结尾留下的钩子或道具状态",
-            "character_states": ["角色A：当前情绪与立场"],
-            "key_props_state": ["道具1：最终位置与去向"],
-        },
-        "shots": [
-            {
-                "shot_id": 1,
-                "time_range": "00:00–00:04",
-                "estimated_duration_sec": 4.0,
-                "scene_block": "00:00–00:20｜段落名",
-                "camera_setup_group": "机位D-桌面道具特写",
-                "shot_size": "ECU",
-                "camera_angle_and_movement": "手机俯拍45度固定，离桌面约30cm，高度齐胸俯视",
-                "visual_and_acting": "人物站在桌前不入镜，一串钥匙啪地拍在账本旁的桌面上，金属晃动后手干脆收回",
-                "speaker": "角色A",
-                "acting_cue": "干脆利落把钥匙拍在桌上，不看对方，拍完停顿2秒制造压迫感",
-                "dialogue": "（无台词/静默）",
-                "audio_and_rhythm": "保留清脆钥匙拍桌干声，周围保持安静，直接作为开篇 0 秒钩子",
-                "props_in_frame": ["钥匙", "账本"],
-            }
-        ],
-    }
+    if mode == "simple_shoot":
+        schema_example = {
+            "schema_version": "1.0.0",
+            "episode_title": episode_title,
+            "target_duration_sec": target_duration_sec,
+            "total_estimated_sec": float(target_duration_sec),
+            "cover_copy": "高点击率短视频封面标题（12字以内）",
+            "directing_notes": "整体拍摄思路：如何复刻参考片的叙事结构、空镜与人物比例、光线利用与自然收音建议",
+            "actor_briefs": [
+                "出镜人：保持自然松弛状态，像跟朋友聊天一样说话，多与环境/食物互动，减少死盯镜头",
+            ],
+            "camera_setup_order": [
+                "1. 环境空镜与细节特写组：先集中拍完建筑、风景、食物与手部特写，垫足氛围素材",
+                "2. 人物互动与口播组：结合走路、落座、体验动作自然说出核心台词",
+            ],
+            "continuity": {
+                "episode_summary": "一句话概括本片核心看点与情绪弧线",
+                "ending_hook": "结尾留白或互动引导",
+                "character_states": ["出镜人：整体穿搭与情绪基调"],
+                "key_props_state": ["核心道具/美食/场景元素"],
+            },
+            "shots": [
+                {
+                    "shot_id": 1,
+                    "time_range": "00:00–00:03",
+                    "estimated_duration_sec": 3.0,
+                    "scene_block": "00:00–00:08｜黄金钩子开场",
+                    "camera_setup_group": "手持第一视角",
+                    "shot_size": "ECU",
+                    "camera_angle_and_movement": "手机贴近桌面15cm低角度缓慢前推，从虚焦拉到实焦",
+                    "visual_and_acting": "热气腾腾的特色美食占满画面下三分之二，筷子夹起拉丝特写，背景虚化露出热闹街头灯火，顺势上扬切入下一镜",
+                    "speaker": "旁白",
+                    "acting_cue": "夹起动作放慢半拍，让热气和质感先抓住观众眼球",
+                    "dialogue": "来这儿如果不吃这一口，真的算白跑一趟！",
+                    "audio_and_rhythm": "【整体BGM推荐：轻快明朗的Acoustic/Indie Pop，开场前3秒用高能鼓点引入，口播时BGM自动压低（音画避让），结尾切温暖舒缓旋律】保留滋滋油声作为0秒听觉钩子",
+                    "props_in_frame": ["特色美食", "筷子"],
+                }
+            ],
+        }
+    else:
+        schema_example = {
+            "schema_version": "1.0.0",
+            "episode_title": episode_title,
+            "target_duration_sec": target_duration_sec,
+            "total_estimated_sec": float(target_duration_sec),
+            "cover_copy": "短视频封面文案",
+            "directing_notes": "整体导演阐述：表演节奏把控、180度轴线规划、室内布光与收音建议",
+            "actor_briefs": [
+                "角色A：全程克制冷静，压住火气，重点用停顿和眼神给压迫感",
+                "角色B：先理直气壮后心虚闪躲，语速偏快",
+            ],
+            "camera_setup_order": [
+                "1. 机位A-全景主镜头：先通拍一遍建立空间与人物位置",
+                "2. 机位B-女主单人/过肩：集中拍完女主所有台词与微表情反应",
+            ],
+            "continuity": {
+                "episode_summary": "一句话概括本集核心剧情",
+                "ending_hook": "本集结尾留下的钩子或道具状态",
+                "character_states": ["角色A：当前情绪与立场"],
+                "key_props_state": ["道具1：最终位置与去向"],
+            },
+            "shots": [
+                {
+                    "shot_id": 1,
+                    "time_range": "00:00–00:04",
+                    "estimated_duration_sec": 4.0,
+                    "scene_block": "00:00–00:20｜段落名",
+                    "camera_setup_group": "机位D-桌面道具特写",
+                    "shot_size": "ECU",
+                    "camera_angle_and_movement": "手机俯拍45度固定，离桌面约30cm，高度齐胸俯视",
+                    "visual_and_acting": "人物站在桌前不入镜，一串钥匙啪地拍在账本旁的桌面上，金属晃动后手干脆收回",
+                    "speaker": "角色A",
+                    "acting_cue": "干脆利落把钥匙拍在桌上，不看对方，拍完停顿2秒制造压迫感",
+                    "dialogue": "（无台词/静默）",
+                    "audio_and_rhythm": "保留清脆钥匙拍桌干声，周围保持安静，直接作为开篇 0 秒钩子",
+                    "props_in_frame": ["钥匙", "账本"],
+                }
+            ],
+        }
 
     # 组装结构化剧集圣经与出镜人物档案（如有）
     bible_lines: list[str] = []
@@ -302,24 +360,46 @@ def build_drama_storyboard_prompt(
             bible_lines.append("  * " + "；".join(parts))
     bible_block = ("\n".join(bible_lines) + "\n") if bible_lines else ""
 
-    user_prompt = (
-        f"【项目档案】\n"
-        f"- 所属系列：{project.name}\n"
-        f"- 集数与标题：{episode_label}《{episode_title}》\n"
-        f"- 目标时长：约 {target_duration_sec} 秒\n"
-        f"- 常驻场景：{project.recurring_locations or '以剧本为准'}\n"
-        f"- 常驻人物：{project.recurring_characters or '以剧本为准'}\n"
-        f"{bible_block}"
-        f"- 机位方案：{camera_setup or project.default_camera_setup}\n"
-        f"- 可用器材：{gear or project.default_gear}\n"
-        f"- 风格参考：{project.style_reference or '克制写实、强情绪张力、节奏紧凑'}\n"
-        f"{f'- 额外导演要求：{extra_notes}' if extra_notes.strip() else ''}\n\n"
-        f"{prev_block}"
-        f"【完整原剧本】\n"
-        f"{raw_script.strip()}\n\n"
-        f"请严格按照以下 JSON Schema 输出完整逐镜分镜（覆盖全片从头到尾所有段落，镜头时长之和接近 {target_duration_sec} 秒）：\n"
-        f"{json.dumps(schema_example, ensure_ascii=False, indent=2)}"
-    )
+    if mode == "simple_shoot":
+        ref_block = (
+            f"【参考片视听基因与拍摄要求（最高优先级，必须逐项落实到分镜结构、景别节奏、运镜转场与BGM设计中）】\n"
+            f"{extra_notes.strip()}\n\n"
+            if extra_notes.strip()
+            else ""
+        )
+        user_prompt = (
+            f"【拍摄任务信息】\n"
+            f"- 作品标题：《{episode_title}》\n"
+            f"- 目标时长：约 {target_duration_sec} 秒\n"
+            f"- 拍摄条件：{camera_setup or project.default_camera_setup}\n"
+            f"- 可用器材：{gear or project.default_gear}\n"
+            f"- 风格基调：{project.style_reference or '以参考片视听基因与用户拍摄要求为准（自然有呼吸感、强代入感）'}\n\n"
+            f"{ref_block}"
+            f"{prev_block}"
+            f"【待拍摄文案 / 内容素材】\n"
+            f"{raw_script.strip()}\n\n"
+            f"请严格按照以下 JSON Schema 输出完整逐镜拍摄清单（覆盖全片从头到尾所有段落，镜头时长之和接近 {target_duration_sec} 秒）：\n"
+            f"{json.dumps(schema_example, ensure_ascii=False, indent=2)}"
+        )
+    else:
+        user_prompt = (
+            f"【项目档案】\n"
+            f"- 所属系列：{project.name}\n"
+            f"- 集数与标题：{episode_label}《{episode_title}》\n"
+            f"- 目标时长：约 {target_duration_sec} 秒\n"
+            f"- 常驻场景：{project.recurring_locations or '以剧本为准'}\n"
+            f"- 常驻人物：{project.recurring_characters or '以剧本为准'}\n"
+            f"{bible_block}"
+            f"- 机位方案：{camera_setup or project.default_camera_setup}\n"
+            f"- 可用器材：{gear or project.default_gear}\n"
+            f"- 风格参考：{project.style_reference or '克制写实、强情绪张力、节奏紧凑'}\n"
+            f"{f'- 额外导演要求：{extra_notes}' if extra_notes.strip() else ''}\n\n"
+            f"{prev_block}"
+            f"【完整原剧本】\n"
+            f"{raw_script.strip()}\n\n"
+            f"请严格按照以下 JSON Schema 输出完整逐镜分镜（覆盖全片从头到尾所有段落，镜头时长之和接近 {target_duration_sec} 秒）：\n"
+            f"{json.dumps(schema_example, ensure_ascii=False, indent=2)}"
+        )
     return system_prompt, user_prompt
 
 

@@ -61,6 +61,8 @@
     videoNativeModel: "",
     videoNativeStatus: "",
     videoNativeError: "",
+    videoReportTab: "native", // native | vision
+    videoFramesCollapsed: false,
     videoNotes: [],
     worksQuery: "",
     worksComposing: false,
@@ -1250,9 +1252,10 @@
             ${
               SW.generating
                 ? `<button class="sw-btn danger" onclick="SWApp.stopGeneration()">停止生成</button>`
-                : `<button class="sw-btn main" id="swGenSubmitBtn" onclick="SWApp.submitScriptGeneration()" ${
-                    missing > 0 ? "disabled" : ""
-                  }>生成拍摄清单${SW.user && !quota.isUnlimited ? "（消耗 1 次）" : ""}</button>`
+                : `<button type="button" class="sw-btn sm" onclick="SWApp.clearScriptGenCache()" title="清除上次任务缓存，确保下次点击重新调用大模型生成新版本">🧹 清除生成缓存</button>
+                   <button class="sw-btn main" id="swGenSubmitBtn" onclick="SWApp.submitScriptGeneration()" ${
+                     missing > 0 ? "disabled" : ""
+                   }>生成拍摄清单${SW.user && !quota.isUnlimited ? "（消耗 1 次）" : ""}</button>`
             }
           </div>
         </div>
@@ -1736,7 +1739,7 @@
               .join("")}
             <button type="button" class="sw-btn sm" onclick="SWApp.captureCurrentVideoFrame()" title="把播放器当前画面补充进关键帧列表">+ 截取当前帧</button>
             <button type="button" class="sw-btn sm" onclick="SWApp.reExtractVideoFrames()">重新检测</button>
-            <button type="button" class="sw-btn sm" onclick="SWApp.analyzeVideoStyleByVision()" ${
+            <button type="button" class="sw-btn main sm" onclick="SWApp.analyzeVideoStyleByVision()" ${
               SW.videoStyleLoading || SW.videoNativeLoading ? "disabled" : ""
             } title="前端自动拼 1 张 3x3 关键帧拼图，免费快速分析画面风格">${
               SW.videoStyleLoading ? "⏳ 9帧分析中..." : "✨ 9帧快速看图"
@@ -1751,68 +1754,142 @@
 
         ${SW.videoNativeError ? `<div class="sw-notice err">${esc(SW.videoNativeError)}</div>` : ""}
 
-        ${
-          SW.videoNativeLoading || SW.videoNativeMarkdown
-            ? `
-          <div class="stack" style="gap:10px; border:1px solid var(--ac); border-radius:14px; padding:16px; background:var(--soft);">
-            <div class="spread" style="flex-wrap:wrap; gap:8px;">
-              <strong style="font-size:16px;">🎬 原生视频深度视听拆解报告${SW.videoNativeModel ? `（${esc(SW.videoNativeModel)}）` : ""}</strong>
-              <span class="micro" id="swVideoNativeStatus">${
-                SW.videoNativeLoading
-                  ? esc(SW.videoNativeStatus || "正在流式生成中...")
-                  : "画面 + 音频联合分析 · 点击时间码可跳转原视频 · 已自动纳入拍摄参考"
-              }</span>
-            </div>
-            <div id="swVideoNativeBody" style="padding:12px 16px; border:1px solid var(--line); border-radius:10px; background:var(--card, #fff);">${renderNativeMarkdownHtml(
-              SW.videoNativeMarkdown
-            )}</div>
-          </div>
-        `
-            : ""
-        }
+        ${(() => {
+          const hasNative = !!(SW.videoNativeLoading || SW.videoNativeMarkdown);
+          const hasVision = !!(SW.videoStyleLoading || SW.videoReport || SW.videoStyleCard);
+          if (!hasNative && !hasVision) return "";
 
-        ${
-          SW.videoReport
-            ? renderVideoReportHtml()
-            : SW.videoStyleCard
-            ? `
-          <div style="border:1px solid var(--ac); border-radius:12px; padding:12px 14px; background:var(--soft);">
-            <div class="spread" style="margin-bottom:6px; gap:8px;">
-              <strong style="font-size:13.5px;">✨ 参考片风格与剪辑基因卡${SW.videoStyleModel ? `（${esc(SW.videoStyleModel)}）` : ""}</strong>
-              <span class="micro">已自动纳入拍摄参考，可随时微调</span>
-            </div>
-            <textarea class="sw-textarea" rows="5" style="font-size:12.5px;" oninput="SWApp.onVideoStyleCardInput(this.value)">${esc(
-              SW.videoStyleCard
-            )}</textarea>
-          </div>
-        `
-            : ""
-        }
+          // 当前激活的报告 Tab（若用户未手动切到有内容的 Tab，则保持用户选择）
+          const activeTab = SW.videoReportTab === "vision" ? "vision" : "native";
 
-        <div class="sw-kf-grid">
-          ${SW.videoFrames
-            .map((f, idx) => {
-              const isStar = !!(f.starred || (f.tag && f.tag.trim()) || (f.note && f.note.trim()));
-              return `
-                <div class="sw-kf-card ${isStar ? "starred" : ""}">
-                  <div class="sw-kf-thumb-wrap" onclick="SWApp.seekVideoTo(${Number(f.timeSec)})" title="点击跳转到 ${esc(formatTimecode(f.timeSec))} 播放">
-                    ${f.dataUrl ? `<img class="sw-kf-thumb" src="${f.dataUrl}" alt="关键帧 ${esc(formatTimecode(f.timeSec))}" />` : ""}
-                    <span class="sw-kf-badge">⏱ ${esc(formatTimecode(f.timeSec))}</span>
-                    <button type="button" class="sw-kf-star ${isStar ? "on" : ""}" onclick="event.stopPropagation(); SWApp.toggleFrameStar(${idx})">${isStar ? "★ 重点" : "☆ 标重点"}</button>
+          const nativeBadge = SW.videoNativeLoading
+            ? "分析中..."
+            : SW.videoNativeMarkdown
+            ? SW.videoNativeModel || "已生成"
+            : "未生成";
+          const visionBadge = SW.videoStyleLoading
+            ? "分析中..."
+            : SW.videoReport || SW.videoStyleCard
+            ? SW.videoStyleModel || "已生成"
+            : "未生成";
+
+          let bodyHtml = "";
+          if (activeTab === "native") {
+            if (hasNative) {
+              bodyHtml = `
+                <div class="stack" style="gap:10px;">
+                  <div class="spread" style="flex-wrap:wrap; gap:8px;">
+                    <strong style="font-size:15px;">🎬 原生视频深度视听拆解报告${SW.videoNativeModel ? `（${esc(SW.videoNativeModel)}）` : ""}</strong>
+                    <span class="micro" id="swVideoNativeStatus">${
+                      SW.videoNativeLoading
+                        ? esc(SW.videoNativeStatus || "正在流式生成中...")
+                        : "画面 + 音频联合分析 · 点击时间码可跳转原视频 · 已自动纳入拍摄参考"
+                    }</span>
                   </div>
-                  <div class="sw-kf-body">
-                    <div class="sw-kf-tags">
-                      ${VIDEO_FRAME_TAGS.map(
-                        (tag) =>
-                          `<button type="button" class="sw-kf-tag ${f.tag === tag ? "on" : ""}" onclick="SWApp.setFrameTag(${idx}, '${tag}')">${tag}</button>`
-                      ).join("")}
-                    </div>
-                    <input class="sw-input" style="padding:6px 9px; font-size:12.5px;" value="${esc(f.note || "")}" placeholder="可选：给这帧写一句说明..." oninput="SWApp.onFrameNoteInput(${idx}, this.value)" />
-                  </div>
+                  <div id="swVideoNativeBody" style="padding:12px 16px; border:1px solid var(--line); border-radius:10px; background:var(--card, #fff);">${renderNativeMarkdownHtml(
+                    SW.videoNativeMarkdown
+                  )}</div>
                 </div>
               `;
-            })
-            .join("")}
+            } else {
+              bodyHtml = `
+                <div class="spread" style="flex-wrap:wrap; gap:10px; padding:12px 14px; border:1px dashed var(--line); border-radius:10px; background:var(--card, #fff);">
+                  <span class="micro">尚未生成原生视频深度视听拆解报告（同时分析画面 + 音频）</span>
+                  <button type="button" class="sw-btn main sm" onclick="SWApp.analyzeNativeVideoByQwen()" ${
+                    SW.videoNativeLoading || SW.videoStyleLoading ? "disabled" : ""
+                  }>🎬 立即生成原生视频拆解</button>
+                </div>
+              `;
+            }
+          } else {
+            if (SW.videoStyleLoading) {
+              bodyHtml = `
+                <div style="padding:16px; border:1px solid var(--line); border-radius:10px; background:var(--card, #fff);">
+                  <span class="micro">⏳ 正在拼接 3×3 关键帧并调用视觉模型分析画面风格，请稍候...</span>
+                </div>
+              `;
+            } else if (SW.videoReport) {
+              bodyHtml = renderVideoReportHtml();
+            } else if (SW.videoStyleCard) {
+              bodyHtml = `
+                <div style="border:1px solid var(--line); border-radius:10px; padding:12px 14px; background:var(--card, #fff);">
+                  <div class="spread" style="margin-bottom:6px; gap:8px;">
+                    <strong style="font-size:13.5px;">✨ 参考片风格与剪辑基因卡${SW.videoStyleModel ? `（${esc(SW.videoStyleModel)}）` : ""}</strong>
+                    <span class="micro">已自动纳入拍摄参考，可随时微调</span>
+                  </div>
+                  <textarea class="sw-textarea" rows="5" style="font-size:12.5px;" oninput="SWApp.onVideoStyleCardInput(this.value)">${esc(
+                    SW.videoStyleCard
+                  )}</textarea>
+                </div>
+              `;
+            } else {
+              bodyHtml = `
+                <div class="spread" style="flex-wrap:wrap; gap:10px; padding:12px 14px; border:1px dashed var(--line); border-radius:10px; background:var(--card, #fff);">
+                  <span class="micro">尚未生成 9帧快速看图报告（3×3 关键帧拼图快速分析画面风格）</span>
+                  <button type="button" class="sw-btn main sm" onclick="SWApp.analyzeVideoStyleByVision()" ${
+                    SW.videoStyleLoading || SW.videoNativeLoading ? "disabled" : ""
+                  }>✨ 立即生成9帧看图报告</button>
+                </div>
+              `;
+            }
+          }
+
+          return `
+            <div class="stack" style="gap:12px; border:1px solid var(--ac); border-radius:14px; padding:14px 16px; background:var(--soft);">
+              <div class="row" style="gap:8px; flex-wrap:wrap; border-bottom:1px solid var(--line); padding-bottom:10px;">
+                <button type="button" class="sw-choice ${activeTab === "native" ? "on" : ""}" style="padding:6px 12px; font-size:13px;" onclick="SWApp.setVideoReportTab('native')">
+                  🎬 原生视频深度拆解 <span class="micro" style="margin-left:4px; opacity:0.85;">(${esc(nativeBadge)})</span>
+                </button>
+                <button type="button" class="sw-choice ${activeTab === "vision" ? "on" : ""}" style="padding:6px 12px; font-size:13px;" onclick="SWApp.setVideoReportTab('vision')">
+                  ✨ 9帧快速看图报告 <span class="micro" style="margin-left:4px; opacity:0.85;">(${esc(visionBadge)})</span>
+                </button>
+              </div>
+              ${bodyHtml}
+            </div>
+          `;
+        })()}
+
+        <div class="stack" style="gap:10px; border:1px solid var(--line); border-radius:12px; padding:10px 12px; background:var(--card, #fff);">
+          <div class="spread" style="cursor:pointer; user-select:none; gap:8px;" onclick="SWApp.toggleVideoFramesCollapse()">
+            <div class="row" style="gap:8px; flex-wrap:wrap;">
+              <strong style="font-size:13.5px;">🎞️ 场景关键帧列表（共 ${SW.videoFrames.length} 帧${starredCount > 0 ? ` · 已标重点 ${starredCount} 帧` : ""}）</strong>
+              <span class="micro">${SW.videoFramesCollapsed ? "已折叠，点击展开查看与标注" : "点击画面可跳转播放，支持折叠隐藏以快速操作底部按钮"}</span>
+            </div>
+            <button type="button" class="sw-btn sm" onclick="event.stopPropagation(); SWApp.toggleVideoFramesCollapse()">
+              ${SW.videoFramesCollapsed ? `▸ 展开（${SW.videoFrames.length} 帧）` : "▾ 收起关键帧"}
+            </button>
+          </div>
+          ${
+            SW.videoFramesCollapsed
+              ? ""
+              : `
+          <div class="sw-kf-grid">
+            ${SW.videoFrames
+              .map((f, idx) => {
+                const isStar = !!(f.starred || (f.tag && f.tag.trim()) || (f.note && f.note.trim()));
+                return `
+                  <div class="sw-kf-card ${isStar ? "starred" : ""}">
+                    <div class="sw-kf-thumb-wrap" onclick="SWApp.seekVideoTo(${Number(f.timeSec)})" title="点击跳转到 ${esc(formatTimecode(f.timeSec))} 播放">
+                      ${f.dataUrl ? `<img class="sw-kf-thumb" src="${f.dataUrl}" alt="关键帧 ${esc(formatTimecode(f.timeSec))}" />` : ""}
+                      <span class="sw-kf-badge">⏱ ${esc(formatTimecode(f.timeSec))}</span>
+                      <button type="button" class="sw-kf-star ${isStar ? "on" : ""}" onclick="event.stopPropagation(); SWApp.toggleFrameStar(${idx})">${isStar ? "★ 重点" : "☆ 标重点"}</button>
+                    </div>
+                    <div class="sw-kf-body">
+                      <div class="sw-kf-tags">
+                        ${VIDEO_FRAME_TAGS.map(
+                          (tag) =>
+                            `<button type="button" class="sw-kf-tag ${f.tag === tag ? "on" : ""}" onclick="SWApp.setFrameTag(${idx}, '${tag}')">${tag}</button>`
+                        ).join("")}
+                      </div>
+                      <input class="sw-input" style="padding:6px 9px; font-size:12.5px;" value="${esc(f.note || "")}" placeholder="可选：给这帧写一句说明..." oninput="SWApp.onFrameNoteInput(${idx}, this.value)" />
+                    </div>
+                  </div>
+                `;
+              })
+              .join("")}
+          </div>
+          `
+          }
         </div>
 
         <div class="spread" style="flex-wrap:wrap; gap:10px; padding-top:4px; border-top:1px solid var(--line);">
@@ -2590,7 +2667,7 @@
     SW.lastError = "";
     SW.abortCtrl = new AbortController();
     const inputSig = JSON.stringify({
-      promptVer: "simple_v5",
+      promptVer: "simple_v7",
       text,
       duration: Number(SW.scriptDraft.duration) || 30,
       people: SW.scriptDraft.people || "",
@@ -2636,15 +2713,20 @@
       }
 
       // 2. 流式调用真实导演分镜生成接口（携带稳定 client_task_id 防止重复扣费）
+      const effectiveTaskMode =
+        !SW.scriptDraft.taskMode || SW.scriptDraft.taskMode === "drama"
+          ? "simple_shoot"
+          : SW.scriptDraft.taskMode;
+      const targetDur = Number(SW.scriptDraft.duration) || 30;
+      const minShots = Math.max(8, Math.min(28, Math.round(targetDur / 7)));
+      const maxShots = Math.max(minShots + 6, Math.min(40, Math.round(targetDur / 3.5)));
       const simpleGuide = [
-        "【简约模式·高级Vlog呼吸感 + 大白话省Token规范】",
-        `1. 告别流水账：严禁每镜都拍人对着镜头说话！必须交替穿插「环境空镜（建立氛围）」「食物/手部/脚步等细节特写」「人物自然状态/口播」「空镜或动作转场」，制造景别呼吸感；若下方带有【参考片风格与剪辑基因卡】，必须严格按其空镜比例与剪辑手法编排。`,
-        `2. 面向普通人用${SW.scriptDraft.device}（${SW.scriptDraft.people}）直接开拍，严禁晦涩剧组术语（如机位A/B、推轨、J-cut等），用大白话写清手机怎么拿/放哪、拍什么、做什么。`,
-        "3. 口播与BGM要求：主要叙事镜必须在 dialogue 配一句自然口语化的口播/旁白（10~25字），纯空镜/氛围特写可留空字符串\"\"配环境音或音乐；第1镜的 audio_and_rhythm 必须写明【整体BGM推荐：曲风+情绪+切歌建议】。",
-        "4. 精简防截断省Token：全片严格合并控制在10~18镜以内（绝不超过20镜）；除口播外，每个字段控制在8~18字以内，无道具/无需表演提示的字段直接留空字符串\"\"。",
+        "【本次拍摄实操约束】",
+        `- 拍摄条件：${SW.scriptDraft.people}，使用设备：${SW.scriptDraft.device}，请确保所有机位和运镜都能用该设备轻松拍出。`,
+        `- 镜数与节奏：目标总时长约 ${targetDur} 秒，请按参考片的快慢节奏合理安排 ${minShots}~${maxShots} 个镜头（开场黄金钩子/混剪段落用 1.5~3 秒快切，情绪/风景段落用 4~7 秒慢镜，严禁每镜都拉成 7~10 秒的平铺流水账）。`,
       ].join("\n");
       const userNotes = (SW.scriptDraft.notes || "").trim();
-      const mergedExtraNotes = userNotes ? `${simpleGuide}\n\n【用户拍摄参考与要求】\n${userNotes}` : simpleGuide;
+      const mergedExtraNotes = userNotes ? `${userNotes}\n\n${simpleGuide}` : simpleGuide;
 
       const genRes = await fetch("/api/drama/generate/stream", {
         method: "POST",
@@ -2660,7 +2742,7 @@
           gear: SW.scriptDraft.device,
           extra_notes: mergedExtraNotes,
           client_task_id: SW.pendingClientTaskId,
-          task_mode: SW.scriptDraft.taskMode || "drama",
+          task_mode: effectiveTaskMode,
           task_meta: SW.scriptDraft.taskMeta || {},
         }),
       });
@@ -3045,6 +3127,17 @@
       renderAll();
     },
     submitScriptGeneration,
+    clearScriptGenCache() {
+      // 清除前端幂等任务缓存，确保下次点击「生成拍摄清单」重新调用大模型
+      SW.pendingClientTaskId = "";
+      SW.scriptDraft.pendingClientTaskId = "";
+      SW.scriptDraft.pendingInputSig = "";
+      SW.genStreamText = "";
+      SW.lastError = "";
+      saveLocalDraft();
+      renderAll();
+      toast("已清除生成缓存，再次点击「生成拍摄清单」将重新调用大模型");
+    },
     stopGeneration() {
       if (SW.abortCtrl) SW.abortCtrl.abort();
     },
@@ -3125,6 +3218,18 @@
     onVideoStyleCardInput(val) {
       SW.videoStyleCard = val;
     },
+    setVideoReportTab(tab) {
+      // 切换视频拆解报告展示 Tab（native | vision）
+      SW.videoReportTab = tab === "vision" ? "vision" : "native";
+      const box = document.getElementById("swVideoFramesArea");
+      if (box) box.innerHTML = renderVideoFramesHtml();
+    },
+    toggleVideoFramesCollapse() {
+      // 折叠或展开关键帧图片网格，方便快速访问底部操作按钮
+      SW.videoFramesCollapsed = !SW.videoFramesCollapsed;
+      const box = document.getElementById("swVideoFramesArea");
+      if (box) box.innerHTML = renderVideoFramesHtml();
+    },
     async analyzeVideoStyleByVision() {
       if (SW.videoStyleLoading) return;
       if (!SW.videoFrames.length) {
@@ -3132,6 +3237,7 @@
         return;
       }
       SW.videoStyleLoading = true;
+      SW.videoReportTab = "vision";
       const box = document.getElementById("swVideoFramesArea");
       if (box) box.innerHTML = renderVideoFramesHtml();
 
@@ -3180,6 +3286,7 @@
         return;
       }
       SW.videoNativeLoading = true;
+      SW.videoReportTab = "native";
       SW.videoNativeError = "";
       SW.videoNativeMarkdown = "";
       SW.videoNativeStatus = "正在上传并轻量压缩视频...";

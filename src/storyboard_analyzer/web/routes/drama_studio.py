@@ -951,7 +951,7 @@ def stream_drama_storyline_audit(
             ],
             "stream": True,
             "stream_options": {"include_usage": True},
-            "temperature": 0.4,
+            "temperature": 0.65 if (req.task_mode or "").strip().lower() == "simple_shoot" else 0.4,
             "max_tokens": 8192,
         }
         http_req = urllib.request.Request(
@@ -1231,7 +1231,7 @@ def generate_drama_stream_endpoint(req: DramaEpisodeGenerateRequest, request: Re
             ],
             "stream": True,
             "stream_options": {"include_usage": True},
-            "temperature": 0.4,
+            "temperature": 0.65 if (req.task_mode or "").strip().lower() == "simple_shoot" else 0.4,
             "max_tokens": 8192,
         }
         http_req = urllib.request.Request(
