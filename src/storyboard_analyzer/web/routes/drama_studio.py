@@ -90,6 +90,7 @@ class DramaEpisodeGenerateRequest(BaseModel):
     extra_notes: str = ""
     previous_episode_files: list[str] = Field(default_factory=list)
     version_tag: str = ""  # 如 "AI修复"，用于标识版本来源
+    client_task_id: str = ""  # 稳定请求标识，用于幂等防重复扣费
 
 
 class DramaEpisodeRenderRequest(BaseModel):
@@ -101,6 +102,26 @@ class DramaExportXlsxRequest(BaseModel):
     project_name: str = "剧情项目"
     episode_label: str = "EP01"
     plan: dict[str, Any]
+    actor_name: str = ""  # 可选：指定单个角色导出专属台本
+    version_label: str = ""  # 可选：版本号标识
+
+
+class ShootingProgressSaveRequest(BaseModel):
+    done_shots: dict[str, bool] = Field(default_factory=dict)
+    retake_shots: dict[str, bool] = Field(default_factory=dict)
+    current_shot_idx: int = Field(ge=0, default=0)
+    view_mode: str = Field(default="one")
+
+
+class SingleShotUpdateRequest(BaseModel):
+    estimated_duration_sec: float | None = Field(default=None, ge=0.5, le=600)
+    shot_size: str | None = None
+    camera_angle_and_movement: str | None = None
+    visual_and_acting: str | None = None
+    speaker: str | None = None
+    acting_cue: str | None = None
+    dialogue: str | None = None
+    audio_and_rhythm: str | None = None
 
 
 class DramaExportObsidianRequest(BaseModel):
@@ -1097,7 +1118,12 @@ def generate_drama_stream_endpoint(req: DramaEpisodeGenerateRequest, request: Re
         previous_episodes=prev_eps,
     )
 
-    task_key = f"drama_gen:{req.project_id}:{secrets.token_hex(8)}"
+    stable_tid = sanitize_filename((req.client_task_id or "").strip())[:48]
+    task_key = (
+        f"drama_gen:{req.project_id}:{stable_tid}"
+        if stable_tid
+        else f"drama_gen:{req.project_id}:{secrets.token_hex(8)}"
+    )
     credit_uid = reserve_for_ai_task(request, task_key, f"剧情分镜生成:{project.name}")
 
     def _stream():
@@ -1171,6 +1197,7 @@ def generate_drama_stream_endpoint(req: DramaEpisodeGenerateRequest, request: Re
                 plan, warnings = parse_and_validate_drama_plan(raw_out)
                 md = render_drama_plan_markdown(plan, project.name, ep_lbl, warnings)
                 saved = _save_episode_version(project, req, plan, md)
+                saved["episode_file"] = saved.get("filename", "")
                 saved["warnings"] = warnings
                 settle_for_ai_task(credit_uid, task_key, f"剧情分镜生成完成:{project.name}")
                 settled = True
@@ -1224,20 +1251,154 @@ def export_drama_actor_xlsx_endpoint(req: DramaExportXlsxRequest) -> Response:
 
 @router.post("/api/drama/export-actor-pdf")
 def export_drama_actor_pdf_endpoint(req: DramaExportXlsxRequest) -> Response:
-    """直接导出演员走戏本 PDF 文件（.pdf），方便片场手机直读或打印。"""
+    """直接导出演员走戏本 PDF 文件（.pdf），支持按单角色过滤，方便片场手机直读或打印。"""
     try:
         plan = DramaStoryboardPlan.model_validate(req.plan)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"分镜数据格式有误: {exc}") from exc
 
-    pdf_bytes = render_actor_script_pdf(plan, req.project_name, req.episode_label)
-    safe_name = sanitize_filename(f"{req.project_name}_{req.episode_label}_{plan.episode_title}_演员走戏本")
+    pdf_bytes = render_actor_script_pdf(
+        plan,
+        req.project_name,
+        req.episode_label,
+        actor_name=req.actor_name,
+        version_label=req.version_label,
+    )
+    role_part = f"_{req.actor_name.strip()}" if (req.actor_name or "").strip() else ""
+    safe_name = sanitize_filename(
+        f"{req.project_name}_{req.episode_label}_{plan.episode_title}{role_part}_演员走戏本"
+    )
     encoded = urllib.parse.quote(f"{safe_name}.pdf")
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{encoded}"},
     )
+
+
+@router.get("/api/drama/progress/latest")
+def get_latest_shooting_progress_endpoint(request: Request) -> dict[str, Any]:
+    """获取当前登录用户最近一次拍摄的作品与分集进度。"""
+    from .auth import get_current_user_optional, get_user_store
+
+    user = get_current_user_optional(request)
+    if not user:
+        return {"progress": None}
+    prog = get_user_store().get_latest_shooting_progress(int(user["id"]))
+    return {"progress": prog}
+
+
+@router.get("/api/drama/projects/{project_id}/progress")
+def get_project_shooting_progress_endpoint(
+    project_id: str,
+    request: Request,
+    episode_file: str = "",
+) -> dict[str, Any]:
+    """获取指定项目（或指定分集）的拍摄进度。"""
+    from .auth import get_current_user_optional, get_user_store
+
+    _enforce_project_access(request, project_id)
+    user = get_current_user_optional(request)
+    if not user:
+        return {"progress": None, "items": []}
+    store = get_user_store()
+    uid = int(user["id"])
+    if episode_file.strip():
+        prog = store.get_shooting_progress(uid, project_id, Path(episode_file).name)
+        return {"progress": prog, "items": [prog] if prog else []}
+    items = store.list_project_shooting_progress(uid, project_id)
+    return {"progress": items[0] if items else None, "items": items}
+
+
+@router.put("/api/drama/projects/{project_id}/episodes/{episode_file}/progress")
+def save_shooting_progress_endpoint(
+    project_id: str,
+    episode_file: str,
+    req: ShootingProgressSaveRequest,
+    request: Request,
+) -> dict[str, Any]:
+    """保存逐镜拍摄进度到服务端，按用户与项目分集版本隔离。"""
+    from .auth import get_current_user_optional, get_user_store
+
+    _enforce_project_access(request, project_id)
+    safe_ep = Path(episode_file).name
+    if not safe_ep or safe_ep == "demo":
+        raise HTTPException(status_code=400, detail="无效的分集版本标识")
+    user = get_current_user_optional(request)
+    if not user:
+        return {
+            "ok": True,
+            "persisted": False,
+            "progress": {
+                "project_id": project_id,
+                "episode_file": safe_ep,
+                "done_shots": req.done_shots,
+                "retake_shots": req.retake_shots,
+                "current_shot_idx": req.current_shot_idx,
+                "view_mode": req.view_mode,
+            },
+        }
+    prog = get_user_store().save_shooting_progress(
+        user_id=int(user["id"]),
+        project_id=project_id,
+        episode_file=safe_ep,
+        done_shots=req.done_shots,
+        retake_shots=req.retake_shots,
+        current_shot_idx=req.current_shot_idx,
+        view_mode=req.view_mode,
+    )
+    return {"ok": True, "persisted": True, "progress": prog}
+
+
+@router.put("/api/drama/projects/{project_id}/episodes/{episode_file}/shots/{shot_id}")
+def update_single_shot_endpoint(
+    project_id: str,
+    episode_file: str,
+    shot_id: int,
+    req: SingleShotUpdateRequest,
+    request: Request,
+) -> dict[str, Any]:
+    """手动修改单个镜头参数（不调用 AI、不扣额度），同步更新总时长与分集文件。"""
+    _enforce_project_access(request, project_id)
+    target = _project_dir(project_id) / "episodes" / Path(episode_file).name
+    if not target.is_file():
+        raise HTTPException(status_code=404, detail="未找到对应分集版本")
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+        plan_dict = data.get("plan") or {}
+        shots = plan_dict.get("shots") or []
+        found = None
+        for s in shots:
+            if int(s.get("shot_id", -1)) == int(shot_id):
+                found = s
+                break
+        if found is None:
+            raise HTTPException(status_code=404, detail=f"未找到第 {shot_id} 镜")
+
+        updates = req.model_dump(exclude_none=True)
+        for k, v in updates.items():
+            found[k] = v
+
+        # 重新计算总时长并同步刷新 Markdown
+        total_sec = sum(float(s.get("estimated_duration_sec") or 0) for s in shots)
+        plan_dict["total_estimated_sec"] = round(total_sec, 1)
+        data["plan"] = plan_dict
+        data["updated_at"] = _now_str()
+
+        try:
+            validated_plan = DramaStoryboardPlan.model_validate(plan_dict)
+            project = _load_project(project_id)
+            ep_lbl = data.get("episode_label") or _episode_label(int(data.get("episode_number") or 1))
+            data["markdown"] = render_drama_plan_markdown(validated_plan, project.name, ep_lbl, [])
+        except Exception:
+            pass
+
+        target.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+        return {"ok": True, "shot": found, "plan": plan_dict, "filename": target.name}
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"保存单镜头修改失败: {exc}") from exc
 
 
 @router.post("/api/drama/export-actor-html")

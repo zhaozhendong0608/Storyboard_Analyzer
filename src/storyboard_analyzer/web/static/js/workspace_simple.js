@@ -9,15 +9,20 @@
     projects: [],
     activeProject: null,
     activeEpisode: null,
+    activeEpisodeList: [],
     activeShotIdx: 0,
     shotTab: "one", // one | list | actor
     actorFilter: "",
+    editingShotId: null,
+    afterGenTab: "one",
     demoShotIdx: 0,
     demoPlaying: false,
     demoTimer: null,
     generating: false,
+    genStatus: "idle", // idle | running | success | error | aborted | incomplete
     abortCtrl: null,
     lastError: "",
+    pendingClientTaskId: "",
     // 草稿与重试复用状态（防止失败重试产生孤立空项目）
     scriptDraft: {
       text: "",
@@ -32,10 +37,53 @@
       prompt: "",
       genre: "剧情短片",
       result: "",
+      incomplete: false,
     },
+    // 本地视频观察笔记状态（按视频指纹隔离）
+    videoKey: "default",
+    videoName: "",
+    videoObjectUrl: "",
     videoNotes: [],
     worksQuery: "",
+    worksComposing: false,
+    // 当前分集的内存进度缓存（服务端 + localStorage 双写）
+    progressCache: {},
   };
+
+  // 专业景别缩写 -> 普通创作者易懂的中文名称
+  const SHOT_SIZE_CN = {
+    ECU: "大特写（只拍眼神/手部细节）",
+    CU: "特写（拍头部与表情）",
+    MCU: "近景（胸部以上）",
+    MS: "中景（腰部以上）",
+    MLS: "中全景（膝盖以上）",
+    LS: "全景（拍到全身与环境）",
+    WS: "远景（交代大环境）",
+    EWS: "大远景（宽阔环境）",
+    OTS: "过肩镜头（从对面肩膀后拍）",
+    POV: "第一人称主观视角",
+    INSERT: "细节插入镜头",
+  };
+
+  function formatShotSizeCn(raw) {
+    const code = String(raw || "MS").trim().toUpperCase();
+    return SHOT_SIZE_CN[code] || String(raw || "中景（腰部以上）");
+  }
+
+  function formatTimecode(sec) {
+    const s = Math.max(0, Math.floor(Number(sec) || 0));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+  }
+
+  function parseEpisodeLabel(ep) {
+    if (ep && ep.episode_label) return ep.episode_label;
+    const fname = String((ep && (ep.episode_file || ep.filename)) || "");
+    const m = fname.match(/ep(\d+)/i);
+    if (m) return `EP${String(Number(m[1])).padStart(2, "0")}`;
+    return "EP01";
+  }
 
   // 官方公开示例《CC 的店》（仅作示例展示，不伪造个人历史、不扣次）
   const OFFICIAL_DEMO = {
@@ -107,14 +155,35 @@
     }, 2800);
   }
 
+  function currentUidKey() {
+    return SW.user ? String(SW.user.id) : "anon";
+  }
+
   function draftStorageKey() {
-    const uid = SW.user ? SW.user.id : "anon";
-    return `fm_simple_draft_v1_${uid}`;
+    return `fm_simple_draft_v2_${currentUidKey()}`;
+  }
+
+  function ideaDraftStorageKey() {
+    return `fm_simple_idea_v2_${currentUidKey()}`;
+  }
+
+  function lastShotStorageKey() {
+    return `fm_simple_last_shot_v1_${currentUidKey()}`;
+  }
+
+  function videoNotesStorageKey(videoKey) {
+    return `fm_simple_vnotes_v1_${currentUidKey()}_${videoKey || "default"}`;
   }
 
   function progressStorageKey(projectId, epFile) {
-    const uid = SW.user ? SW.user.id : "anon";
-    return `fm_simple_prog_v1_${uid}_${projectId}_${epFile || "demo"}`;
+    const safePid = String(projectId || "").trim();
+    const safeEp = String(epFile || "").trim();
+    if (!safePid || !safeEp) return "";
+    return `fm_simple_prog_v2_${currentUidKey()}_${safePid}_${safeEp}`;
+  }
+
+  function legacyProgressStorageKey(projectId, epFile) {
+    return `fm_simple_prog_v1_${currentUidKey()}_${projectId}_${epFile || "demo"}`;
   }
 
   function loadLocalDraft() {
@@ -126,77 +195,227 @@
           SW.scriptDraft = { ...SW.scriptDraft, ...parsed };
         }
       }
+      const rawIdea = localStorage.getItem(ideaDraftStorageKey());
+      if (rawIdea) {
+        const parsedIdea = JSON.parse(rawIdea);
+        if (parsedIdea && typeof parsedIdea === "object") {
+          SW.ideaDraft = { ...SW.ideaDraft, ...parsedIdea };
+        }
+      }
     } catch (_) {}
   }
 
   function saveLocalDraft() {
     try {
       localStorage.setItem(draftStorageKey(), JSON.stringify(SW.scriptDraft));
-    } catch (_) {}
-  }
-
-  function getShotDoneMap(projectId, epFile) {
-    try {
-      return JSON.parse(localStorage.getItem(progressStorageKey(projectId, epFile)) || "{}");
     } catch (_) {
-      return {};
+      toast("草稿本地暂存失败，请检查浏览器存储空间");
     }
   }
 
-  function setShotDone(projectId, epFile, shotId, done) {
-    const map = getShotDoneMap(projectId, epFile);
-    if (done) map[String(shotId)] = true;
-    else delete map[String(shotId)];
+  function saveIdeaDraft() {
     try {
-      localStorage.setItem(progressStorageKey(projectId, epFile), JSON.stringify(map));
+      localStorage.setItem(ideaDraftStorageKey(), JSON.stringify(SW.ideaDraft));
+    } catch (_) {
+      toast("灵感草稿本地暂存失败，请检查浏览器存储空间");
+    }
+  }
+
+  function loadVideoNotes(videoKey) {
+    try {
+      const raw = localStorage.getItem(videoNotesStorageKey(videoKey));
+      const arr = raw ? JSON.parse(raw) : [];
+      SW.videoNotes = Array.isArray(arr) ? arr : [];
+    } catch (_) {
+      SW.videoNotes = [];
+    }
+  }
+
+  function saveVideoNotes() {
+    try {
+      localStorage.setItem(videoNotesStorageKey(SW.videoKey), JSON.stringify(SW.videoNotes));
+    } catch (_) {
+      toast("视频观察笔记保存失败");
+    }
+  }
+
+  function getProgressState(projectId, epFile) {
+    const key = progressStorageKey(projectId, epFile);
+    if (!key) return { done_shots: {}, retake_shots: {}, current_shot_idx: 0, view_mode: "one" };
+    if (SW.progressCache[key]) return SW.progressCache[key];
+    try {
+      const raw = localStorage.getItem(key);
+      if (raw) {
+        const p = JSON.parse(raw);
+        if (p && typeof p === "object") {
+          const st = {
+            done_shots: p.done_shots || {},
+            retake_shots: p.retake_shots || {},
+            current_shot_idx: Number(p.current_shot_idx || 0),
+            view_mode: p.view_mode || "one",
+          };
+          SW.progressCache[key] = st;
+          return st;
+        }
+      }
+      // 兼容旧版 v1 本地进度格式
+      const legacy = localStorage.getItem(legacyProgressStorageKey(projectId, epFile));
+      if (legacy) {
+        const lm = JSON.parse(legacy);
+        if (lm && typeof lm === "object") {
+          const st = { done_shots: lm, retake_shots: {}, current_shot_idx: 0, view_mode: "one" };
+          SW.progressCache[key] = st;
+          return st;
+        }
+      }
     } catch (_) {}
+    return { done_shots: {}, retake_shots: {}, current_shot_idx: 0, view_mode: "one" };
+  }
+
+  function saveProgressState(projectId, epFile, state, syncServer = true) {
+    const key = progressStorageKey(projectId, epFile);
+    if (!key) return;
+    const clean = {
+      done_shots: state.done_shots || {},
+      retake_shots: state.retake_shots || {},
+      current_shot_idx: Math.max(0, Number(state.current_shot_idx || 0)),
+      view_mode: state.view_mode || "one",
+    };
+    SW.progressCache[key] = clean;
+    try {
+      localStorage.setItem(key, JSON.stringify(clean));
+      if (projectId !== "official_demo") {
+        localStorage.setItem(
+          lastShotStorageKey(),
+          JSON.stringify({ project_id: projectId, episode_file: epFile, tab: clean.view_mode })
+        );
+      }
+    } catch (_) {}
+
+    if (syncServer && projectId && epFile && projectId !== "official_demo" && epFile !== "cc_demo") {
+      fetch(`/api/drama/projects/${encodeURIComponent(projectId)}/episodes/${encodeURIComponent(epFile)}/progress`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(clean),
+      }).catch(() => {});
+    }
   }
 
   function getQuotaSummary() {
-    if (!SW.user) return { label: "未登录", remaining: null, isUnlimited: false, canGenerate: false };
-    if (SW.user.role === "admin") {
-      return { label: "管理员 · 无限额度", remaining: 999999, isUnlimited: true, canGenerate: true };
-    }
+    if (!SW.user) return { label: "未登录", remaining: null, isUnlimited: false, isVip: false, canGenerate: false };
     const ent = SW.user.entitlement || {};
-    if (ent.is_vip) {
-      const rem = Number(ent.vip_daily_remaining ?? 0);
-      return { label: `VIP 今日剩余 ${rem} 次`, remaining: rem, isUnlimited: false, canGenerate: rem > 0 };
+    if (SW.user.role === "admin" || ent.is_unlimited) {
+      return { label: "管理员 · 无限额度", remaining: 999999, isUnlimited: true, isVip: false, canGenerate: true };
+    }
+    if (ent.is_paid_vip) {
+      const until = ent.vip_until ? `（至 ${ent.vip_until}）` : "";
+      return { label: `付费 VIP${until}`, remaining: 999999, isUnlimited: true, isVip: true, canGenerate: true };
+    }
+    if (ent.is_gift_vip) {
+      const until = ent.vip_until ? `（至 ${ent.vip_until}）` : "";
+      return { label: `体验 VIP${until}`, remaining: 999999, isUnlimited: true, isVip: true, canGenerate: true };
     }
     const rem = Number(ent.free_remaining ?? 0);
-    return { label: `免费剩余 ${rem} 次`, remaining: rem, isUnlimited: false, canGenerate: rem > 0 };
+    return { label: `免费剩余 ${rem} 次`, remaining: rem, isUnlimited: false, isVip: false, canGenerate: rem > 0 };
   }
 
-  // 解析旧链接片段（#step-1 / #step-6?subtab=...）与简约路由
-  function resolveInitialRoute() {
-    const hash = (window.location.hash || "").replace(/^#/, "");
+  // 解析旧链接片段（#step-1 / #step-6?subtab=...）与简约路由（含 #shot?project=...&ep=... 刷新恢复）
+  async function resolveInitialRoute() {
+    const rawHash = (window.location.hash || "").replace(/^#/, "");
+    const [hashBase, hashQuery] = rawHash.split("?");
+    const hashParams = new URLSearchParams(hashQuery || "");
     const params = new URLSearchParams(window.location.search);
     if (params.get("sample") === "cc") {
       openOfficialDemo();
       return true;
     }
-    if (!hash) {
+    if (!hashBase) {
       SW.view = "home";
       return false;
     }
-    if (hash.startsWith("step-1")) {
+    if (hashBase.startsWith("step-1")) {
       SW.view = "video";
-    } else if (hash.startsWith("step-6")) {
-      if (hash.includes("subtab=writer")) SW.view = "idea";
-      else if (hash.includes("view=actor") || hash.includes("subtab=result")) SW.view = "actor";
+    } else if (hashBase.startsWith("step-6")) {
+      if (rawHash.includes("subtab=writer")) SW.view = "idea";
+      else if (rawHash.includes("view=actor") || rawHash.includes("subtab=result")) SW.view = "actor";
       else SW.view = "script";
-    } else if (["home", "script", "idea", "actor", "video", "works", "shot"].includes(hash)) {
-      SW.view = hash;
+    } else if (hashBase === "shot") {
+      const pid = hashParams.get("project") || "";
+      const epFile = hashParams.get("ep") || "";
+      const tab = hashParams.get("tab") || "one";
+      if (pid === "official_demo") {
+        openOfficialDemo(tab);
+        return true;
+      }
+      if (pid) {
+        const ok = await openProjectEpisode(pid, epFile, tab, false);
+        if (ok) return true;
+      }
+      // 刷新 #shot 但无参数时，优先从服务端或本地恢复最近拍摄的作品
+      const restored = await tryRestoreLastShot();
+      if (restored) return true;
+      SW.view = "works";
+    } else if (["home", "script", "idea", "actor", "video", "works"].includes(hashBase)) {
+      SW.view = hashBase;
     } else {
       SW.view = "home";
     }
     return false;
   }
 
+  async function tryRestoreLastShot() {
+    try {
+      if (SW.user) {
+        const res = await fetch("/api/drama/progress/latest");
+        if (res.ok) {
+          const data = await res.json();
+          if (data.progress && data.progress.project_id) {
+            return await openProjectEpisode(
+              data.progress.project_id,
+              data.progress.episode_file,
+              data.progress.view_mode || "one",
+              false
+            );
+          }
+        }
+      }
+    } catch (_) {}
+    try {
+      const raw = localStorage.getItem(lastShotStorageKey());
+      if (raw) {
+        const last = JSON.parse(raw);
+        if (last && last.project_id) {
+          return await openProjectEpisode(last.project_id, last.episode_file || "", last.tab || "one", false);
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function updateShotHashUrl() {
+    if (SW.view !== "shot" || !SW.activeEpisode) return;
+    const pid = SW.activeEpisode.project_id || "";
+    const ep = SW.activeEpisode.episode_file || "";
+    const tab = SW.shotTab || "one";
+    try {
+      history.replaceState(
+        {},
+        "",
+        `/workspace/simple#shot?project=${encodeURIComponent(pid)}&ep=${encodeURIComponent(ep)}&tab=${encodeURIComponent(tab)}`
+      );
+    } catch (_) {}
+  }
+
   function go(viewName) {
     SW.view = viewName;
     SW.lastError = "";
+    SW.editingShotId = null;
     try {
-      history.replaceState({}, "", `/workspace/simple#${viewName}`);
+      if (viewName === "shot" && SW.activeEpisode) {
+        updateShotHashUrl();
+      } else {
+        history.replaceState({}, "", `/workspace/simple#${viewName}`);
+      }
     } catch (_) {}
     renderAll();
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -538,8 +757,10 @@
           <p class="muted" style="margin:4px 0 0;">生成后可自由修改，确认满意再一键带入「我有文案」拆解分镜。</p>
         </div>
         ${
-          SW.user && !quota.isUnlimited && quota.remaining === 1
-            ? `<div class="sw-notice">提示：你当前只剩 <strong>1 次</strong>额度，建议优先直接去「我有文案」生成拍摄清单；你也可以继续写剧本草稿。</div>`
+          SW.user && !quota.isUnlimited && quota.remaining === 0
+            ? `<div class="sw-notice err">当前剩余额度为 0 次，无法发起新生成；你的灵感与草稿已自动保存，可继续编辑或查看历史作品。</div>`
+            : SW.user && !quota.isUnlimited && quota.remaining === 1
+            ? `<div class="sw-notice">提示：你当前只剩 <strong>1 次</strong>额度，写剧本和生成分镜会分别消耗 1 次。如果你已有文案，建议直接去「我有文案」生成分镜。</div>`
             : ""
         }
         ${SW.lastError ? `<div class="sw-notice err">${esc(SW.lastError)}</div>` : ""}
@@ -556,26 +777,33 @@
         </div>
         <div>
           <label class="sw-label" for="swIdeaPrompt">一句话灵感 *</label>
-          <textarea id="swIdeaPrompt" class="sw-textarea" style="min-height:110px;" placeholder="例如：深夜便利店打烊前，前任来买一杯热美式，两人谁也没提三年前的分手……" oninput="SWApp.ideaDraft.prompt=this.value">${esc(d.prompt)}</textarea>
+          <textarea id="swIdeaPrompt" class="sw-textarea" style="min-height:110px;" placeholder="例如：深夜便利店打烊前，前任来买一杯热美式，两人谁也没提三年前的分手……" oninput="SWApp.onIdeaPromptInput(this.value)">${esc(d.prompt)}</textarea>
         </div>
         <div class="row">
           ${
             SW.generating
               ? `<button class="sw-btn danger" onclick="SWApp.stopGeneration()">停止生成</button>`
-              : `<button class="sw-btn main" onclick="SWApp.generateIdeaDraft()">生成可拍剧本草稿${SW.user && !quota.isUnlimited ? "（消耗 1 次）" : ""}</button>`
+              : `<button class="sw-btn main" onclick="SWApp.generateIdeaDraft()" ${
+                  SW.user && !quota.canGenerate ? "disabled" : ""
+                }>生成可拍剧本草稿${SW.user && !quota.isUnlimited ? "（消耗 1 次）" : ""}</button>`
           }
         </div>
         ${
           d.result
             ? `<div class="stack" style="border-top:1px solid var(--line); padding-top:16px;">
+                ${
+                  d.incomplete
+                    ? `<div class="sw-notice err">⚠️ 上次生成未正常完成（连接中断或已停止），以下为已保留的部分草稿，请核对补充或重新生成。</div>`
+                    : ""
+                }
                 <div class="spread">
-                  <label class="sw-label" style="margin:0;">生成的剧本草稿（可直接编辑）</label>
+                  <label class="sw-label" style="margin:0;">生成的剧本草稿（可直接编辑，自动暂存）</label>
                   <div class="row">
-                    <button class="sw-btn sm" onclick="SWApp.copyText(SWApp.ideaDraft.result)">复制草稿</button>
+                    <button class="sw-btn sm" onclick="SWApp.copyText(SWApp.getIdeaResult())">复制草稿</button>
                     <button class="sw-btn main sm" onclick="SWApp.sendIdeaToScript()">用这段做分镜（不扣次带入）→</button>
                   </div>
                 </div>
-                <textarea class="sw-textarea" rows="8" oninput="SWApp.ideaDraft.result=this.value">${esc(d.result)}</textarea>
+                <textarea class="sw-textarea" rows="8" oninput="SWApp.onIdeaResultInput(this.value)">${esc(d.result)}</textarea>
               </div>`
             : ""
         }
@@ -608,7 +836,40 @@
         }
         <div class="row">
           <button class="sw-btn" onclick="SWApp.openOfficialDemo('actor')">查看《CC 的店》演员台本示例</button>
-          <button class="sw-btn main" onclick="SWApp.go('script')">粘贴剧本生成分镜与台本</button>
+          <button class="sw-btn main" onclick="SWApp.goScriptForActor()">粘贴剧本生成分镜与台本</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function renderVideoNotesHtml() {
+    if (!SW.videoNotes.length) {
+      return `<p class="muted">暂无观察笔记。记下的思路可一键带入文案创作，点击时间码可跳转视频位置。</p>`;
+    }
+    return `
+      <div class="stack" style="gap:8px;">
+        ${SW.videoNotes
+          .map(
+            (n, i) => `
+          <div class="spread" style="padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:var(--soft); gap:8px;">
+            <div class="grow" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              ${
+                n.timeSec !== null && n.timeSec !== undefined
+                  ? `<button type="button" class="sw-btn sm" onclick="SWApp.seekVideoTo(${Number(n.timeSec)})" title="点击跳转到该时间点">⏱ ${esc(formatTimecode(n.timeSec))}</button>`
+                  : ""
+              }
+              <span>${esc(typeof n === "string" ? n : n.text)}</span>
+            </div>
+            <div class="row" style="gap:6px;">
+              <button type="button" class="sw-btn sm" onclick="SWApp.editVideoNote(${i})">编辑</button>
+              <button type="button" class="sw-btn sm" onclick="SWApp.removeVideoNote(${i})">删除</button>
+            </div>
+          </div>`
+          )
+          .join("")}
+        <div class="row">
+          <button type="button" class="sw-btn sm" onclick="SWApp.copyVideoNotes()">复制全部笔记</button>
+          <button type="button" class="sw-btn main sm" onclick="SWApp.sendNotesToScript()">把笔记带入文案创作 →</button>
         </div>
       </div>
     `;
@@ -618,91 +879,78 @@
     return `
       <div class="row" style="margin-bottom:14px;">
         <button class="sw-btn sm" onclick="SWApp.go('home')">← 返回工作台</button>
-        <span class="muted">拆解参考视频与记录镜头笔记</span>
+        <span class="muted">参考视频本地预览与镜头观察笔记</span>
       </div>
       <div class="sw-card stack">
-        <h2 style="margin:0; font-size:24px;">拆解参考视频</h2>
+        <h2 style="margin:0; font-size:24px;">参考视频本地预览与观察笔记</h2>
         <div class="sw-notice">
           ${
             SW.deployMode === "public"
-              ? "公网说明：若使用在线拆解上传，视频文件会上传至部署服务器进行切镜与拼图处理；你也可以先在下方本地预览视频并记录自己的镜头观察笔记（纯浏览器本地预览，不上传服务器）。"
-              : "当前为本地单机模式：视频在本机预处理。你可在此本地预览并记录镜头笔记，或切换专业版使用完整切镜拼图流程。"
+              ? "说明：当前简约版支持纯浏览器本地预览视频与记录带时间码的镜头观察笔记（视频不上传服务器，按视频文件自动隔离保存笔记）。"
+              : "说明：当前简约版支持本地即时预览与时间码笔记；如需完整自动切镜与 3x3 拼图拆解，可切换至专业工作台使用。"
           }
         </div>
         <div>
           <label class="sw-label" for="swLocalVideoFile">选择参考视频（本地浏览器即时预览）</label>
           <input id="swLocalVideoFile" type="file" accept="video/mp4,video/quicktime,video/webm,video/x-matroska" class="sw-input" onchange="SWApp.onLocalVideoSelected(this)" />
+          ${SW.videoName ? `<div class="micro" style="margin-top:6px;">当前视频：${esc(SW.videoName)}</div>` : ""}
         </div>
-        <video id="swVideoPreview" controls style="display:none; width:100%; max-height:360px; border-radius:12px; background:#141715;"></video>
+        <video id="swVideoPreview" controls style="${SW.videoObjectUrl ? "display:block;" : "display:none;"} width:100%; max-height:360px; border-radius:12px; background:#141715;" ${SW.videoObjectUrl ? `src="${esc(SW.videoObjectUrl)}"` : ""}></video>
         <div class="row">
-          <input id="swVideoNoteInput" class="sw-input grow" placeholder="记一条镜头观察（例如：00:08 推近特写配合音效转场）" />
-          <button class="sw-btn main sm" onclick="SWApp.addVideoNote()">记一条笔记</button>
+          <input id="swVideoNoteInput" class="sw-input grow" placeholder="记一条镜头观察（自动附带当前播放时间码，如：推近特写配合音效转场）" onkeydown="if(event.key==='Enter'){event.preventDefault();SWApp.addVideoNote();}" />
+          <button type="button" class="sw-btn main sm" onclick="SWApp.addVideoNote()">记一条笔记</button>
         </div>
-        ${
-          SW.videoNotes.length
-            ? `<div class="stack" style="gap:8px;">
-                ${SW.videoNotes
-                  .map(
-                    (n, i) => `
-                  <div class="spread" style="padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:var(--soft);">
-                    <span>${esc(n)}</span>
-                    <button class="sw-btn sm" onclick="SWApp.removeVideoNote(${i})">删除</button>
-                  </div>`
-                  )
-                  .join("")}
-                <div class="row">
-                  <button class="sw-btn sm" onclick="SWApp.copyText(SWApp.videoNotes.join('\\n'))">复制全部笔记</button>
-                  <button class="sw-btn main sm" onclick="SWApp.sendNotesToScript()">把笔记带入文案创作 →</button>
-                </div>
-              </div>`
-            : `<p class="muted">暂无观察笔记。记下的思路可一键带入文案创作。</p>`
-        }
+        <div id="swVideoNotesArea">${renderVideoNotesHtml()}</div>
       </div>
     `;
   }
 
-  function renderWorksView() {
+  function renderWorksGridHtml() {
     const q = (SW.worksQuery || "").trim().toLowerCase();
     const filtered = SW.projects.filter(
       (p) => !q || (p.name || "").toLowerCase().includes(q) || (p.logline || "").toLowerCase().includes(q)
     );
+    if (filtered.length) {
+      return `<div class="sw-grid">${filtered
+        .map(
+          (p) => `
+        <div class="sw-card" style="padding:18px; display:flex; flex-direction:column; gap:10px;">
+          <div class="spread">
+            <strong style="font-size:16.5px;">${esc(p.name)}</strong>
+            <span class="micro">${p.episode_count || 0} 集</span>
+          </div>
+          <p class="muted" style="margin:0;">${esc(p.logline || p.recurring_locations || "暂无简介")}</p>
+          <div class="row" style="margin-top:auto;">
+            <button class="sw-btn main sm" onclick="SWApp.openProjectLatest('${esc(p.project_id)}')">继续拍摄</button>
+            <button class="sw-btn sm" onclick="SWApp.openProjectActor('${esc(p.project_id)}')">演员台本</button>
+            <button class="sw-btn danger sm" onclick="SWApp.deleteProject('${esc(p.project_id)}', '${esc(p.name)}')">删除</button>
+          </div>
+        </div>`
+        )
+        .join("")}</div>`;
+    }
+    return `<div class="sw-card" style="text-align:center; padding:36px 20px;">
+        <h3>${q ? "没有找到匹配的作品" : "还没有个人作品"}</h3>
+        <p class="muted">${q ? "换个关键词或重置筛选试试" : "粘贴一句文案，60 秒内生成你的第一份逐镜拍摄清单"}</p>
+        <div class="row" style="justify-content:center; margin-top:14px;">
+          ${q ? `<button class="sw-btn" onclick="SWApp.resetWorksSearch()">重置筛选</button>` : `<button class="sw-btn" onclick="SWApp.openOfficialDemo()">看《CC 的店》示例</button>`}
+          <button class="sw-btn main" onclick="SWApp.go('script')">立即创作</button>
+        </div>
+      </div>`;
+  }
+
+  function renderWorksView() {
+    const q = (SW.worksQuery || "").trim();
     return `
       <div class="spread" style="margin-bottom:16px;">
         <h2 style="margin:0; font-size:26px;">我的作品</h2>
         <button class="sw-btn main sm" onclick="SWApp.go('script')">+ 新建拍摄清单</button>
       </div>
       <div class="row" style="margin-bottom:16px;">
-        <input class="sw-input grow" value="${esc(SW.worksQuery)}" placeholder="搜索作品标题或简介..." oninput="SWApp.onWorksSearch(this.value)" />
-        ${q ? `<button class="sw-btn sm" onclick="SWApp.onWorksSearch('')">重置筛选</button>` : ""}
+        <input id="swWorksSearchInput" class="sw-input grow" value="${esc(SW.worksQuery)}" placeholder="搜索作品标题或简介..." oncompositionstart="SWApp.onWorksCompStart()" oncompositionend="SWApp.onWorksCompEnd(this.value)" oninput="SWApp.onWorksSearch(this.value)" />
+        <button id="swWorksResetBtn" class="sw-btn sm" style="${q ? "" : "display:none;"}" onclick="SWApp.resetWorksSearch()">重置筛选</button>
       </div>
-      ${
-        filtered.length
-          ? `<div class="sw-grid">${filtered
-              .map(
-                (p) => `
-              <div class="sw-card" style="padding:18px; display:flex; flex-direction:column; gap:10px;">
-                <div class="spread">
-                  <strong style="font-size:16.5px;">${esc(p.name)}</strong>
-                  <span class="micro">${p.episode_count || 0} 集</span>
-                </div>
-                <p class="muted" style="margin:0;">${esc(p.logline || p.recurring_locations || "暂无简介")}</p>
-                <div class="row" style="margin-top:auto;">
-                  <button class="sw-btn main sm" onclick="SWApp.openProjectLatest('${esc(p.project_id)}')">继续拍摄</button>
-                  <button class="sw-btn sm" onclick="SWApp.openProjectActor('${esc(p.project_id)}')">演员台本</button>
-                  <button class="sw-btn danger sm" onclick="SWApp.deleteProject('${esc(p.project_id)}', '${esc(p.name)}')">删除</button>
-                </div>
-              </div>`
-              )
-              .join("")}</div>`
-          : `<div class="sw-card" style="text-align:center; padding:36px 20px;">
-              <h3>${q ? "没有找到匹配的作品" : "还没有个人作品"}</h3>
-              <p class="muted">${q ? "换个关键词或重置筛选试试" : "粘贴一句文案，60 秒内生成你的第一份逐镜拍摄清单"}</p>
-              <div class="row" style="justify-content:center; margin-top:14px;">
-                ${q ? `<button class="sw-btn" onclick="SWApp.onWorksSearch('')">重置筛选</button>` : `<button class="sw-btn" onclick="SWApp.openOfficialDemo()">看《CC 的店》示例</button>`}
-                <button class="sw-btn main" onclick="SWApp.go('script')">立即创作</button>
-              </div>
-            </div>`
-      }
+      <div id="swWorksResultArea">${renderWorksGridHtml()}</div>
     `;
   }
 
@@ -710,32 +958,117 @@
     const ep = SW.activeEpisode;
     const shots = (ep && ep.plan && Array.isArray(ep.plan.shots)) ? ep.plan.shots : [];
     if (!shots.length) {
-      return `<div class="sw-card"><p class="muted">当前作品暂无分镜数据。</p><button class="sw-btn main" onclick="SWApp.go('home')">返回工作台</button></div>`;
+      return `<div class="sw-card"><p class="muted">当前作品暂无分镜数据。</p><button class="sw-btn main" onclick="SWApp.go('works')">前往我的作品</button></div>`;
     }
     const isDemo = Boolean(ep.isDemo);
-    const pid = ep.project_id || "demo";
-    const epFile = ep.episode_file || "demo";
-    const doneMap = getShotDoneMap(pid, epFile);
+    const pid = ep.project_id || "";
+    const epFile = ep.episode_file || "";
+    const prog = getProgressState(pid, epFile);
+    const doneMap = prog.done_shots || {};
+    const retakeMap = prog.retake_shots || {};
     const doneCount = shots.filter((s) => doneMap[String(s.shot_id)]).length;
+    const retakeCount = shots.filter((s) => retakeMap[String(s.shot_id)]).length;
+    const allDone = doneCount === shots.length && shots.length > 0;
+    const totalSec = shots.reduce((acc, s) => acc + (Number(s.estimated_duration_sec) || 0), 0);
 
     const idx = Math.max(0, Math.min(shots.length - 1, SW.activeShotIdx));
     const cur = shots[idx];
     const isCurDone = Boolean(doneMap[String(cur.shot_id)]);
+    const isCurRetake = Boolean(retakeMap[String(cur.shot_id)]);
+    const isEditing = SW.editingShotId !== null && Number(SW.editingShotId) === Number(cur.shot_id);
 
     const speakers = [...new Set(shots.map((s) => (s.speaker || "").trim()).filter((x) => x && x !== "无台词"))];
 
+    const epSelectorHtml =
+      !isDemo && SW.activeEpisodeList.length > 1
+        ? `<select class="sw-input" style="width:auto; min-width:150px; padding:6px 10px; font-size:13px;" onchange="SWApp.switchEpisode(this.value)" title="切换分集或历史版本">
+            ${SW.activeEpisodeList
+              .map((item) => {
+                const fn = item.filename || "";
+                const lbl = `${item.episode_label || parseEpisodeLabel(item)} · ${item.episode_title || fn}`;
+                return `<option value="${esc(fn)}" ${fn === epFile ? "selected" : ""}>${esc(lbl)}</option>`;
+              })
+              .join("")}
+          </select>`
+        : "";
+
     let bodyHtml = "";
     if (SW.shotTab === "one") {
-      bodyHtml = `
-        <div class="sw-shot-stage stack">
-          <div class="sw-shot-visual">
+      const doneBannerHtml = allDone
+        ? `<div class="sw-card" style="background:linear-gradient(135deg, #f0fdf4, #ecfeff); border-color:#86efac;">
+            <div class="spread" style="flex-wrap:wrap; gap:10px;">
+              <div>
+                <h3 style="margin:0 0 4px; color:#166534;">🎉 全部 ${shots.length} 个镜头已拍完！</h3>
+                <div class="muted">预计成片总时长约 ${Math.round(totalSec)} 秒${retakeCount ? ` · 其中 ${retakeCount} 镜标记了需重拍` : " · 无待重拍镜头"}</div>
+              </div>
+              <div class="row">
+                ${!isDemo ? `<button class="sw-btn sm" onclick="SWApp.exportActorPdf(false)">导出演员台本</button>` : ""}
+                ${!isDemo ? `<button class="sw-btn main sm" onclick="SWApp.exportDirectorXlsx()">导出完整分镜 Excel</button>` : ""}
+              </div>
+            </div>
+          </div>`
+        : "";
+
+      const editFormHtml = isEditing
+        ? `<div class="sw-card stack" style="border-color:var(--accent, #ef582e); background:var(--soft);">
             <div class="spread">
-              <span style="font-size:12.5px; padding:3px 10px; border-radius:999px; background:rgba(0,0,0,0.45);">第 ${idx + 1} / ${shots.length} 镜 · ${esc(cur.shot_size || "MS")}</span>
-              <span class="num" style="font-size:13px;">预计 ${cur.estimated_duration_sec || 3} 秒</span>
+              <strong>编辑第 ${cur.shot_id} 镜（不消耗额度，实时同步分镜与演员台本）</strong>
+              <button class="sw-btn sm" onclick="SWApp.cancelEditShot()">取消</button>
+            </div>
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:10px;">
+              <div>
+                <label class="sw-label">预计秒数</label>
+                <input id="swEditDur" class="sw-input" type="number" min="1" max="300" step="0.5" value="${Number(cur.estimated_duration_sec || 3)}" />
+              </div>
+              <div>
+                <label class="sw-label">角色名</label>
+                <input id="swEditSpeaker" class="sw-input" value="${esc(cur.speaker || "")}" placeholder="如：店主 / 小明" />
+              </div>
+              <div>
+                <label class="sw-label">景别</label>
+                <input id="swEditSize" class="sw-input" value="${esc(cur.shot_size || "MS")}" placeholder="如：CU / MS / WS" />
+              </div>
             </div>
             <div>
-              <div style="font-size:13px; color:#ffb499; font-weight:650; margin-bottom:4px;">📷 机位与拍法</div>
-              <div style="font-size:17px; font-weight:750;">${esc(cur.camera_angle_and_movement || "平拍固定")}</div>
+              <label class="sw-label">手机摆放位置与机位拍法</label>
+              <input id="swEditCam" class="sw-input" value="${esc(cur.camera_angle_and_movement || "")}" />
+            </div>
+            <div>
+              <label class="sw-label">人物站位与画面动作</label>
+              <textarea id="swEditVisual" class="sw-textarea" rows="2">${esc(cur.visual_and_acting || "")}</textarea>
+            </div>
+            <div>
+              <label class="sw-label">当前镜头台词</label>
+              <textarea id="swEditDialogue" class="sw-textarea" rows="2">${esc(cur.dialogue || "")}</textarea>
+            </div>
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px;">
+              <div>
+                <label class="sw-label">人物表演与注意事项</label>
+                <input id="swEditCue" class="sw-input" value="${esc(cur.acting_cue || "")}" />
+              </div>
+              <div>
+                <label class="sw-label">保留什么声音</label>
+                <input id="swEditAudio" class="sw-input" value="${esc(cur.audio_and_rhythm || "")}" />
+              </div>
+            </div>
+            <div class="row" style="justify-content:flex-end;">
+              <button class="sw-btn sm" onclick="SWApp.cancelEditShot()">取消</button>
+              <button class="sw-btn main sm" onclick="SWApp.saveShotEdit(${cur.shot_id})">保存本镜修改</button>
+            </div>
+          </div>`
+        : "";
+
+      bodyHtml = `
+        ${doneBannerHtml}
+        <div class="sw-shot-stage stack">
+          <div class="sw-shot-visual">
+            <div class="spread" style="gap:8px; flex-wrap:wrap;">
+              <span style="font-size:12.5px; padding:3px 10px; border-radius:999px; background:rgba(0,0,0,0.45);">第 ${idx + 1} / ${shots.length} 镜 · ${esc(formatShotSizeCn(cur.shot_size))}</span>
+              <span class="num" style="font-size:13px;">预计 ${cur.estimated_duration_sec || 3} 秒${isCurRetake ? " · ⚠️ 待重拍" : ""}</span>
+            </div>
+            <div>
+              <div style="font-size:13px; color:#ffb499; font-weight:650; margin-bottom:4px;">📱 手机摆放位置 / 距离与高度</div>
+              <div style="font-size:17px; font-weight:750; line-height:1.45;">${esc(cur.camera_angle_and_movement || "手机平拍齐眼高度，三脚架固定，距人物约 1.2 米")}</div>
             </div>
           </div>
 
@@ -743,33 +1076,38 @@
             ${shots
               .map((s, i) => {
                 const d = doneMap[String(s.shot_id)];
-                return `<button class="sw-shot-thumb ${i === idx ? "on" : ""} ${d ? "done" : ""}" onclick="SWApp.jumpShot(${i})">${d ? "✓ " : ""}第${s.shot_id}镜</button>`;
+                const r = retakeMap[String(s.shot_id)];
+                return `<button class="sw-shot-thumb ${i === idx ? "on" : ""} ${d ? "done" : ""}" onclick="SWApp.jumpShot(${i})">${d ? "✓ " : r ? "↻ " : ""}第${s.shot_id}镜</button>`;
               })
               .join("")}
           </div>
 
+          ${editFormHtml}
+
           <div class="stack" style="gap:12px;">
             <div style="padding:14px; border-radius:12px; background:var(--soft);">
-              <div class="micro" style="font-weight:700; color:var(--deep); margin-bottom:4px;">🎬 画面与动作</div>
-              <div style="font-size:15.5px;">${esc(cur.visual_and_acting || "尚未提供")}</div>
+              <div class="micro" style="font-weight:700; color:var(--deep); margin-bottom:4px;">🧍 人物站位与画面动作</div>
+              <div style="font-size:16px; line-height:1.6;">${esc(cur.visual_and_acting || "尚未提供")}</div>
             </div>
             <div style="padding:14px; border-radius:12px; border:1px solid var(--line);">
-              <div class="micro" style="font-weight:700; color:var(--deep); margin-bottom:4px;">🗣️ 台词（${esc(cur.speaker || "无指定角色")}）</div>
-              <div style="font-size:16px; font-weight:650;">${esc(cur.dialogue || "（无台词/静默）")}</div>
-              ${cur.acting_cue ? `<div class="muted" style="margin-top:6px;">表演提示：${esc(cur.acting_cue)}</div>` : ""}
+              <div class="micro" style="font-weight:700; color:var(--deep); margin-bottom:4px;">🗣️ 当前镜头台词（${esc(cur.speaker || "无指定角色")}）</div>
+              <div style="font-size:17px; font-weight:650; line-height:1.6;">${esc(cur.dialogue || "（无台词/静默）")}</div>
+              <div class="muted" style="margin-top:8px;">🎭 表演与注意事项：${esc(cur.acting_cue || "自然面对镜头，说台词前后各留 1 秒停顿方便剪辑")}</div>
             </div>
-            <div class="muted">🔊 声音与节奏：${esc(cur.audio_and_rhythm || "自然环境声")}</div>
+            <div class="muted" style="padding:10px 14px; border-radius:10px; background:var(--soft);">🔊 应该保留的声音：${esc(cur.audio_and_rhythm || "清晰人声与自然环境音")}</div>
           </div>
 
-          <div class="spread" style="padding-top:8px; border-top:1px solid var(--line);">
-            <div class="row">
+          <div class="sw-shot-actions spread" style="padding-top:10px; border-top:1px solid var(--line); gap:8px; flex-wrap:wrap;">
+            <div class="row" style="gap:8px;">
               ${idx > 0 ? `<button class="sw-btn sm" onclick="SWApp.jumpShot(${idx - 1})">← 上一镜</button>` : ""}
               ${idx < shots.length - 1 ? `<button class="sw-btn sm" onclick="SWApp.jumpShot(${idx + 1})">下一镜 →</button>` : ""}
+              ${!isDemo && !isEditing ? `<button class="sw-btn sm" onclick="SWApp.startEditShot(${cur.shot_id})">✏️ 修改本镜</button>` : ""}
             </div>
-            <div class="row">
+            <div class="row" style="gap:8px;">
+              <button class="sw-btn sm ${isCurRetake ? "danger" : ""}" onclick="SWApp.toggleShotRetake(${cur.shot_id})">${isCurRetake ? "取消重拍标记" : "↻ 标记重拍"}</button>
               ${
                 isCurDone
-                  ? `<button class="sw-btn sm" onclick="SWApp.toggleShotDone(${cur.shot_id}, false)">取消拍完（重拍）</button>`
+                  ? `<button class="sw-btn sm" onclick="SWApp.toggleShotDone(${cur.shot_id}, false)">撤销拍完</button>`
                   : `<button class="sw-btn main" onclick="SWApp.toggleShotDone(${cur.shot_id}, true)">✓ 这一镜拍完了</button>`
               }
             </div>
@@ -779,16 +1117,22 @@
     } else if (SW.shotTab === "list") {
       bodyHtml = `
         <div class="sw-card stack">
+          <div class="spread" style="padding-bottom:8px; border-bottom:1px solid var(--line);">
+            <strong>完整导演分镜（共 ${shots.length} 镜 · 约 ${Math.round(totalSec)} 秒）</strong>
+            <span class="micro">已拍 ${doneCount} 镜${retakeCount ? ` · 待重拍 ${retakeCount} 镜` : ""}</span>
+          </div>
           ${shots
             .map((s, i) => {
               const d = doneMap[String(s.shot_id)];
+              const r = retakeMap[String(s.shot_id)];
               return `
-                <div class="spread" style="padding:12px 0; border-bottom:1px solid var(--line); align-items:flex-start;">
+                <div class="spread" style="padding:12px 0; border-bottom:1px solid var(--line); align-items:flex-start; gap:10px;">
                   <div class="grow">
-                    <div class="row" style="gap:8px; margin-bottom:4px;">
+                    <div class="row" style="gap:8px; margin-bottom:4px; flex-wrap:wrap;">
                       <strong>第 ${s.shot_id} 镜</strong>
-                      <span class="micro">${esc(s.shot_size || "MS")} · ${s.estimated_duration_sec || 3}s · ${esc(s.camera_angle_and_movement || "")}</span>
+                      <span class="micro">${esc(formatShotSizeCn(s.shot_size))} · ${s.estimated_duration_sec || 3}s · ${esc(s.camera_angle_and_movement || "")}</span>
                       ${d ? `<span class="sw-pill">已拍完</span>` : ""}
+                      ${r ? `<span class="sw-pill warn">待重拍</span>` : ""}
                     </div>
                     <div style="font-size:14px;">${esc(s.visual_and_acting || "")}</div>
                     <div class="muted" style="margin-top:4px;">台词：${esc(s.dialogue || "（无台词）")}</div>
@@ -805,7 +1149,7 @@
       );
       bodyHtml = `
         <div class="sw-card stack">
-          <div class="spread">
+          <div class="spread" style="gap:10px; flex-wrap:wrap;">
             <div class="choices">
               <button class="sw-choice ${!SW.actorFilter ? "on" : ""}" onclick="SWApp.setActorFilter('')">全部角色</button>
               ${speakers
@@ -815,9 +1159,18 @@
                 )
                 .join("")}
             </div>
-            <div class="row">
+            <div class="row" style="gap:8px; flex-wrap:wrap;">
               <button class="sw-btn sm" onclick="SWApp.copyActorText()">复制当前台本</button>
-              ${!isDemo ? `<button class="sw-btn main sm" onclick="SWApp.exportActorPdf()">导出演员 PDF</button>` : ""}
+              ${
+                !isDemo && SW.actorFilter
+                  ? `<button class="sw-btn main sm" onclick="SWApp.exportActorPdf(true)">导出「${esc(SW.actorFilter)}」台本 PDF</button>`
+                  : ""
+              }
+              ${
+                !isDemo
+                  ? `<button class="sw-btn ${SW.actorFilter ? "" : "main"} sm" onclick="SWApp.exportActorPdf(false)">导出全部演员台本 PDF</button>`
+                  : ""
+              }
             </div>
           </div>
           ${filteredShots
@@ -838,24 +1191,26 @@
     }
 
     return `
-      <div class="spread" style="margin-bottom:14px;">
-        <div class="row">
-          <button class="sw-btn sm" onclick="SWApp.go('home')">← 工作台</button>
+      <div class="spread" style="margin-bottom:14px; gap:10px; flex-wrap:wrap;">
+        <div class="row" style="gap:8px; flex-wrap:wrap;">
+          <button class="sw-btn sm" onclick="SWApp.go('works')">← 我的作品</button>
           <strong>${esc(ep.title || ep.plan.episode_title || "拍摄清单")}</strong>
+          <span class="micro">${esc(parseEpisodeLabel(ep))}</span>
           ${isDemo ? `<span class="sw-pill warn">官方示例</span>` : ""}
+          ${epSelectorHtml}
         </div>
         <span class="sw-pill">${doneCount} / ${shots.length} 镜已拍完</span>
       </div>
 
-      <div class="spread" style="margin-bottom:14px;">
+      <div class="spread" style="margin-bottom:14px; gap:10px; flex-wrap:wrap;">
         <div class="choices">
           <button class="sw-choice ${SW.shotTab === "one" ? "on" : ""}" onclick="SWApp.setShotTab('one')">逐镜拍摄</button>
           <button class="sw-choice ${SW.shotTab === "list" ? "on" : ""}" onclick="SWApp.setShotTab('list')">完整清单</button>
           <button class="sw-choice ${SW.shotTab === "actor" ? "on" : ""}" onclick="SWApp.setShotTab('actor')">演员台本</button>
         </div>
-        <div class="row">
+        <div class="row" style="gap:8px; flex-wrap:wrap;">
           <button class="sw-btn sm" onclick="SWApp.copyFullPlanText()">复制清单文字</button>
-          ${!isDemo ? `<button class="sw-btn sm" onclick="SWApp.exportDirectorXlsx()">导出 Excel</button>` : ""}
+          ${!isDemo ? `<button class="sw-btn sm" onclick="SWApp.exportDirectorXlsx()">导出完整导演分镜 Excel</button>` : ""}
         </div>
       </div>
 
@@ -894,37 +1249,101 @@
     go("shot");
   }
 
-  async function openProjectLatest(projectId, tab = "one") {
+  async function openProjectEpisode(projectId, preferredEpFile = "", tab = "one", showErrorToast = true) {
     try {
-      const res = await fetch(`/api/drama/projects/${encodeURIComponent(projectId)}/episodes`);
-      if (!res.ok) throw new Error("无法加载分集列表");
-      const eps = await res.json();
+      const [epRes, progRes] = await Promise.all([
+        fetch(`/api/drama/projects/${encodeURIComponent(projectId)}/episodes`),
+        fetch(`/api/drama/projects/${encodeURIComponent(projectId)}/progress`).catch(() => null),
+      ]);
+      if (!epRes.ok) throw new Error("无法加载分集列表");
+      const eps = await epRes.json();
+      SW.activeEpisodeList = Array.isArray(eps) ? eps : [];
       if (!eps.length) {
-        toast("该项目暂无分镜，已为你打开文案生成页");
+        if (showErrorToast) toast("该项目暂无分镜，已为你打开文案生成页");
         SW.scriptDraft.projectId = projectId;
         go("script");
-        return;
+        return false;
       }
-      const latest = eps[0];
+
+      let serverProg = null;
+      if (progRes && progRes.ok) {
+        const pd = await progRes.json().catch(() => ({}));
+        serverProg = pd.progress || null;
+      }
+
+      // 优先打开指定分集 -> 其次上次拍摄的分集 -> 其次最新更新的分集
+      let target = null;
+      if (preferredEpFile) {
+        target = eps.find((e) => e.filename === preferredEpFile) || null;
+      }
+      if (!target && serverProg && serverProg.episode_file) {
+        target = eps.find((e) => e.filename === serverProg.episode_file) || null;
+      }
+      if (!target) {
+        const sorted = [...eps].sort((a, b) =>
+          String(b.updated_at || b.created_at || "").localeCompare(String(a.updated_at || a.created_at || ""))
+        );
+        target = sorted[0];
+      }
+
       const detailRes = await fetch(
-        `/api/drama/projects/${encodeURIComponent(projectId)}/episodes/${encodeURIComponent(latest.filename)}`
+        `/api/drama/projects/${encodeURIComponent(projectId)}/episodes/${encodeURIComponent(target.filename)}`
       );
       if (!detailRes.ok) throw new Error("无法读取分镜详情");
       const detail = await detailRes.json();
+
+      // 读取该分集的服务端进度并合并同步到本地缓存
+      let epProg = null;
+      try {
+        const spRes = await fetch(
+          `/api/drama/projects/${encodeURIComponent(projectId)}/progress?episode_file=${encodeURIComponent(target.filename)}`
+        );
+        if (spRes.ok) {
+          const spd = await spRes.json();
+          epProg = spd.progress || null;
+        }
+      } catch (_) {}
+
+      const localProg = getProgressState(projectId, target.filename);
+      const mergedProg = epProg
+        ? {
+            done_shots: { ...(localProg.done_shots || {}), ...(epProg.done_shots || {}) },
+            retake_shots: { ...(localProg.retake_shots || {}), ...(epProg.retake_shots || {}) },
+            current_shot_idx: Number(epProg.current_shot_idx ?? localProg.current_shot_idx ?? 0),
+            view_mode: tab || epProg.view_mode || localProg.view_mode || "one",
+          }
+        : { ...localProg, view_mode: tab || localProg.view_mode || "one" };
+
+      saveProgressState(projectId, target.filename, mergedProg, false);
+
+      const projMeta = SW.projects.find((p) => p.project_id === projectId);
       SW.activeEpisode = {
         isDemo: false,
         project_id: projectId,
-        episode_file: latest.filename,
-        title: detail.episode_title || latest.episode_title || "未命名分镜",
+        project_name: (projMeta && projMeta.name) || detail.project_name || detail.episode_title || "未命名作品",
+        episode_file: target.filename,
+        episode_label: detail.episode_label || target.episode_label || parseEpisodeLabel(target),
+        version_label: detail.version_tag || target.version_tag || "",
+        title: detail.episode_title || target.episode_title || "未命名分镜",
         plan: detail.plan || {},
       };
-      SW.activeShotIdx = 0;
-      SW.shotTab = tab;
+      const shotsLen = (SW.activeEpisode.plan && Array.isArray(SW.activeEpisode.plan.shots))
+        ? SW.activeEpisode.plan.shots.length
+        : 0;
+      SW.activeShotIdx = Math.max(0, Math.min(Math.max(0, shotsLen - 1), mergedProg.current_shot_idx || 0));
+      SW.shotTab = tab || mergedProg.view_mode || "one";
       SW.actorFilter = "";
+      SW.editingShotId = null;
       go("shot");
+      return true;
     } catch (err) {
-      toast(err.message || "打开作品失败");
+      if (showErrorToast) toast(err.message || "打开作品失败");
+      return false;
     }
+  }
+
+  async function openProjectLatest(projectId, tab = "one") {
+    return openProjectEpisode(projectId, "", tab, true);
   }
 
   async function submitScriptGeneration() {
@@ -935,14 +1354,24 @@
       }
       return;
     }
+    const quota = getQuotaSummary();
+    if (SW.user && !quota.canGenerate) {
+      SW.lastError = "当前剩余额度为 0 次，无法发起新生成；你的文案已保留，可查看历史作品或官方示例。";
+      renderAll();
+      return;
+    }
     const text = (SW.scriptDraft.text || "").trim();
     if (text.length < 10) {
       toast(`文案还差 ${10 - text.length} 字`);
       return;
     }
     SW.generating = true;
+    SW.genStatus = "running";
     SW.lastError = "";
     SW.abortCtrl = new AbortController();
+    if (!SW.pendingClientTaskId) {
+      SW.pendingClientTaskId = `sw_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    }
     renderAll();
 
     try {
@@ -971,7 +1400,7 @@
         saveLocalDraft();
       }
 
-      // 2. 流式调用真实导演分镜生成接口
+      // 2. 流式调用真实导演分镜生成接口（携带稳定 client_task_id 防止重复扣费）
       const genRes = await fetch("/api/drama/generate/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -984,7 +1413,8 @@
           raw_script: text,
           camera_setup: `${SW.scriptDraft.people}，${SW.scriptDraft.device}`,
           gear: SW.scriptDraft.device,
-          extra_notes: SW.scriptDraft.notes || `请给出适合${SW.scriptDraft.people}用${SW.scriptDraft.device}直接开拍的机位与动作说明`,
+          extra_notes: SW.scriptDraft.notes || `请给出适合${SW.scriptDraft.people}用${SW.scriptDraft.device}直接开拍的通俗机位、距离、高度、站位与动作说明`,
+          client_task_id: SW.pendingClientTaskId,
         }),
       });
       if (!genRes.ok) {
@@ -1019,28 +1449,39 @@
         throw new Error("连接提前结束，未收到完整分镜结果；请刷新或前往「我的作品」核对是否已生成。");
       }
 
-      // 成功后清空草稿项目绑定，方便下次新建独立作品
+      const epFilename = donePayload.episode_file || donePayload.filename || "";
+      SW.pendingClientTaskId = "";
       SW.scriptDraft.projectId = "";
       saveLocalDraft();
       await loadUserAndProjects();
 
+      const targetTab = SW.afterGenTab || "one";
+      SW.afterGenTab = "one";
       SW.activeEpisode = {
         isDemo: false,
         project_id: pid,
-        episode_file: donePayload.episode_file || "",
+        project_name: autoTitle,
+        episode_file: epFilename,
+        episode_label: donePayload.episode_label || parseEpisodeLabel({ filename: epFilename }),
+        version_label: donePayload.version_tag || "",
         title: donePayload.plan.episode_title || autoTitle,
         plan: donePayload.plan,
       };
+      SW.activeEpisodeList = epFilename ? [{ filename: epFilename, episode_title: SW.activeEpisode.title, episode_label: SW.activeEpisode.episode_label }] : [];
       SW.activeShotIdx = 0;
-      SW.shotTab = "one";
+      SW.shotTab = targetTab;
       SW.generating = false;
+      SW.genStatus = "success";
+      saveProgressState(pid, epFilename, { done_shots: {}, retake_shots: {}, current_shot_idx: 0, view_mode: targetTab }, true);
       toast("拍摄清单已生成！");
       go("shot");
     } catch (err) {
       SW.generating = false;
       if (err.name === "AbortError") {
+        SW.genStatus = "aborted";
         SW.lastError = "已停止本次生成，你的文案已完整保留。";
       } else {
+        SW.genStatus = "error";
         SW.lastError = err.message || "生成失败，请稍后重试。";
       }
       await loadUserAndProjects();
@@ -1050,15 +1491,25 @@
 
   async function generateIdeaDraft() {
     if (SW.generating) return;
+    const quota = getQuotaSummary();
+    if (SW.user && !quota.canGenerate) {
+      SW.lastError = "当前剩余额度为 0 次，无法发起新生成；你的灵感已自动保存。";
+      renderAll();
+      return;
+    }
     const prompt = (SW.ideaDraft.prompt || "").trim();
     if (!prompt) {
       toast("请先输入一句故事灵感");
       return;
     }
     SW.generating = true;
+    SW.genStatus = "running";
     SW.lastError = "";
+    SW.ideaDraft.incomplete = false;
     SW.abortCtrl = new AbortController();
     renderAll();
+    let reply = "";
+    let receivedDone = false;
     try {
       const res = await fetch("/api/drama/assistant/chat", {
         method: "POST",
@@ -1082,7 +1533,6 @@
       const reader = res.body.getReader();
       const decoder = new TextDecoder("utf-8");
       let buf = "";
-      let reply = "";
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
@@ -1100,15 +1550,35 @@
           const obj = JSON.parse(dataStr);
           if (evt === "error") throw new Error(obj.message || obj.detail || "生成失败");
           if (evt === "delta" && obj.content) reply += obj.content;
+          if (evt === "done") receivedDone = true;
         }
       }
-      SW.ideaDraft.result = reply.replace(/```json[\s\S]*?(```|$)/gi, "").trim();
+      const cleaned = reply.replace(/```json[\s\S]*?(```|$)/gi, "").trim();
+      if (!receivedDone) {
+        if (cleaned) {
+          SW.ideaDraft.result = cleaned;
+          SW.ideaDraft.incomplete = true;
+          saveIdeaDraft();
+        }
+        SW.genStatus = "incomplete";
+        throw new Error("数据流意外结束，未收到完成信号。已保留部分内容并标记为未完成，请核对或重试。");
+      }
+      SW.ideaDraft.result = cleaned;
+      SW.ideaDraft.incomplete = false;
+      saveIdeaDraft();
       SW.generating = false;
+      SW.genStatus = "success";
       await loadUserAndProjects();
       renderAll();
     } catch (err) {
       SW.generating = false;
-      SW.lastError = err.name === "AbortError" ? "已停止生成" : err.message || "生成失败";
+      const cleaned = reply.replace(/```json[\s\S]*?(```|$)/gi, "").trim();
+      if (cleaned && !receivedDone) {
+        SW.ideaDraft.result = cleaned;
+        SW.ideaDraft.incomplete = true;
+        saveIdeaDraft();
+      }
+      SW.lastError = err.name === "AbortError" ? "已停止生成（如有部分内容已标记为未完成并保留）" : err.message || "生成失败";
       await loadUserAndProjects();
       renderAll();
     }
@@ -1169,13 +1639,16 @@
       if (!silent) renderAll();
     },
     fillSampleScript() {
+      if ((SW.scriptDraft.text || "").trim() && !window.confirm("填入示例文案将覆盖当前草稿，是否继续？")) return;
       SW.scriptDraft.text = "雨夜打烊，我刚翻过门牌，门缝里就滑进来一把旧钥匙。我蹲下捡起钥匙，抬头透过玻璃门看见三年前离开的人正站在雨里看着我。";
       saveLocalDraft();
       renderAll();
     },
     clearScriptDraft() {
+      if ((SW.scriptDraft.text || "").trim() && !window.confirm("确定清空当前文案草稿吗？")) return;
       SW.scriptDraft.text = "";
       SW.scriptDraft.projectId = "";
+      SW.pendingClientTaskId = "";
       saveLocalDraft();
       renderAll();
     },
@@ -1185,43 +1658,128 @@
     },
     setIdeaGenre(g) {
       SW.ideaDraft.genre = g;
+      saveIdeaDraft();
       renderAll();
+    },
+    onIdeaPromptInput(val) {
+      SW.ideaDraft.prompt = val;
+      saveIdeaDraft();
+    },
+    onIdeaResultInput(val) {
+      SW.ideaDraft.result = val;
+      SW.ideaDraft.incomplete = false;
+      saveIdeaDraft();
+    },
+    getIdeaResult() {
+      return SW.ideaDraft.result || "";
     },
     generateIdeaDraft,
     sendIdeaToScript() {
+      if ((SW.scriptDraft.text || "").trim() && !window.confirm("带入剧本草稿将替换「我有文案」中已有内容，是否继续？")) return;
       SW.scriptDraft.text = SW.ideaDraft.result;
       SW.scriptDraft.projectId = "";
+      SW.pendingClientTaskId = "";
       saveLocalDraft();
       toast("已带入剧本草稿，确认参数后点击生成即可");
+      go("script");
+    },
+    goScriptForActor() {
+      SW.afterGenTab = "actor";
       go("script");
     },
     onLocalVideoSelected(input) {
       const file = input.files && input.files[0];
       const video = document.getElementById("swVideoPreview");
       if (!file || !video) return;
-      video.src = URL.createObjectURL(file);
+      if (SW.videoObjectUrl) {
+        try {
+          URL.revokeObjectURL(SW.videoObjectUrl);
+        } catch (_) {}
+      }
+      SW.videoObjectUrl = URL.createObjectURL(file);
+      SW.videoName = file.name || "本地视频";
+      SW.videoKey = `${file.name}_${file.size}_${file.lastModified}`;
+      loadVideoNotes(SW.videoKey);
+      video.src = SW.videoObjectUrl;
       video.style.display = "block";
+      const notesBox = document.getElementById("swVideoNotesArea");
+      if (notesBox) notesBox.innerHTML = renderVideoNotesHtml();
     },
     addVideoNote() {
       const inp = document.getElementById("swVideoNoteInput");
       const v = (inp && inp.value || "").trim();
       if (!v) return;
-      SW.videoNotes.push(v);
+      const video = document.getElementById("swVideoPreview");
+      const curSec = video && !isNaN(video.currentTime) && video.src ? Math.floor(video.currentTime) : null;
+      SW.videoNotes.push({ timeSec: curSec, text: v });
+      saveVideoNotes();
       inp.value = "";
-      renderAll();
+      const notesBox = document.getElementById("swVideoNotesArea");
+      if (notesBox) notesBox.innerHTML = renderVideoNotesHtml();
+    },
+    editVideoNote(i) {
+      const item = SW.videoNotes[i];
+      if (!item) return;
+      const curText = typeof item === "string" ? item : item.text;
+      const next = window.prompt("编辑镜头观察笔记：", curText);
+      if (next === null) return;
+      const trimmed = next.trim();
+      if (!trimmed) return;
+      if (typeof item === "string") SW.videoNotes[i] = { timeSec: null, text: trimmed };
+      else SW.videoNotes[i].text = trimmed;
+      saveVideoNotes();
+      const notesBox = document.getElementById("swVideoNotesArea");
+      if (notesBox) notesBox.innerHTML = renderVideoNotesHtml();
     },
     removeVideoNote(i) {
       SW.videoNotes.splice(i, 1);
-      renderAll();
+      saveVideoNotes();
+      const notesBox = document.getElementById("swVideoNotesArea");
+      if (notesBox) notesBox.innerHTML = renderVideoNotesHtml();
+    },
+    seekVideoTo(sec) {
+      const video = document.getElementById("swVideoPreview");
+      if (!video || !video.src) return;
+      video.currentTime = Math.max(0, Number(sec) || 0);
+      video.play().catch(() => {});
+    },
+    copyVideoNotes() {
+      const txt = SW.videoNotes
+        .map((n) => (typeof n === "string" ? n : `${n.timeSec !== null && n.timeSec !== undefined ? `[${formatTimecode(n.timeSec)}] ` : ""}${n.text}`))
+        .join("\n");
+      this.copyText(txt);
     },
     sendNotesToScript() {
-      SW.scriptDraft.text = SW.videoNotes.join("\n");
+      const txt = SW.videoNotes
+        .map((n) => (typeof n === "string" ? n : `${n.timeSec !== null && n.timeSec !== undefined ? `[${formatTimecode(n.timeSec)}] ` : ""}${n.text}`))
+        .join("\n");
+      SW.scriptDraft.text = txt;
       saveLocalDraft();
       go("script");
     },
+    onWorksCompStart() {
+      SW.worksComposing = true;
+    },
+    onWorksCompEnd(val) {
+      SW.worksComposing = false;
+      this.onWorksSearch(val);
+    },
     onWorksSearch(val) {
       SW.worksQuery = val;
-      renderAll();
+      if (SW.worksComposing) return;
+      const box = document.getElementById("swWorksResultArea");
+      if (box) box.innerHTML = renderWorksGridHtml();
+      const resetBtn = document.getElementById("swWorksResetBtn");
+      if (resetBtn) resetBtn.style.display = (val || "").trim() ? "" : "none";
+    },
+    resetWorksSearch() {
+      SW.worksQuery = "";
+      const inp = document.getElementById("swWorksSearchInput");
+      if (inp) {
+        inp.value = "";
+        inp.focus();
+      }
+      this.onWorksSearch("");
     },
     async deleteProject(pid, name) {
       if (!window.confirm(`确定删除作品「${name}」及其所有分集吗？此操作不可撤销。`)) return;
@@ -1235,30 +1793,133 @@
         toast(err.message || "删除失败");
       }
     },
+    switchEpisode(epFile) {
+      if (!SW.activeEpisode || !epFile) return;
+      openProjectEpisode(SW.activeEpisode.project_id, epFile, SW.shotTab, true);
+    },
     setShotTab(t) {
       SW.shotTab = t;
+      SW.editingShotId = null;
+      const ep = SW.activeEpisode;
+      if (ep && ep.project_id && ep.episode_file) {
+        const cur = getProgressState(ep.project_id, ep.episode_file);
+        saveProgressState(ep.project_id, ep.episode_file, { ...cur, view_mode: t, current_shot_idx: SW.activeShotIdx }, true);
+      }
+      updateShotHashUrl();
       renderAll();
     },
     jumpShot(i) {
       SW.activeShotIdx = i;
+      SW.editingShotId = null;
+      const ep = SW.activeEpisode;
+      if (ep && ep.project_id && ep.episode_file) {
+        const cur = getProgressState(ep.project_id, ep.episode_file);
+        saveProgressState(ep.project_id, ep.episode_file, { ...cur, current_shot_idx: i, view_mode: SW.shotTab }, true);
+      }
       renderAll();
     },
     openShotFromList(i) {
       SW.activeShotIdx = i;
       SW.shotTab = "one";
+      SW.editingShotId = null;
+      const ep = SW.activeEpisode;
+      if (ep && ep.project_id && ep.episode_file) {
+        const cur = getProgressState(ep.project_id, ep.episode_file);
+        saveProgressState(ep.project_id, ep.episode_file, { ...cur, current_shot_idx: i, view_mode: "one" }, true);
+      }
+      updateShotHashUrl();
       renderAll();
     },
     toggleShotDone(shotId, done) {
       const ep = SW.activeEpisode;
-      if (!ep) return;
-      setShotDone(ep.project_id || "demo", ep.episode_file || "demo", shotId, done);
+      if (!ep || !ep.project_id || !ep.episode_file) return;
+      const cur = getProgressState(ep.project_id, ep.episode_file);
+      const nextDone = { ...(cur.done_shots || {}) };
+      const nextRetake = { ...(cur.retake_shots || {}) };
+      if (done) {
+        nextDone[String(shotId)] = true;
+        delete nextRetake[String(shotId)];
+      } else {
+        delete nextDone[String(shotId)];
+      }
+      let nextIdx = SW.activeShotIdx;
       if (done && ep.plan && Array.isArray(ep.plan.shots)) {
-        const doneMap = getShotDoneMap(ep.project_id || "demo", ep.episode_file || "demo");
-        const nextIdx = ep.plan.shots.findIndex((s) => !doneMap[String(s.shot_id)]);
-        if (nextIdx >= 0) SW.activeShotIdx = nextIdx;
+        const unDoneIdx = ep.plan.shots.findIndex((s) => !nextDone[String(s.shot_id)]);
+        if (unDoneIdx >= 0) nextIdx = unDoneIdx;
         else toast("🎉 太棒了，全部镜头已拍完！");
       }
+      SW.activeShotIdx = nextIdx;
+      saveProgressState(
+        ep.project_id,
+        ep.episode_file,
+        { done_shots: nextDone, retake_shots: nextRetake, current_shot_idx: nextIdx, view_mode: SW.shotTab },
+        true
+      );
       renderAll();
+    },
+    toggleShotRetake(shotId) {
+      const ep = SW.activeEpisode;
+      if (!ep || !ep.project_id || !ep.episode_file) return;
+      const cur = getProgressState(ep.project_id, ep.episode_file);
+      const nextDone = { ...(cur.done_shots || {}) };
+      const nextRetake = { ...(cur.retake_shots || {}) };
+      const key = String(shotId);
+      if (nextRetake[key]) {
+        delete nextRetake[key];
+      } else {
+        nextRetake[key] = true;
+        delete nextDone[key];
+      }
+      saveProgressState(
+        ep.project_id,
+        ep.episode_file,
+        { done_shots: nextDone, retake_shots: nextRetake, current_shot_idx: SW.activeShotIdx, view_mode: SW.shotTab },
+        true
+      );
+      renderAll();
+    },
+    startEditShot(shotId) {
+      SW.editingShotId = shotId;
+      renderAll();
+    },
+    cancelEditShot() {
+      SW.editingShotId = null;
+      renderAll();
+    },
+    async saveShotEdit(shotId) {
+      const ep = SW.activeEpisode;
+      if (!ep || ep.isDemo) return;
+      const payload = {
+        estimated_duration_sec: Math.max(0.5, Number(document.getElementById("swEditDur").value) || 3),
+        speaker: (document.getElementById("swEditSpeaker").value || "").trim(),
+        shot_size: (document.getElementById("swEditSize").value || "MS").trim(),
+        camera_angle_and_movement: (document.getElementById("swEditCam").value || "").trim(),
+        visual_and_acting: (document.getElementById("swEditVisual").value || "").trim(),
+        dialogue: (document.getElementById("swEditDialogue").value || "").trim(),
+        acting_cue: (document.getElementById("swEditCue").value || "").trim(),
+        audio_and_rhythm: (document.getElementById("swEditAudio").value || "").trim(),
+      };
+      try {
+        const res = await fetch(
+          `/api/drama/projects/${encodeURIComponent(ep.project_id)}/episodes/${encodeURIComponent(ep.episode_file)}/shots/${encodeURIComponent(shotId)}`,
+          {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          }
+        );
+        if (!res.ok) {
+          const e = await res.json().catch(() => ({}));
+          throw new Error(e.detail || "保存失败");
+        }
+        const data = await res.json();
+        if (data.plan) ep.plan = data.plan;
+        SW.editingShotId = null;
+        toast("本镜修改已保存并同步");
+        renderAll();
+      } catch (err) {
+        toast(err.message || "保存本镜修改失败");
+      }
     },
     setActorFilter(name) {
       SW.actorFilter = name;
@@ -1275,7 +1936,7 @@
     copyFullPlanText() {
       const shots = (SW.activeEpisode && SW.activeEpisode.plan && SW.activeEpisode.plan.shots) || [];
       const lines = shots.map(
-        (s) => `第${s.shot_id}镜（${s.estimated_duration_sec || 3}s / ${s.shot_size || "MS"}）\n机位：${s.camera_angle_and_movement || ""}\n动作：${s.visual_and_acting || ""}\n台词：${s.dialogue || ""}`
+        (s) => `第${s.shot_id}镜（${s.estimated_duration_sec || 3}s / ${formatShotSizeCn(s.shot_size)}）\n机位：${s.camera_angle_and_movement || ""}\n动作：${s.visual_and_acting || ""}\n台词：${s.dialogue || ""}`
       );
       this.copyText(lines.join("\n\n"));
     },
@@ -1289,26 +1950,40 @@
     },
     exportDirectorXlsx() {
       if (!SW.activeEpisode || SW.activeEpisode.isDemo) return;
+      const ep = SW.activeEpisode;
+      const epLbl = parseEpisodeLabel(ep);
+      const projName = ep.project_name || ep.title || "未命名作品";
       exportFile(
         "/api/drama/export-xlsx",
-        { project_name: SW.activeEpisode.title, episode_label: "EP01", plan: SW.activeEpisode.plan },
-        `${SW.activeEpisode.title}_分镜清单.xlsx`
+        { project_name: projName, episode_label: epLbl, plan: ep.plan, version_label: ep.version_label || "" },
+        `${projName}_${epLbl}_完整导演分镜.xlsx`
       );
     },
-    exportActorPdf() {
+    exportActorPdf(onlySelectedActor = true) {
       if (!SW.activeEpisode || SW.activeEpisode.isDemo) return;
+      const ep = SW.activeEpisode;
+      const epLbl = parseEpisodeLabel(ep);
+      const projName = ep.project_name || ep.title || "未命名作品";
+      const actorName = onlySelectedActor ? (SW.actorFilter || "") : "";
+      const roleSuffix = actorName ? `_${actorName}` : "_全部演员";
       exportFile(
         "/api/drama/export-actor-pdf",
-        { project_name: SW.activeEpisode.title, episode_label: "EP01", plan: SW.activeEpisode.plan },
-        `${SW.activeEpisode.title}_演员台本.pdf`
+        {
+          project_name: projName,
+          episode_label: epLbl,
+          plan: ep.plan,
+          actor_name: actorName,
+          version_label: ep.version_label || "",
+        },
+        `${projName}_${epLbl}${roleSuffix}_台本.pdf`
       );
     },
   };
 
   async function boot() {
     await loadUserAndProjects();
-    const openedDemo = resolveInitialRoute();
-    if (!openedDemo) renderAll();
+    const handled = await resolveInitialRoute();
+    if (!handled) renderAll();
   }
 
   document.addEventListener("DOMContentLoaded", boot);

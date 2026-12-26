@@ -357,6 +357,23 @@ class UserStore:
                         created_at TEXT NOT NULL
                     );
                     CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
+
+                    CREATE TABLE IF NOT EXISTS shooting_progress (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                        project_id TEXT NOT NULL,
+                        episode_file TEXT NOT NULL,
+                        done_shots_json TEXT NOT NULL DEFAULT '{}',
+                        retake_shots_json TEXT NOT NULL DEFAULT '{}',
+                        current_shot_idx INTEGER NOT NULL DEFAULT 0,
+                        view_mode TEXT NOT NULL DEFAULT 'one',
+                        updated_at TEXT NOT NULL,
+                        UNIQUE(user_id, project_id, episode_file)
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_shooting_progress_user_updated
+                        ON shooting_progress(user_id, updated_at DESC);
+                    CREATE INDEX IF NOT EXISTS idx_shooting_progress_user_proj
+                        ON shooting_progress(user_id, project_id, updated_at DESC);
                     """
                 )
                 ts = now_iso()
@@ -2143,5 +2160,163 @@ class UserStore:
                     """,
                     (user_id, today_str(), expires_at, ts, ts),
                 )
+            finally:
+                conn.close()
+
+    # ------------------------------------------------------------------
+    # 逐镜拍摄进度持久化（按用户、项目、分集版本隔离）
+    # ------------------------------------------------------------------
+    def _serialize_shooting_progress(self, row: sqlite3.Row) -> dict[str, Any]:
+        """将数据库中的拍摄进度记录转换为标准字典。"""
+        try:
+            done_map = json.loads(row["done_shots_json"] or "{}")
+            if not isinstance(done_map, dict):
+                done_map = {}
+        except Exception:
+            done_map = {}
+        try:
+            retake_map = json.loads(row["retake_shots_json"] or "{}")
+            if not isinstance(retake_map, dict):
+                retake_map = {}
+        except Exception:
+            retake_map = {}
+        return {
+            "user_id": int(row["user_id"]),
+            "project_id": str(row["project_id"]),
+            "episode_file": str(row["episode_file"]),
+            "done_shots": {str(k): bool(v) for k, v in done_map.items() if v},
+            "retake_shots": {str(k): bool(v) for k, v in retake_map.items() if v},
+            "current_shot_idx": max(0, int(row["current_shot_idx"] or 0)),
+            "view_mode": str(row["view_mode"] or "one"),
+            "updated_at": str(row["updated_at"] or ""),
+        }
+
+    def get_shooting_progress(
+        self,
+        user_id: int,
+        project_id: str,
+        episode_file: str,
+    ) -> dict[str, Any] | None:
+        """查询指定用户、项目与分集版本的拍摄进度。"""
+        with self._lock:
+            conn = self._connect()
+            try:
+                row = conn.execute(
+                    """
+                    SELECT * FROM shooting_progress
+                    WHERE user_id = ? AND project_id = ? AND episode_file = ?
+                    """,
+                    (int(user_id), str(project_id), str(episode_file)),
+                ).fetchone()
+                return self._serialize_shooting_progress(row) if row else None
+            finally:
+                conn.close()
+
+    def get_latest_shooting_progress(
+        self,
+        user_id: int,
+        project_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        """查询用户最近一次拍摄的分集进度（可限定在某个项目内）。"""
+        with self._lock:
+            conn = self._connect()
+            try:
+                if project_id:
+                    row = conn.execute(
+                        """
+                        SELECT * FROM shooting_progress
+                        WHERE user_id = ? AND project_id = ?
+                        ORDER BY updated_at DESC, id DESC
+                        LIMIT 1
+                        """,
+                        (int(user_id), str(project_id)),
+                    ).fetchone()
+                else:
+                    row = conn.execute(
+                        """
+                        SELECT * FROM shooting_progress
+                        WHERE user_id = ?
+                        ORDER BY updated_at DESC, id DESC
+                        LIMIT 1
+                        """,
+                        (int(user_id),),
+                    ).fetchone()
+                return self._serialize_shooting_progress(row) if row else None
+            finally:
+                conn.close()
+
+    def list_project_shooting_progress(
+        self,
+        user_id: int,
+        project_id: str,
+    ) -> list[dict[str, Any]]:
+        """列出指定项目下所有分集版本的拍摄进度。"""
+        with self._lock:
+            conn = self._connect()
+            try:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM shooting_progress
+                    WHERE user_id = ? AND project_id = ?
+                    ORDER BY updated_at DESC, id DESC
+                    """,
+                    (int(user_id), str(project_id)),
+                ).fetchall()
+                return [self._serialize_shooting_progress(r) for r in rows]
+            finally:
+                conn.close()
+
+    def save_shooting_progress(
+        self,
+        user_id: int,
+        project_id: str,
+        episode_file: str,
+        done_shots: dict[str, Any],
+        retake_shots: dict[str, Any] | None = None,
+        current_shot_idx: int = 0,
+        view_mode: str = "one",
+    ) -> dict[str, Any]:
+        """保存或更新用户的逐镜拍摄进度。"""
+        clean_done = {str(k): True for k, v in (done_shots or {}).items() if v}
+        clean_retake = {str(k): True for k, v in (retake_shots or {}).items() if v}
+        safe_mode = view_mode if view_mode in ("one", "list", "actor") else "one"
+        safe_idx = max(0, int(current_shot_idx or 0))
+        ts = now_iso()
+        with self._lock:
+            conn = self._connect()
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO shooting_progress (
+                        user_id, project_id, episode_file,
+                        done_shots_json, retake_shots_json,
+                        current_shot_idx, view_mode, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(user_id, project_id, episode_file) DO UPDATE SET
+                        done_shots_json = excluded.done_shots_json,
+                        retake_shots_json = excluded.retake_shots_json,
+                        current_shot_idx = excluded.current_shot_idx,
+                        view_mode = excluded.view_mode,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        int(user_id),
+                        str(project_id),
+                        str(episode_file),
+                        json.dumps(clean_done, ensure_ascii=False),
+                        json.dumps(clean_retake, ensure_ascii=False),
+                        safe_idx,
+                        safe_mode,
+                        ts,
+                    ),
+                )
+                row = conn.execute(
+                    """
+                    SELECT * FROM shooting_progress
+                    WHERE user_id = ? AND project_id = ? AND episode_file = ?
+                    """,
+                    (int(user_id), str(project_id), str(episode_file)),
+                ).fetchone()
+                return self._serialize_shooting_progress(row)
             finally:
                 conn.close()

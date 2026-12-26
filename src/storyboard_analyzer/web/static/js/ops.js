@@ -122,22 +122,21 @@
             : ent.is_gift_vip
             ? `<span class="chip y">体验 VIP</span>`
             : `<span class="chip b">明确意向</span>`;
-          const expText = ent.is_vip ? esc(ent.vip_expires_at || "有效期内") : esc(u.vip_intent_reason || "主动登记");
+          const expText = ent.is_vip ? esc(ent.vip_until || "有效期内") : esc(u.vip_intent_reason || "主动登记");
           return `<tr><td><b>${esc(u.nickname)}</b><div class="mini muted">@${esc(u.username)}</div></td><td>${badge}</td><td>${expText}</td><td>${u.allow_interview_invite ? "已授权" : "未授权"}</td><td><button class="link" onclick='OPS.openUser(${JSON.stringify(u).replace(/'/g, "&#39;")})'>赠送 / 管理 →</button></td></tr>`;
         })
         .join("") || `<tr><td colspan="5" class="center muted">当前分类下暂无创作者</td></tr>`;
       root.innerHTML = shellHtml(
         `<div class="panel">` +
-          `<div class="spread"><div><h3 style="margin:0;">VIP 计划管理（管理员独有）</h3><p class="mini muted" style="margin:4px 0 0;">统一查看与调整免费额度、VIP 每日额度与体验赠送天数，并管理 VIP 意向与有效会员名单。</p></div><span class="chip b">仅 Admin 可见</span></div>` +
+          `<div class="spread"><div><h3 style="margin:0;">VIP 计划管理（管理员独有）</h3><p class="mini muted" style="margin:4px 0 0;">统一查看与调整新用户免费体验次数与体验 VIP 赠送天数，并管理 VIP 意向与有效会员名单。</p></div><span class="chip b">仅 Admin 可见</span></div>` +
           `<div class="metric mt" style="margin-bottom:14px;">` +
-            `<div class="panel"><label>免费体验版</label><strong>${c.default_free_credits ?? 3} 次</strong><p>新注册创作者默认免费总额度</p></div>` +
-            `<div class="panel"><label>体验 / 付费 VIP</label><strong>${c.vip_daily_credits ?? 50} 次/天</strong><p>当前有效：体验 ${m.gift_vip_users || 0} 人 · 付费 ${m.paid_vip_users || 0} 人</p></div>` +
+            `<div class="panel"><label>免费体验版</label><strong>${c.free_credits ?? 3} 次</strong><p>新注册创作者默认免费总额度（0~100 次）</p></div>` +
+            `<div class="panel"><label>体验 / 付费 VIP</label><strong>有效期内畅享</strong><p>当前有效：体验 ${m.gift_vip_users || 0} 人 · 付费 ${m.paid_vip_users || 0} 人（不扣免费次数）</p></div>` +
             `<div class="panel"><label>默认赠送体验</label><strong>${c.gift_vip_days ?? 7} 天</strong><p>待跟进明确 VIP 意向：${m.free_vip_intent_users || 0} 人</p></div>` +
           `</div>` +
           `<div class="row" style="gap:10px; align-items:flex-end; flex-wrap:wrap; padding:12px; border:1px solid var(--line, #e5e3dc); border-radius:10px; margin-bottom:16px;">` +
-            `<div><label class="field">新用户免费次数</label><input id="vipPlanFree" type="number" min="1" max="1000" value="${c.default_free_credits ?? 3}" style="width:120px;" /></div>` +
-            `<div><label class="field">VIP 每日次数</label><input id="vipPlanDaily" type="number" min="1" max="10000" value="${c.vip_daily_credits ?? 50}" style="width:120px;" /></div>` +
-            `<div><label class="field">赠送体验天数</label><input id="vipPlanGiftDays" type="number" min="1" max="365" value="${c.gift_vip_days ?? 7}" style="width:120px;" /></div>` +
+            `<div><label class="field">新用户免费次数（0~100）</label><input id="vipPlanFree" type="number" min="0" max="100" value="${c.free_credits ?? 3}" style="width:140px;" /></div>` +
+            `<div><label class="field">赠送体验天数（1~365）</label><input id="vipPlanGiftDays" type="number" min="1" max="365" value="${c.gift_vip_days ?? 7}" style="width:140px;" /></div>` +
             `<button class="btn pri sm" onclick="OPS.saveVipPlanPolicy()">保存 VIP 计划参数</button>` +
           `</div>` +
           `<div class="pillnav" style="margin-bottom:12px;">` +
@@ -411,10 +410,19 @@
   }
 
   async function saveVipPlanPolicy() {
+    const freeVal = Number(document.getElementById("vipPlanFree").value);
+    const giftVal = Number(document.getElementById("vipPlanGiftDays").value);
+    if (!Number.isInteger(freeVal) || freeVal < 0 || freeVal > 100) {
+      FMAuth.snack("新用户免费次数必须为 0 到 100 之间的整数");
+      return;
+    }
+    if (!Number.isInteger(giftVal) || giftVal < 1 || giftVal > 365) {
+      FMAuth.snack("赠送体验天数必须为 1 到 365 之间的整数");
+      return;
+    }
     const updates = {
-      default_free_credits: Number(document.getElementById("vipPlanFree").value),
-      vip_daily_credits: Number(document.getElementById("vipPlanDaily").value),
-      gift_vip_days: Number(document.getElementById("vipPlanGiftDays").value),
+      free_credits: freeVal,
+      gift_vip_days: giftVal,
     };
     const res = await fetch("/api/ops/config", {
       method: "PATCH",
@@ -426,7 +434,7 @@
     if (res.ok) {
       await loadOverview();
       await renderTab();
-      FMAuth.snack("VIP 计划参数已保存");
+      FMAuth.snack("VIP 计划参数已保存并生效");
     } else {
       FMAuth.snack(data.detail || "保存失败，请检查输入是否为合法整数");
     }

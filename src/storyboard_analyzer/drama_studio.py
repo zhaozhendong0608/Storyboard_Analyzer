@@ -224,12 +224,12 @@ def build_drama_storyboard_prompt(
                 "scene_block": "00:00–00:20｜段落名",
                 "camera_setup_group": "机位D-桌面道具特写",
                 "shot_size": "ECU",
-                "camera_angle_and_movement": "俯拍45度固定机位",
-                "visual_and_acting": "一串钥匙啪地拍在账本旁的桌面上，金属晃动；前景虚化可见手收回",
+                "camera_angle_and_movement": "手机俯拍45度固定，离桌面约30cm，高度齐胸俯视",
+                "visual_and_acting": "人物站在桌前不入镜，一串钥匙啪地拍在账本旁的桌面上，金属晃动后手干脆收回",
                 "speaker": "角色A",
                 "acting_cue": "干脆利落把钥匙拍在桌上，不看对方，拍完停顿2秒制造压迫感",
                 "dialogue": "（无台词/静默）",
-                "audio_and_rhythm": "清脆钥匙拍桌声（贴近录干声），直接作为开篇 0 秒钩子",
+                "audio_and_rhythm": "保留清脆钥匙拍桌干声，周围保持安静，直接作为开篇 0 秒钩子",
                 "props_in_frame": ["钥匙", "账本"],
             }
         ],
@@ -530,12 +530,44 @@ def _register_chinese_pdf_font() -> str:
     return cid_name
 
 
+def filter_plan_for_actor(plan: DramaStoryboardPlan, actor_name: str = "") -> DramaStoryboardPlan:
+    """按单个角色筛选演员台本，仅保留该角色台词及必要公共动作提示，不修改原分镜。"""
+    target = (actor_name or "").strip()
+    if not target:
+        return plan
+
+    filtered_shots = []
+    for s in plan.shots:
+        sp = _infer_shot_speaker(s).strip()
+        is_silent = _is_silent_dialogue(s.dialogue)
+        if sp == target:
+            filtered_shots.append(s.model_copy(deep=True))
+        elif is_silent and sp in ("", "动作", "动作/旁白", "无台词", "旁白", "全员"):
+            filtered_shots.append(s.model_copy(deep=True))
+
+    filtered_briefs = [
+        b for b in (plan.actor_briefs or []) if target in str(b)
+    ]
+    total_sec = sum(float(s.estimated_duration_sec or 0) for s in filtered_shots)
+    return plan.model_copy(
+        deep=True,
+        update={
+            "shots": filtered_shots,
+            "actor_briefs": filtered_briefs,
+            "total_estimated_sec": total_sec,
+        },
+    )
+
+
 def render_actor_script_pdf(
     plan: DramaStoryboardPlan,
     project_name: str,
     episode_label: str,
+    actor_name: str = "",
+    version_label: str = "",
 ) -> bytes:
     """直接生成演员专属走戏本 PDF（.pdf），排版清爽、大字号台词、无摄影术语。"""
+    plan = filter_plan_for_actor(plan, actor_name)
     import html as _html
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
@@ -605,8 +637,10 @@ def render_actor_script_pdf(
     story: list[Any] = []
 
     # 1. 顶部标题区
+    role_suffix = f"（{actor_name.strip()} 专属台本）" if (actor_name or "").strip() else "（全部演员走戏本）"
+    ver_suffix = f" · {version_label.strip()}" if (version_label or "").strip() else ""
     story.append(
-        Paragraph(_e(f"{project_name} · {episode_label}《{plan.episode_title}》演员走戏本"), s_title)
+        Paragraph(_e(f"{project_name} · {episode_label}{ver_suffix}《{plan.episode_title}》{role_suffix}"), s_title)
     )
     story.append(
         Paragraph(
@@ -1029,12 +1063,44 @@ def _register_chinese_pdf_font() -> str:
     return cid_name
 
 
+def filter_plan_for_actor(plan: DramaStoryboardPlan, actor_name: str = "") -> DramaStoryboardPlan:
+    """按单个角色筛选演员台本，仅保留该角色台词及必要公共动作提示，不修改原分镜。"""
+    target = (actor_name or "").strip()
+    if not target:
+        return plan
+
+    filtered_shots = []
+    for s in plan.shots:
+        sp = _infer_shot_speaker(s).strip()
+        is_silent = _is_silent_dialogue(s.dialogue)
+        if sp == target:
+            filtered_shots.append(s.model_copy(deep=True))
+        elif is_silent and sp in ("", "动作", "动作/旁白", "无台词", "旁白", "全员"):
+            filtered_shots.append(s.model_copy(deep=True))
+
+    filtered_briefs = [
+        b for b in (plan.actor_briefs or []) if target in str(b)
+    ]
+    total_sec = sum(float(s.estimated_duration_sec or 0) for s in filtered_shots)
+    return plan.model_copy(
+        deep=True,
+        update={
+            "shots": filtered_shots,
+            "actor_briefs": filtered_briefs,
+            "total_estimated_sec": total_sec,
+        },
+    )
+
+
 def render_actor_script_pdf(
     plan: DramaStoryboardPlan,
     project_name: str,
     episode_label: str,
+    actor_name: str = "",
+    version_label: str = "",
 ) -> bytes:
     """直接生成演员专属走戏本 PDF（.pdf），排版清爽、大字号台词、无摄影术语。"""
+    plan = filter_plan_for_actor(plan, actor_name)
     import html as _html
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
@@ -1104,8 +1170,10 @@ def render_actor_script_pdf(
     story: list[Any] = []
 
     # 1. 顶部标题区
+    role_suffix = f"（{actor_name.strip()} 专属台本）" if (actor_name or "").strip() else "（全部演员走戏本）"
+    ver_suffix = f" · {version_label.strip()}" if (version_label or "").strip() else ""
     story.append(
-        Paragraph(_e(f"{project_name} · {episode_label}《{plan.episode_title}》演员走戏本"), s_title)
+        Paragraph(_e(f"{project_name} · {episode_label}{ver_suffix}《{plan.episode_title}》{role_suffix}"), s_title)
     )
     story.append(
         Paragraph(
@@ -1292,12 +1360,44 @@ def _register_chinese_pdf_font() -> str:
     return cid_name
 
 
+def filter_plan_for_actor(plan: DramaStoryboardPlan, actor_name: str = "") -> DramaStoryboardPlan:
+    """按单个角色筛选演员台本，仅保留该角色台词及必要公共动作提示，不修改原分镜。"""
+    target = (actor_name or "").strip()
+    if not target:
+        return plan
+
+    filtered_shots = []
+    for s in plan.shots:
+        sp = _infer_shot_speaker(s).strip()
+        is_silent = _is_silent_dialogue(s.dialogue)
+        if sp == target:
+            filtered_shots.append(s.model_copy(deep=True))
+        elif is_silent and sp in ("", "动作", "动作/旁白", "无台词", "旁白", "全员"):
+            filtered_shots.append(s.model_copy(deep=True))
+
+    filtered_briefs = [
+        b for b in (plan.actor_briefs or []) if target in str(b)
+    ]
+    total_sec = sum(float(s.estimated_duration_sec or 0) for s in filtered_shots)
+    return plan.model_copy(
+        deep=True,
+        update={
+            "shots": filtered_shots,
+            "actor_briefs": filtered_briefs,
+            "total_estimated_sec": total_sec,
+        },
+    )
+
+
 def render_actor_script_pdf(
     plan: DramaStoryboardPlan,
     project_name: str,
     episode_label: str,
+    actor_name: str = "",
+    version_label: str = "",
 ) -> bytes:
     """直接生成演员专属走戏本 PDF（.pdf），排版清爽、大字号台词、无摄影术语。"""
+    plan = filter_plan_for_actor(plan, actor_name)
     import html as _html
     from reportlab.lib import colors
     from reportlab.lib.pagesizes import A4
@@ -1367,8 +1467,10 @@ def render_actor_script_pdf(
     story: list[Any] = []
 
     # 1. 顶部标题区
+    role_suffix = f"（{actor_name.strip()} 专属台本）" if (actor_name or "").strip() else "（全部演员走戏本）"
+    ver_suffix = f" · {version_label.strip()}" if (version_label or "").strip() else ""
     story.append(
-        Paragraph(_e(f"{project_name} · {episode_label}《{plan.episode_title}》演员走戏本"), s_title)
+        Paragraph(_e(f"{project_name} · {episode_label}{ver_suffix}《{plan.episode_title}》{role_suffix}"), s_title)
     )
     story.append(
         Paragraph(

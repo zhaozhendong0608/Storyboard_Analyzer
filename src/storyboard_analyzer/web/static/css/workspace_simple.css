@@ -205,10 +205,11 @@ main.sw-main { min-height: calc(100vh - 160px); padding: 28px 0 56px; }
 }
 
 @media (max-width: 900px) {
+  html, body { overflow-x: hidden; max-width: 100vw; }
   .sw-nav { display: none; }
   .sw-hero { grid-template-columns: 1fr; gap: 22px; }
   .sw-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  body { padding-bottom: 72px; }
+  body { padding-bottom: 92px; }
   .sw-dock {
     display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 25;
     background: var(--head); backdrop-filter: blur(16px);
@@ -217,15 +218,26 @@ main.sw-main { min-height: calc(100vh - 160px); padding: 28px 0 56px; }
   }
   .sw-dock a, .sw-dock button {
     display: flex; flex-direction: column; align-items: center; gap: 2px;
-    font-size: 11px; color: var(--muted); flex: 1; padding: 4px 2px;
+    font-size: 11px; color: var(--muted); flex: 1; padding: 6px 2px; min-height: 44px;
   }
   .sw-dock .on { color: var(--ac); font-weight: 700; }
-  .sw-submit-bar { bottom: calc(56px + env(safe-area-inset-bottom)); }
-  .sw-toast { bottom: 86px; }
+  .sw-submit-bar { bottom: calc(60px + env(safe-area-inset-bottom)); padding-bottom: 10px; }
+  .sw-toast { bottom: 92px; max-width: calc(100vw - 32px); text-align: center; }
+  .sw-shot-actions .sw-btn { min-height: 42px; padding: 10px 14px; }
 }
 @media (max-width: 560px) {
   .sw-grid { grid-template-columns: 1fr; }
-  .sw-card { padding: 16px; }
-  .sw-bar { min-height: 58px; }
-  .sw-brand { font-size: 19px; }
+  .sw-card { padding: 14px; }
+  .sw-shot-stage { padding: 14px; }
+  .sw-shot-visual { padding: 16px; }
+  .sw-bar { min-height: 56px; gap: 6px; }
+  .sw-brand { font-size: 17px; }
+  .sw-pill { font-size: 11.5px; padding: 3px 8px; max-width: 155px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sw-shot-actions { flex-direction: column; align-items: stretch; }
+  .sw-shot-actions .row { width: 100%; justify-content: space-between; }
+  .sw-shot-actions .sw-btn.main { flex: 1; justify-content: center; font-size: 15px; }
+}
+@media (max-width: 390px) {
+  .sw-brand span { font-size: 15px; }
+  .sw-btn.sm { padding: 7px 10px; font-size: 12.5px; }
 }
