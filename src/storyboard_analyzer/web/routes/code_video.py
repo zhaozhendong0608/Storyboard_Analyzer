@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 
 from ...code_video import (
@@ -22,8 +22,10 @@ from ...code_video import (
     RenderTaskConfig,
     SegmentPatchRequest,
     ShotSegment,
+    build_global_fix_prompt,
     build_initial_code_prompt,
     check_code_video_environment,
+    ensure_style_head_tags,
     execute_segment_patch_loop,
     export_zero_api_prompt,
     extract_html_from_llm_response,
@@ -107,6 +109,15 @@ class GenerateCodeRequest(BaseModel):
 class ApplyHtmlRequest(BaseModel):
     html_content: str = Field(min_length=10)
     note: str = Field(default="回填外部 AI 生成的代码")
+
+
+class GlobalFixRequest(BaseModel):
+    """浏览器运行时报错或 --check 质检错误的一键 AI 全局修复请求。"""
+
+    error_message: str = Field(default="")
+    extra_instruction: str = Field(default="")
+    include_check: bool = Field(default=True)
+    aspect: AspectRatio = Field(default="16:9")
 
 
 class CheckRequest(BaseModel):
@@ -378,7 +389,7 @@ def import_from_drama_studio(req: ImportDramaRequest) -> dict[str, Any]:
 
 @router.post("/projects/{project_id}/style")
 def switch_project_style(project_id: str, req: SwitchStyleRequest) -> dict[str, Any]:
-    """切换项目视觉风格并同步刷新 BB-Video 运行时。"""
+    """切换项目视觉风格并同步刷新 BB-Video 运行时及 index.html <head> 依赖。"""
     store = get_code_video_store()
     try:
         project = store.get_project(project_id)
@@ -387,7 +398,14 @@ def switch_project_style(project_id: str, req: SwitchStyleRequest) -> dict[str, 
 
     store.create_snapshot(project_id, note=f"切换风格前备份（{project.style_id} -> {req.style_id}）")
     updated = store.update_project(project_id, style_id=req.style_id)
-    sync_style_runtime_lib(store.project_dir(project_id), req.style_id)
+    pdir = store.project_dir(project_id)
+    sync_style_runtime_lib(pdir, req.style_id)
+    # 同步刷新 index.html 的 <head> 依赖标签，从源头避免旧风格脚本残留导致 ReferenceError
+    current_html = store.read_project_file(project_id, "index.html")
+    if current_html.strip():
+        fixed_html = ensure_style_head_tags(current_html, req.style_id, project_dir=pdir)
+        if fixed_html != current_html:
+            store.write_project_file(project_id, "index.html", fixed_html)
     return {"ok": True, "project": updated.model_dump()}
 
 
@@ -492,7 +510,11 @@ def generate_initial_code(project_id: str, req: GenerateCodeRequest) -> dict[str
     store.create_snapshot(project_id, note="AI 初始代码生成前备份")
     try:
         raw_reply = _call_configured_llm(sys_p, usr_p)
-        html_code = extract_html_from_llm_response(raw_reply)
+        html_code = ensure_style_head_tags(
+            extract_html_from_llm_response(raw_reply),
+            project.style_id,
+            project_dir=pdir,
+        )
         store.write_project_file(project_id, "index.html", html_code)
 
         # 生成后自动跑一次 --check，若存在 JS 报错或明显文字重叠/出画，自动回喂 AI 自愈 1 次
@@ -513,7 +535,11 @@ def generate_initial_code(project_id: str, req: GenerateCodeRequest) -> dict[str
                 f"```text\n{feedback}\n```"
             )
             raw_reply2 = _call_configured_llm(sys_p, fix_prompt)
-            html_code = extract_html_from_llm_response(raw_reply2)
+            html_code = ensure_style_head_tags(
+                extract_html_from_llm_response(raw_reply2),
+                project.style_id,
+                project_dir=pdir,
+            )
             store.write_project_file(project_id, "index.html", html_code)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"AI 代码生成失败：{exc}") from exc
@@ -521,17 +547,101 @@ def generate_initial_code(project_id: str, req: GenerateCodeRequest) -> dict[str
     return {"ok": True, "mode": "api", "shots": _build_shot_segments(store, project_id)}
 
 
+@router.get("/projects/{project_id}/source")
+def get_project_source(project_id: str) -> dict[str, Any]:
+    """读取项目当前 index.html 源码，供前端快捷查看与手动编辑。"""
+    store = get_code_video_store()
+    try:
+        project = store.get_project(project_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "project_id": project_id,
+        "style_id": project.style_id,
+        "html_content": store.read_project_file(project_id, "index.html"),
+    }
+
+
 @router.post("/projects/{project_id}/apply-html")
 def apply_external_html(project_id: str, req: ApplyHtmlRequest) -> dict[str, Any]:
-    """回填用户在 Google AI Studio 等网页版生成的 index.html 代码。"""
+    """回填用户在外部 AI 或内置源码编辑器修改的 index.html 代码，并自动校验 <head> 依赖。"""
     store = get_code_video_store()
+    project = store.get_project(project_id)
+    pdir = store.project_dir(project_id)
     store.create_snapshot(project_id, note=req.note)
     try:
         html_code = extract_html_from_llm_response(req.html_content)
     except ValueError:
         html_code = req.html_content
+    html_code = ensure_style_head_tags(html_code, project.style_id, project_dir=pdir)
     store.write_project_file(project_id, "index.html", html_code)
-    return {"ok": True, "shots": _build_shot_segments(store, project_id)}
+    return {
+        "ok": True,
+        "shots": _build_shot_segments(store, project_id),
+        "snapshots": [s.model_dump() for s in store.list_snapshots(project_id)],
+    }
+
+
+@router.post("/projects/{project_id}/fix-runtime")
+def fix_runtime_errors(project_id: str, req: GlobalFixRequest) -> dict[str, Any]:
+    """一键 AI 全局修复：自动备份快照 → 结合运行时报错与 --check 问题修复整份 index.html → 自动二次校验。"""
+    store = get_code_video_store()
+    try:
+        project = store.get_project(project_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    pdir = store.project_dir(project_id)
+    sync_style_runtime_lib(pdir, project.style_id)
+
+    # 先收集最新 --check 质检问题（若开启）
+    lint_messages: list[str] = []
+    extra_err = req.error_message.strip()
+    if req.include_check:
+        pre_res, pre_issues = run_check(pdir, aspect=req.aspect, offline=True)
+        for item in pre_issues:
+            prefix = f"[{item.level}] {item.time_label} " if item.time_label else f"[{item.level}] "
+            lint_messages.append(f"{prefix}{item.message}".strip())
+        if not pre_res.ok and not extra_err:
+            raw_out = (pre_res.stderr or pre_res.stdout or "").strip()
+            if raw_out:
+                extra_err = raw_out[:2500]
+
+    snap = store.create_snapshot(project_id, note="一键 AI 全局修复前备份")
+    current_html = store.read_project_file(project_id, "index.html")
+    sys_p, usr_p = build_global_fix_prompt(
+        style_id=project.style_id,
+        current_html=current_html,
+        brief_md=store.read_project_file(project_id, "brief.md"),
+        timeline_data=load_timeline(pdir),
+        error_message=extra_err,
+        lint_issues=lint_messages,
+        extra_instruction=req.extra_instruction,
+    )
+    try:
+        raw_reply = _call_configured_llm(sys_p, usr_p)
+        fixed_html = ensure_style_head_tags(
+            extract_html_from_llm_response(raw_reply),
+            project.style_id,
+            project_dir=pdir,
+        )
+        store.write_project_file(project_id, "index.html", fixed_html)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"AI 全局修复失败：{exc}") from exc
+
+    post_res, post_issues = run_check(pdir, aspect=req.aspect, offline=True)
+    remaining_errors = sum(1 for i in post_issues if i.level == "error")
+    return {
+        "ok": True,
+        "check_ok": post_res.ok,
+        "snapshot_id": snap.snapshot_id,
+        "remaining_errors": remaining_errors,
+        "warning_count": sum(1 for i in post_issues if i.level == "warning"),
+        "issues": [i.model_dump() for i in post_issues],
+        "shots": _build_shot_segments(store, project_id),
+        "snapshots": [s.model_dump() for s in store.list_snapshots(project_id)],
+    }
 
 
 @router.post("/projects/{project_id}/patch-segment")
@@ -637,8 +747,38 @@ def render_project_segment_preview(project_id: str, req: SegmentPreviewRequest) 
 # ------------------------------------------------------------------
 
 
+_PREVIEW_ERROR_PROBE = """<script>
+(function(){
+  if (window.__cvProbeInstalled) return;
+  window.__cvProbeInstalled = true;
+  function send(msg){
+    try { window.parent.postMessage({ type: 'cv_runtime_error', message: String(msg || '') }, window.location.origin); } catch(_) {}
+  }
+  window.addEventListener('error', function(e){
+    var loc = (e.filename ? e.filename.split('/').pop() : 'index.html') + (e.lineno ? ':' + e.lineno : '');
+    send((e.error && e.error.stack) || (e.message + ' (' + loc + ')'));
+  });
+  window.addEventListener('unhandledrejection', function(e){
+    var r = e.reason;
+    send((r && r.stack) || (r && r.message) || String(r || 'Unhandled Promise Rejection'));
+  });
+  var origErr = console.error;
+  console.error = function(){
+    try {
+      var text = Array.prototype.slice.call(arguments).map(function(a){
+        if (a instanceof Error) return a.stack || a.message;
+        return typeof a === 'object' ? JSON.stringify(a) : String(a);
+      }).join(' ');
+      if (/ReferenceError|TypeError|SyntaxError|RangeError|Error:|Uncaught/i.test(text)) send(text);
+    } catch(_) {}
+    return origErr.apply(console, arguments);
+  };
+})();
+</script>"""
+
+
 @router.get("/projects/{project_id}/files/{filepath:path}")
-def serve_project_file(project_id: str, filepath: str) -> FileResponse:
+def serve_project_file(project_id: str, filepath: str, preview: int = 0) -> Any:
     """安全只读返回代码视频项目目录内的静态资源（防路径穿越）。"""
     store = get_code_video_store()
     try:
@@ -665,6 +805,18 @@ def serve_project_file(project_id: str, filepath: str) -> FileResponse:
 
     if not target.is_file():
         raise HTTPException(status_code=404, detail=f"文件不存在：{rel}")
+
+    # 预览模式下为 index.html 注入极简运行时抓错探针（不修改磁盘原文件）
+    if preview == 1 and rel.lower() == "index.html":
+        html_text = target.read_text(encoding="utf-8", errors="ignore")
+        if "<head" in html_text.lower():
+            idx = html_text.lower().find("<head")
+            gt = html_text.find(">", idx)
+            if gt != -1:
+                html_text = html_text[: gt + 1] + "\n" + _PREVIEW_ERROR_PROBE + "\n" + html_text[gt + 1 :]
+        else:
+            html_text = _PREVIEW_ERROR_PROBE + "\n" + html_text
+        return HTMLResponse(content=html_text, headers={"Cache-Control": "no-store"})
 
     return FileResponse(
         path=target,

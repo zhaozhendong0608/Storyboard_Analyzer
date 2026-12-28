@@ -148,6 +148,20 @@ def sync_style_runtime_lib(project_dir: Path, style_id: str = "") -> int:
                 if not dst.exists():
                     shutil.copytree(item, dst)
                     copied += 1
+
+    # 按当前风格刷新 lib/fonts.css，避免切换风格后沿用旧风格字体表
+    clean_style = (style_id or "").strip().lower()
+    font_map = {
+        "whiteboard": "fonts.css",
+        "ink": "fonts-ink.css",
+        "riso": "fonts-riso.css",
+    }
+    font_name = font_map.get(clean_style)
+    if font_name:
+        src_font = bb_root / "explainer" / "runtime" / font_name
+        if src_font.is_file():
+            shutil.copy2(src_font, lib_dir / "fonts.css")
+            copied += 1
     return copied
 
 
@@ -365,6 +379,8 @@ def build_render_command(project_dir: Path, config: RenderTaskConfig) -> list[st
         cmd.append("--no-bgm")
     if config.offline:
         cmd.append("--offline")
+    if config.force:
+        cmd.append("--force")
     return cmd
 
 

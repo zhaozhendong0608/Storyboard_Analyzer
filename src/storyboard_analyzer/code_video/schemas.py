@@ -139,6 +139,7 @@ class RenderTaskConfig(BaseModel):
     allow_font_fallback: bool = Field(default=True, description="离线或字体缺失时是否允许使用备用字体")
     no_bgm: bool = Field(default=False, description="是否临时关闭背景音乐")
     offline: bool = Field(default=False, description="是否强制离线渲染")
+    force: bool = Field(default=False, description="忽略自动检查错误并强制渲染成片（--force）")
 
 
 class CodeVideoProject(BaseModel):

@@ -11,6 +11,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+from .env_check import get_bb_video_root
 from .schemas import BaseImageAsset
 from .styles import get_style
 
@@ -225,5 +226,174 @@ def build_segment_patch_prompt(
             "\n## 7. 上一轮 --check 质检报错（本次必须全部修复）\n"
             + "\n".join(f"- {err}" for err in lint_errors)
         )
+
+    return system_prompt, "\n".join(user_parts)
+
+
+_HEAD_BLOCK_RE = re.compile(r"(<head\b[^>]*>)([\s\S]*?)(</head>)", re.IGNORECASE)
+_TITLE_TAG_RE = re.compile(r"<title\b[^>]*>[\s\S]*?</title>", re.IGNORECASE)
+_META_TAG_RE = re.compile(r"<meta\b[^>]*>", re.IGNORECASE)
+_STYLE_TAG_RE = re.compile(r"<style\b[^>]*>[\s\S]*?</style>", re.IGNORECASE)
+_LINK_TAG_RE = re.compile(r"<link\b[^>]*>", re.IGNORECASE)
+_SCRIPT_SRC_TAG_RE = re.compile(r"""<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>\s*</script>""", re.IGNORECASE)
+
+
+def _resolve_style_template_html(style_id: str) -> str:
+    """读取指定视觉风格对应的 BB-Video 官方模板 index.html 内容。"""
+    bb_root = get_bb_video_root()
+    clean = (style_id or "whiteboard").strip().lower()
+    candidates = [
+        bb_root / "explainer" / "templates" / clean / "index.html",
+        bb_root / "styles" / clean / "index.html",
+        bb_root / "promo" / "templates" / "project" / "index.html",
+    ]
+    for fp in candidates:
+        if fp.is_file():
+            return fp.read_text(encoding="utf-8", errors="ignore")
+    return ""
+
+
+def ensure_style_head_tags(
+    html: str,
+    style_id: str,
+    *,
+    project_dir: Path | None = None,
+) -> str:
+    """源头防呆：校验并同步 index.html 的 <head> 依赖标签与当前 style_id 一致。
+
+    - 自动清除旧风格残留的 lib/<old>.css 与 lib/<old>.js，替换为当前风格官方模板所需的依赖；
+    - 保留原文档的 <title>、<meta> 与自定义内联 <style>；
+    - 自动补齐 assets/manifest.js 与 timeline.js（若项目存在对应文件或原文档已引用）。
+    """
+    if not html or not style_id:
+        return html
+
+    head_match = _HEAD_BLOCK_RE.search(html)
+    if not head_match:
+        return html
+
+    tpl_html = _resolve_style_template_html(style_id)
+    tpl_head_match = _HEAD_BLOCK_RE.search(tpl_html) if tpl_html else None
+    if not tpl_head_match:
+        return html
+
+    cur_head = head_match.group(2)
+    tpl_head = tpl_head_match.group(2)
+
+    # 1. 保留原文档的 <meta> 与 <title>
+    metas = _META_TAG_RE.findall(cur_head) or ['<meta charset="utf-8">']
+    title_m = _TITLE_TAG_RE.search(cur_head)
+    title_tag = title_m.group(0) if title_m else "<title>FrameMind Code Video</title>"
+
+    # 2. 提取官方模板中的 <link> 与 <script src="...">
+    tpl_links = _LINK_TAG_RE.findall(tpl_head)
+    tpl_scripts: list[tuple[str, str]] = [
+        (m.group(1).strip(), m.group(0))
+        for m in _SCRIPT_SRC_TAG_RE.finditer(tpl_head)
+    ]
+
+    # 3. 保留原文档内联 <style>；若原文档无 <style> 且模板有，则继承模板 <style>
+    styles = _STYLE_TAG_RE.findall(cur_head) or _STYLE_TAG_RE.findall(tpl_head)
+
+    # 4. 确保 assets/manifest.js、characters.js、timeline.js 正确挂接（去重且不重复引入）
+    ordered_scripts: list[str] = []
+    seen_src: set[str] = set()
+
+    def _add_script(src: str, tag: str | None = None) -> None:
+        key = src.strip()
+        if not key or key in seen_src:
+            return
+        seen_src.add(key)
+        ordered_scripts.append(tag or f'<script src="{key}"></script>')
+
+    for src, tag in tpl_scripts:
+        # 若模板引用了本地不存在的 characters.js，先按项目实际存在情况决定
+        if src == "characters.js" and project_dir and not (project_dir / "characters.js").is_file():
+            continue
+        _add_script(src, tag)
+
+    # 若项目包含 assets/manifest.js 或原文档已引入，则确保引入
+    has_manifest = (
+        (project_dir is not None and (project_dir / "assets" / "manifest.js").is_file())
+        or "assets/manifest.js" in cur_head
+    )
+    if has_manifest:
+        _add_script("assets/manifest.js")
+
+    # 旁白驱动模式（存在 timeline.js）确保引入 timeline.js
+    has_timeline = (
+        (project_dir is not None and (project_dir / "timeline.js").is_file())
+        or "timeline.js" in cur_head
+    )
+    if has_timeline:
+        _add_script("timeline.js")
+
+    new_head_lines = [
+        *metas,
+        title_tag,
+        *tpl_links,
+        *styles,
+        *ordered_scripts,
+    ]
+    new_head_block = f"{head_match.group(1)}\n" + "\n".join(new_head_lines) + f"\n{head_match.group(3)}"
+    return html[: head_match.start()] + new_head_block + html[head_match.end() :]
+
+
+def build_global_fix_prompt(
+    *,
+    style_id: str,
+    current_html: str,
+    brief_md: str,
+    timeline_data: dict[str, Any],
+    error_message: str = "",
+    lint_issues: list[str] | None = None,
+    extra_instruction: str = "",
+) -> tuple[str, str]:
+    """组装浏览器运行时报错 / 质检错误的一键 AI 全局修复 Prompt。"""
+    style = get_style(style_id) or {"id": style_id, "name_zh": style_id}
+    style_md = _load_style_md_excerpt(style_id, max_chars=20000)
+
+    system_prompt = (
+        "你是 FrameMind 代码视频首席排错与自愈工程师，精通 BB-Video 渲染引擎与 --check 自动质检规范。\n"
+        "你的任务是根据浏览器运行时报错堆栈与 --check 质检问题，**对整份 index.html（包括 <head> 依赖、全局布局与所有 @shot 片段）进行精准修复**。\n"
+        "必须严格保留所有 `// @shot:start id=<id>` 与 `// @shot:end id=<id>` 锚点，修复所有报错与重叠/出画/缺参问题，并直接输出完整的 HTML 文档（包裹在 ```html ... ``` 中）。\n\n"
+        f"{SHOT_ANCHOR_SPEC_MD}"
+    )
+
+    compact_lines = [
+        {
+            "id": l.get("id"),
+            "start": l.get("start"),
+            "end": l.get("end"),
+            "text": l.get("text", ""),
+        }
+        for l in (timeline_data.get("lines") or [])
+    ]
+
+    diag_blocks: list[str] = []
+    if (error_message or "").strip():
+        diag_blocks.append("### 浏览器/渲染运行时报错\n```text\n" + error_message.strip()[:3000] + "\n```")
+    if lint_issues:
+        diag_blocks.append(
+            "### render.mjs --check 自动质检问题列表\n"
+            + "\n".join(f"- {item}" for item in lint_issues[:30])
+        )
+    if not diag_blocks:
+        diag_blocks.append("（未提供具体报错堆栈，请全面检查语法、API 签名、T.word 参数、排版重叠与画面安全区。）")
+
+    user_parts = [
+        f"## 1. 目标视觉风格：{style.get('name_zh', style_id)} (`{style_id}`)",
+        style_md,
+        "\n## 2. 本次必须全部修复的报错与质检问题",
+        "\n\n".join(diag_blocks),
+        "\n## 3. 配音时间轴（timeline.json 精简版）",
+        "```json\n" + json.dumps(compact_lines, ensure_ascii=False, indent=2) + "\n```",
+        "\n## 4. 项目事实与文案（brief.md）",
+        brief_md.strip() or "（无）",
+        "\n## 5. 当前待修复的完整 index.html",
+        "```html\n" + current_html.strip() + "\n```",
+    ]
+    if (extra_instruction or "").strip():
+        user_parts.append(f"\n## 6. 用户补充修复要求\n{extra_instruction.strip()}")
 
     return system_prompt, "\n".join(user_parts)

@@ -16,8 +16,43 @@
     lintIssues: [],
     selectedShotId: "",
     aspect: "16:9",
+    lastRuntimeError: "",
     initialized: false,
   };
+
+  function _showRuntimeError(msg) {
+    const clean = String(msg || "").trim();
+    if (!clean) return;
+    // 多条报错去重拼接，避免刷屏
+    if (state.lastRuntimeError && state.lastRuntimeError.includes(clean)) return;
+    state.lastRuntimeError = state.lastRuntimeError ? `${state.lastRuntimeError}\n${clean}` : clean;
+    const banner = document.getElementById("cvRuntimeErrorBanner");
+    const textEl = document.getElementById("cvRuntimeErrorText");
+    if (textEl) textEl.textContent = state.lastRuntimeError;
+    if (banner) banner.style.display = "flex";
+  }
+
+  function cvDismissRuntimeError() {
+    state.lastRuntimeError = "";
+    const banner = document.getElementById("cvRuntimeErrorBanner");
+    const textEl = document.getElementById("cvRuntimeErrorText");
+    if (textEl) textEl.textContent = "";
+    if (banner) banner.style.display = "none";
+  }
+
+  function _toggleRenderForceBar(show) {
+    const bar = document.getElementById("cvRenderForceBar");
+    if (bar) bar.style.display = show ? "flex" : "none";
+  }
+
+  // 监听同源预览 iframe 探针上报的运行时报错
+  window.addEventListener("message", (event) => {
+    if (event.origin !== window.location.origin) return;
+    const data = event.data;
+    if (data && data.type === "cv_runtime_error" && data.message) {
+      _showRuntimeError(data.message);
+    }
+  });
 
   function _setStatus(msg) {
     const el = document.getElementById("cvStatusLine");
@@ -229,10 +264,11 @@
   function cvRefreshPreview() {
     const iframe = document.getElementById("cvPreviewIframe");
     if (!iframe || !state.currentProjectId) return;
+    cvDismissRuntimeError();
     const ts = Date.now();
     iframe.src = `/api/code-video/projects/${state.currentProjectId}/files/index.html?aspect=${encodeURIComponent(
       state.aspect
-    )}&_t=${ts}`;
+    )}&preview=1&_t=${ts}`;
   }
 
   function cvOpenCopyModal() {
@@ -448,17 +484,106 @@
       box.innerHTML = `<div style="padding:10px;border-radius:8px;border:1px solid var(--ok);color:var(--ok);font-size:12px;">✓ 当前无 Lint 问题！</div>`;
       return;
     }
-    box.innerHTML = state.lintIssues
-      .map(
-        (i) => `<div style="padding:8px 10px;border-radius:8px;border:1px solid var(--border);margin-bottom:6px;background:var(--bg);font-size:12px;">
+    const actionBar = `<div style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap;">
+      <button type="button" class="primary-btn" style="flex:1;padding:6px 10px;font-size:12px;" onclick="cvFixRuntimeError('check')">✨ 一键 AI 修复全部质检错误</button>
+      <button type="button" class="ghost-btn" style="padding:6px 9px;font-size:12px;" onclick="cvOpenSourceModal()">📝 源码</button>
+    </div>`;
+    box.innerHTML =
+      actionBar +
+      state.lintIssues
+        .map(
+          (i) => `<div style="padding:8px 10px;border-radius:8px;border:1px solid var(--border);margin-bottom:6px;background:var(--bg);font-size:12px;">
         <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
           <span style="color:${i.level === "error" ? "var(--danger)" : "var(--accent)"};font-weight:600;">${i.level.toUpperCase()} · ${i.time_label || ""}</span>
           ${i.shot_id ? `<button type="button" class="ghost-btn" style="padding:2px 6px;font-size:11px;" onclick="cvJumpToShot('${i.shot_id}')">定位修复</button>` : ""}
         </div>
         <div style="color:var(--ink);">${i.message}</div>
       </div>`
-      )
-      .join("");
+        )
+        .join("");
+  }
+
+  async function cvFixRuntimeError(mode) {
+    if (!state.currentProjectId) return;
+    _toggleRenderForceBar(false);
+    const label = mode === "runtime" ? "预览运行时报错" : "全部质检错误";
+    _setStatus(`正在备份快照并调用 AI 全局修复（${label}），请稍候...`);
+    try {
+      const data = await _api(`/api/code-video/projects/${state.currentProjectId}/fix-runtime`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          error_message: state.lastRuntimeError || "",
+          include_check: true,
+          aspect: state.aspect,
+        }),
+      });
+      state.shots = data.shots || state.shots;
+      state.snapshots = data.snapshots || state.snapshots;
+      state.lintIssues = data.issues || [];
+      cvRenderShots();
+      cvRenderSnapshots();
+      cvRenderLint();
+      cvRefreshPreview();
+      if (data.remaining_errors === 0) {
+        _setStatus(`✓ AI 全局修复完成且质检通过！已自动备份快照 ${data.snapshot_id}，现在可直接导出 MP4。`);
+      } else {
+        cvSwitchRightTab("lint");
+        _setStatus(`⚠ AI 全局修复已写回（快照 ${data.snapshot_id}），仍有 ${data.remaining_errors} 个质检错误，可继续一键修复或强制导出。`);
+      }
+    } catch (err) {
+      _setStatus(`AI 全局修复失败：${err.message}`);
+    }
+  }
+
+  async function cvOpenSourceModal() {
+    if (!state.currentProjectId) {
+      _setStatus("请先选择或创建一个代码视频项目");
+      return;
+    }
+    try {
+      const data = await _api(`/api/code-video/projects/${state.currentProjectId}/source`);
+      const modal = document.getElementById("cvSourceModal");
+      const editor = document.getElementById("cvSourceEditor");
+      const meta = document.getElementById("cvSourceMeta");
+      if (editor) editor.value = data.html_content || "";
+      if (meta) meta.textContent = `${data.project_id} · style=${data.style_id}`;
+      if (modal) modal.style.display = "flex";
+    } catch (err) {
+      _setStatus(`读取源码失败：${err.message}`);
+    }
+  }
+
+  function cvCloseSourceModal() {
+    const modal = document.getElementById("cvSourceModal");
+    if (modal) modal.style.display = "none";
+  }
+
+  async function cvSaveSourceHtml() {
+    if (!state.currentProjectId) return;
+    const editor = document.getElementById("cvSourceEditor");
+    const html_content = (editor?.value || "").trim();
+    if (html_content.length < 10) {
+      _setStatus("源码内容过短，已取消保存");
+      return;
+    }
+    _setStatus("正在保存源码并校验 <head> 依赖...");
+    try {
+      const data = await _api(`/api/code-video/projects/${state.currentProjectId}/apply-html`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ html_content, note: "网页源码编辑器手动修改" }),
+      });
+      state.shots = data.shots || state.shots;
+      state.snapshots = data.snapshots || state.snapshots;
+      cvRenderShots();
+      cvRenderSnapshots();
+      cvCloseSourceModal();
+      cvRefreshPreview();
+      _setStatus("✓ 源码已保存（已自动备份快照并对齐 <head> 依赖），画布已刷新。");
+    } catch (err) {
+      _setStatus(`保存源码失败：${err.message}`);
+    }
   }
 
   function cvJumpToShot(shotId) {
@@ -553,21 +678,27 @@
     }
   }
 
-  async function cvRenderVideo(draft) {
+  async function cvRenderVideo(draft, force = false) {
     if (!state.currentProjectId) return;
-    _setStatus(`正在渲染 ${state.aspect} ${draft ? "草稿" : "成片"} MP4（约需 15~60 秒，请稍候）...`);
+    _toggleRenderForceBar(false);
+    const modeLabel = force ? "强制成片 (--force)" : draft ? "草稿" : "成片";
+    _setStatus(`正在渲染 ${state.aspect} ${modeLabel} MP4（约需 15~60 秒，请稍候）...`);
     try {
       const data = await _api(`/api/code-video/projects/${state.currentProjectId}/render`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ aspect: state.aspect, draft }),
+        body: JSON.stringify({ aspect: state.aspect, draft: Boolean(draft), force: Boolean(force) }),
       });
       _renderOutputsBar(data.outputs);
       const vurl = data.outputs?.video;
       _setStatus(vurl ? `✓ 渲染完成！已触发自动下载，也可在下方产物栏随时播放/下载。` : "渲染完成");
       if (vurl) _triggerDownload(vurl);
     } catch (err) {
-      _setStatus(`渲染失败：${err.message}`);
+      const msg = String(err.message || "");
+      _setStatus(`渲染失败：${msg}`);
+      if (/--force|自动检查错误|auto.?check/i.test(msg)) {
+        _toggleRenderForceBar(true);
+      }
     }
   }
 
@@ -649,6 +780,11 @@
     cvRestoreSnapshot,
     cvRenderSegmentPreview,
     cvRenderVideo,
+    cvDismissRuntimeError,
+    cvFixRuntimeError,
+    cvOpenSourceModal,
+    cvCloseSourceModal,
+    cvSaveSourceHtml,
   });
 
   // 监听点击「代码视频」Tab 时懒加载初始化

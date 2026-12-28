@@ -3272,17 +3272,39 @@
                 <button type="button" class="ghost-btn cv-ratio-btn" data-ratio="9:16" onclick="cvSetAspect('9:16')" style="padding:4px 10px;font-size:12px;">9:16 竖屏</button>
                 <button type="button" class="ghost-btn cv-ratio-btn" data-ratio="1:1" onclick="cvSetAspect('1:1')" style="padding:4px 10px;font-size:12px;">1:1 方形</button>
               </div>
-              <div style="display:flex;gap:6px;">
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
                 <button type="button" class="ghost-btn" style="padding:4px 10px;font-size:12px;" onclick="cvRefreshPreview()">刷新画布</button>
                 <button type="button" class="ghost-btn" style="padding:4px 10px;font-size:12px;" onclick="cvRenderSegmentPreview()">试看本段</button>
                 <button type="button" class="ghost-btn" style="padding:4px 10px;font-size:12px;" onclick="cvRunCheck()">运行 --check</button>
+                <button type="button" class="ghost-btn" style="padding:4px 10px;font-size:12px;" onclick="cvOpenSourceModal()">📝 源码</button>
               </div>
+            </div>
+
+            <!-- 预览区自动抓错横幅（同源 iframe 捕获 JS 运行时异常） -->
+            <div id="cvRuntimeErrorBanner" style="display:none;flex-direction:column;gap:8px;padding:10px 12px;border-radius:8px;border:1px solid var(--danger);background:rgba(229,83,75,0.10);font-size:12px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                <strong style="color:var(--danger);">⚠ 预览画布检测到运行时报错</strong>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <button type="button" class="primary-btn" style="padding:4px 10px;font-size:12px;" onclick="cvFixRuntimeError('runtime')">✨ 一键 AI 全局修复</button>
+                  <button type="button" class="ghost-btn" style="padding:4px 9px;font-size:12px;" onclick="cvOpenSourceModal()">📝 编辑源码</button>
+                  <button type="button" class="ghost-btn" style="padding:4px 8px;font-size:12px;" onclick="cvDismissRuntimeError()">✕</button>
+                </div>
+              </div>
+              <pre id="cvRuntimeErrorText" class="mono" style="margin:0;white-space:pre-wrap;word-break:break-word;color:var(--ink);font-size:11.5px;max-height:110px;overflow-y:auto;"></pre>
             </div>
 
             <div style="display:flex;align-items:center;justify-content:center;background:var(--bg);border:1px solid var(--border);border-radius:10px;min-height:420px;padding:12px;overflow:hidden;">
               <iframe id="cvPreviewIframe" title="代码视频实时预览" style="width:100%;aspect-ratio:16/9;border:none;border-radius:8px;background:#0a0a0c;"></iframe>
             </div>
             <div id="cvStatusLine" style="font-size:12px;color:var(--ink-muted);">请先在左上角「+ 导入文案」或选择已有项目开始创作。</div>
+            <!-- 自动检查拦截渲染时的快捷处理条 -->
+            <div id="cvRenderForceBar" style="display:none;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:9px 12px;border-radius:8px;border:1px solid #d29922;background:rgba(210,153,34,0.12);font-size:12px;">
+              <span style="color:var(--ink);">⚠ 渲染因自动检查（--check）未通过而停止：可让 AI 一键修复全部错误，或忽略检查强制导出。</span>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button type="button" class="primary-btn" style="padding:4px 10px;font-size:12px;" onclick="cvFixRuntimeError('check')">✨ 一键 AI 修复质检错误</button>
+                <button type="button" class="ghost-btn" style="padding:4px 10px;font-size:12px;" onclick="cvRenderVideo(false, true)">强制导出 (--force)</button>
+              </div>
+            </div>
             <div id="cvOutputsBar" style="display:none;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 12px;border-radius:8px;border:1px solid var(--ok);background:rgba(87,171,90,0.10);font-size:12.5px;"></div>
           </div>
 
@@ -3345,6 +3367,27 @@
           </div>
           <div style="display:flex;justify-content:flex-end;">
             <button type="button" class="primary-btn" style="padding:6px 16px;font-size:13px;" onclick="cvCloseGuideModal()">知道了</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 快捷查看 / 编辑 index.html 源码弹窗 -->
+      <div id="cvSourceModal" onclick="if(event.target===this)cvCloseSourceModal()" style="display:none;position:fixed;inset:0;background:var(--overlay);z-index:215;align-items:center;justify-content:center;padding:16px;">
+        <div style="width:min(860px,95vw);height:min(84vh,760px);background:var(--surface);border:1px solid var(--border-strong);border-radius:14px;padding:18px 20px;display:flex;flex-direction:column;gap:10px;color:var(--ink);">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+            <div>
+              <strong style="font-size:14.5px;">查看 / 编辑 index.html 源码</strong>
+              <span id="cvSourceMeta" class="mono" style="margin-left:8px;font-size:12px;color:var(--ink-muted);"></span>
+            </div>
+            <button type="button" class="ghost-btn" style="padding:4px 9px;" onclick="cvCloseSourceModal()">✕</button>
+          </div>
+          <textarea id="cvSourceEditor" class="mono" spellcheck="false" style="flex:1;width:100%;padding:12px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:12px;line-height:1.55;resize:none;"></textarea>
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+            <span style="font-size:12px;color:var(--ink-muted);">保存前会自动创建版本快照，并自动校验 &lt;head&gt; 风格依赖标签。</span>
+            <div style="display:flex;gap:8px;">
+              <button type="button" class="ghost-btn" onclick="cvCloseSourceModal()">取消</button>
+              <button type="button" class="primary-btn" onclick="cvSaveSourceHtml()">保存并刷新预览</button>
+            </div>
           </div>
         </div>
       </div>

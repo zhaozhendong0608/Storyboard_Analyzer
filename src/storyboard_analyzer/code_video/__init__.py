@@ -6,8 +6,10 @@
 
 from .ai_coder import (
     SHOT_ANCHOR_SPEC_MD,
+    build_global_fix_prompt,
     build_initial_code_prompt,
     build_segment_patch_prompt,
+    ensure_style_head_tags,
     export_zero_api_prompt,
     extract_html_from_llm_response,
     format_shot_anchor_block,
@@ -69,10 +71,12 @@ __all__ = [
     "ScriptLineItem",
     "SegmentPatchRequest",
     "ShotSegment",
+    "build_global_fix_prompt",
     "build_initial_code_prompt",
     "build_render_command",
     "build_segment_patch_prompt",
     "check_code_video_environment",
+    "ensure_style_head_tags",
     "execute_segment_patch_loop",
     "export_zero_api_prompt",
     "extract_html_from_llm_response",
