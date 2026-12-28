@@ -25,19 +25,19 @@
     }
 
     [data-theme="light"] {
-      --bg: #ffffff;
-      --surface: #f7f7f8;
-      --surface-hover: #efeff1;
-      --border: #e5e5ea;
-      --border-strong: #c7c7cc;
-      --ink: #1d1d1f;
-      --ink-muted: #6e6e73;
-      --ink-faint: #aeaeb2;
-      --accent: #9a7b4f;
+      --bg: #faf9f6;
+      --surface: #ffffff;
+      --surface-hover: #f3f2ec;
+      --border: #e5e4dc;
+      --border-strong: #d4d3ca;
+      --ink: #222520;
+      --ink-muted: #686d64;
+      --ink-faint: #989c92;
+      --accent: #ed582e;
       --accent-ink: #ffffff;
       --danger: #d1242f;
-      --ok: #1a7f37;
-      --overlay: rgba(255, 255, 255, 0.92);
+      --ok: #24674c;
+      --overlay: rgba(16, 23, 15, 0.42);
     }
 
     * {
@@ -1255,10 +1255,15 @@
     .drawer-backdrop {
       position: fixed;
       inset: 0;
-      background: var(--overlay);
+      background: rgba(0, 0, 0, 0.62);
+      backdrop-filter: blur(5px);
       z-index: 60;
       display: none;
       justify-content: flex-end;
+    }
+
+    [data-theme="light"] .drawer-backdrop {
+      background: rgba(16, 23, 15, 0.36);
     }
 
     .drawer-backdrop.open {
@@ -1266,34 +1271,73 @@
     }
 
     .drawer {
-      width: 380px;
+      width: 420px;
       max-width: 92vw;
       height: 100%;
       background: var(--bg);
       border-left: 1px solid var(--border);
-      padding: 28px 24px;
+      box-shadow: -18px 0 48px rgba(0, 0, 0, 0.28);
+      padding: 24px 24px 32px;
       overflow-y: auto;
+      animation: drawerSlideIn 0.2s ease;
+    }
+
+    [data-theme="light"] .drawer {
+      background: #faf9f6;
+      box-shadow: -14px 0 42px rgba(24, 24, 20, 0.12);
+    }
+
+    @keyframes drawerSlideIn {
+      from { opacity: 0; transform: translateX(24px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+
+    .drawer-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-bottom: 16px;
+      margin-bottom: 20px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .drawer-section-title {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.4px;
+      color: var(--ink-muted);
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
     }
 
     .drawer-list {
       display: flex;
       flex-direction: column;
-      gap: 8px;
-      margin-top: 12px;
+      gap: 10px;
+      margin-top: 8px;
     }
 
     .drawer-item {
       border: 1px solid var(--border);
       background: var(--surface);
-      border-radius: 6px;
-      padding: 12px 14px;
+      border-radius: 10px;
+      padding: 13px 15px;
       cursor: pointer;
       text-align: left;
       color: var(--ink);
+      transition: border-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+    }
+
+    [data-theme="light"] .drawer-item {
+      background: #ffffff;
     }
 
     .drawer-item:hover {
       border-color: var(--accent);
+      transform: translateY(-1px);
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.08);
     }
 
     /* Lightbox */
@@ -2122,6 +2166,7 @@
           <span>历史记录</span>
         </button>
       </div>
+    </div>
     </div>
   </header>
 
@@ -3542,18 +3587,21 @@
   <!-- History Drawer -->
   <div class="drawer-backdrop" id="drawerBackdrop" onclick="closeDrawer(event)">
     <div class="drawer" onclick="event.stopPropagation()">
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:24px;">
-        <h2 class="serif" style="margin:0; font-size:20px;">本地历史记录</h2>
-        <button class="ghost-btn" onclick="closeDrawer()">关闭</button>
+      <div class="drawer-header">
+        <div>
+          <h2 class="serif" style="margin:0; font-size:19px;">本地历史记录</h2>
+          <div style="font-size:12px; color:var(--ink-muted); margin-top:3px;">预处理任务、素材包与已渲染分镜报告</div>
+        </div>
+        <button class="ghost-btn" style="padding:5px 12px; font-size:12.5px;" onclick="closeDrawer()">关闭</button>
       </div>
 
-      <div class="field-label">最近预处理任务</div>
+      <div class="drawer-section-title">最近预处理任务</div>
       <div class="drawer-list" id="drawerTasks" style="margin-bottom:24px;"></div>
 
-      <div class="field-label">已生成的素材包（点击进入 Step 2）</div>
+      <div class="drawer-section-title">已生成的素材包（点击进入 Step 2）</div>
       <div class="drawer-list" id="drawerPacks"></div>
 
-      <div class="field-label" style="margin-top:28px;">已渲染的分镜报告（点击进入 Step 3）</div>
+      <div class="drawer-section-title" style="margin-top:26px;">已渲染的分镜报告（点击进入 Step 3）</div>
       <div class="drawer-list" id="drawerReports"></div>
     </div>
   </div>
