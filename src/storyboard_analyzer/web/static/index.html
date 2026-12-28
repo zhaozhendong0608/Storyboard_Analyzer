@@ -2102,6 +2102,7 @@
         <span class="nav-divider" aria-hidden="true"></span>
         <button class="step-btn" data-step="5" onclick="switchStep(5)">脚本创作</button>
         <button class="step-btn" data-step="6" onclick="switchStep(6)">剧情工坊</button>
+        <button class="step-btn" data-step="7" onclick="switchStep(7)">代码视频</button>
       </nav>
 
       <div class="topbar-actions">
@@ -2730,6 +2731,7 @@
                 <button class="ghost-btn" onclick="copyText(currentScriptMarkdown, '已复制实拍手册')">复制全文</button>
                 <button class="ghost-btn" id="ssFetchRefsBtn" onclick="fetchScriptReferenceFrames()">一键配参考图</button>
                 <button class="ghost-btn" onclick="exportScriptToExcel()">导出 Excel (.xlsx)</button>
+                <button class="primary-btn" onclick="cvSendFromScriptStudio()">发送到代码视频</button>
                 <button class="primary-btn" onclick="exportScriptToObsidian()">一键导入 Obsidian</button>
               </div>
             </div>
@@ -3158,6 +3160,8 @@
                     onclick="copyText(currentDramaActorMarkdown, '已复制演员走戏本')">复制剧本</button>
                   <button class="ghost-btn" style="font-size:12px; padding:4px 10px;"
                     onclick="exportDramaActorToExcel()">导出 Excel</button>
+                  <button type="button" class="primary-btn" style="padding:6px 12px; font-size:12.5px;"
+                    onclick="cvSendFromDramaStudio()">发送到代码视频</button>
                   <button class="ghost-btn" style="font-size:12px; padding:4px 10px;"
                     onclick="previewDramaActorPdf()">查看 PDF 演员本</button>
                   <button class="primary-btn" style="font-size:12px; padding:4px 10px;"
@@ -3211,6 +3215,141 @@
         </div>
       </div>
     </section>
+    <!-- STEP 7: CODE VIDEO STUDIO -->
+    <section class="view" id="view-7">
+      <div class="cv-shell" style="display:flex;flex-direction:column;gap:14px;">
+        <!-- 顶部工具条 -->
+        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:12px 16px;border-radius:12px;border:1px solid var(--border);background:var(--surface);">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <strong style="font-size:15px;">代码视频工坊</strong>
+            <select id="cvProjectSelect" onchange="cvSelectProject(this.value)" style="min-width:220px;padding:6px 10px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:13px;">
+              <option value="">请选择或新建项目...</option>
+            </select>
+            <button type="button" class="primary-btn" style="padding:6px 12px;font-size:12.5px;" onclick="cvOpenCopyModal()">+ 导入文案</button>
+            <button type="button" class="ghost-btn" style="padding:6px 12px;font-size:12.5px;" onclick="cvRunTts()">合成配音 TTS</button>
+            <button type="button" class="ghost-btn" style="padding:6px 12px;font-size:12.5px;" onclick="cvGenerateCode('api')">AI 生成代码</button>
+            <button type="button" class="ghost-btn" style="padding:6px 12px;font-size:12.5px;" onclick="cvGenerateCode('export_prompt')">导出零API Prompt</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span id="cvEnvBadge" class="mono" style="font-size:12px;padding:4px 10px;border-radius:999px;border:1px solid var(--border);color:var(--ink-muted);">检测引擎中...</span>
+            <button type="button" class="ghost-btn" style="padding:6px 12px;font-size:12.5px;" onclick="cvOpenGuideModal()">? 操作手册</button>
+            <button type="button" class="primary-btn" style="padding:6px 12px;font-size:12.5px;" onclick="cvRenderVideo(false)">导出 MP4</button>
+          </div>
+        </div>
+
+        <!-- 三栏主体 -->
+        <div style="display:grid;grid-template-columns:290px 1fr 340px;gap:14px;align-items:start;">
+          <!-- 左栏：全量风格 + 基础图片素材库 + 镜头锚点 -->
+          <div style="border:1px solid var(--border);border-radius:12px;background:var(--surface);padding:12px;display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--ink-muted);font-weight:600;">
+              <span>全部视觉风格（Git 全量）</span>
+              <span id="cvStyleCount">0 套</span>
+            </div>
+            <input id="cvStyleSearch" type="text" placeholder="搜索风格：水墨 / 剪报 / 像素 / blueprint..." oninput="cvRenderStyles()" style="width:100%;padding:6px 9px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:12px;" />
+            <div id="cvStyleGrid" style="display:grid;grid-template-columns:1fr 1fr;gap:6px;max-height:150px;overflow-y:auto;"></div>
+
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--ink-muted);font-weight:600;margin-top:4px;">
+              <span>基础图片素材库（点图绑定当前镜）</span>
+              <label style="color:var(--accent);cursor:pointer;">
+                + 上传图片
+                <input id="cvAssetUpload" type="file" accept="image/*" multiple style="display:none;" onchange="cvUploadAssets(this)" />
+              </label>
+            </div>
+            <div id="cvAssetGrid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;"></div>
+
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--ink-muted);font-weight:600;margin-top:4px;">
+              <span>镜头与台词锚点（@shot）</span>
+              <span id="cvShotCount">0 镜</span>
+            </div>
+            <div id="cvShotList" style="display:flex;flex-direction:column;gap:6px;max-height:300px;overflow-y:auto;"></div>
+          </div>
+
+          <!-- 中栏：实时 iframe 预览舞台 -->
+          <div style="border:1px solid var(--border);border-radius:12px;background:var(--surface);padding:12px;display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+              <div style="display:inline-flex;gap:4px;padding:3px;border-radius:8px;border:1px solid var(--border);background:var(--bg);">
+                <button type="button" class="ghost-btn cv-ratio-btn" data-ratio="16:9" onclick="cvSetAspect('16:9')" style="padding:4px 10px;font-size:12px;">16:9 横屏</button>
+                <button type="button" class="ghost-btn cv-ratio-btn" data-ratio="9:16" onclick="cvSetAspect('9:16')" style="padding:4px 10px;font-size:12px;">9:16 竖屏</button>
+                <button type="button" class="ghost-btn cv-ratio-btn" data-ratio="1:1" onclick="cvSetAspect('1:1')" style="padding:4px 10px;font-size:12px;">1:1 方形</button>
+              </div>
+              <div style="display:flex;gap:6px;">
+                <button type="button" class="ghost-btn" style="padding:4px 10px;font-size:12px;" onclick="cvRefreshPreview()">刷新画布</button>
+                <button type="button" class="ghost-btn" style="padding:4px 10px;font-size:12px;" onclick="cvRenderSegmentPreview()">试看本段</button>
+                <button type="button" class="ghost-btn" style="padding:4px 10px;font-size:12px;" onclick="cvRunCheck()">运行 --check</button>
+              </div>
+            </div>
+
+            <div style="display:flex;align-items:center;justify-content:center;background:var(--bg);border:1px solid var(--border);border-radius:10px;min-height:420px;padding:12px;overflow:hidden;">
+              <iframe id="cvPreviewIframe" title="代码视频实时预览" style="width:100%;aspect-ratio:16/9;border:none;border-radius:8px;background:#0a0a0c;"></iframe>
+            </div>
+            <div id="cvStatusLine" style="font-size:12px;color:var(--ink-muted);">请先在左上角「+ 导入文案」或选择已有项目开始创作。</div>
+            <div id="cvOutputsBar" style="display:none;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 12px;border-radius:8px;border:1px solid var(--ok);background:rgba(87,171,90,0.10);font-size:12.5px;"></div>
+          </div>
+
+          <!-- 右栏：AI 片段修复 / Lint 质检 / 版本回滚 -->
+          <div style="border:1px solid var(--border);border-radius:12px;background:var(--surface);padding:12px;display:flex;flex-direction:column;gap:10px;">
+            <div style="display:flex;gap:4px;border-bottom:1px solid var(--border);padding-bottom:8px;">
+              <button type="button" class="ghost-btn cv-rtab active" data-rtab="patch" onclick="cvSwitchRightTab('patch')" style="flex:1;padding:6px;font-size:12px;">AI 片段修复</button>
+              <button type="button" class="ghost-btn cv-rtab" data-rtab="lint" onclick="cvSwitchRightTab('lint')" style="flex:1;padding:6px;font-size:12px;">质检 Lint</button>
+              <button type="button" class="ghost-btn cv-rtab" data-rtab="snaps" onclick="cvSwitchRightTab('snaps')" style="flex:1;padding:6px;font-size:12px;">版本回滚</button>
+            </div>
+            <div id="cvRightPatchPane">
+              <div id="cvLockedShotBanner" style="padding:8px 10px;border-radius:8px;border:1px solid var(--accent);font-size:12px;margin-bottom:8px;">请点击左侧任意镜头以锁定修复片段</div>
+              <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">本段台词（修改自动增量重跑 TTS）</label>
+              <textarea id="cvPatchDialogue" rows="3" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:12.5px;"></textarea>
+              <label style="display:block;font-size:12px;font-weight:600;margin:8px 0 4px;">对 AI 说你想怎么改这一段</label>
+              <textarea id="cvPatchInstruction" rows="3" placeholder="例如：把案例 A 换成案例 B；改为左右对比卡片并加推镜" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:12.5px;"></textarea>
+              <button type="button" class="primary-btn" style="width:100%;margin-top:8px;padding:8px;font-size:13px;" onclick="cvApplySegmentPatch()">⚡ 执行片段 AI 微创修复</button>
+            </div>
+            <div id="cvRightLintPane" style="display:none;max-height:420px;overflow-y:auto;"></div>
+            <div id="cvRightSnapsPane" style="display:none;max-height:420px;overflow-y:auto;"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 导入纯文案弹窗 -->
+      <div id="cvCopyModal" style="display:none;position:fixed;inset:0;background:var(--overlay);z-index:200;align-items:center;justify-content:center;">
+        <div style="width:min(540px,92vw);background:var(--surface);border:1px solid var(--border-strong);border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <strong>导入纯文案 / Markdown（自动拆镜）</strong>
+            <button type="button" class="ghost-btn" style="padding:4px 9px;" onclick="cvCloseCopyModal()">✕</button>
+          </div>
+          <input id="cvCopyTitle" type="text" placeholder="项目标题（可选，默认自动提取首行）" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:13px;" />
+          <textarea id="cvCopyText" rows="7" placeholder="粘贴口播文案或科普脚本（支持 # 章节标题，每行自动拆镜）..." style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:13px;"></textarea>
+          <div style="display:flex;justify-content:flex-end;gap:8px;">
+            <button type="button" class="ghost-btn" onclick="cvCloseCopyModal()">取消</button>
+            <button type="button" class="primary-btn" onclick="cvSubmitRawCopy()">一键拆镜并创建项目</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 代码视频工坊操作手册弹窗 -->
+      <div id="cvGuideModal" onclick="if(event.target===this)cvCloseGuideModal()" style="display:none;position:fixed;inset:0;background:var(--overlay);z-index:210;align-items:center;justify-content:center;padding:16px;">
+        <div style="width:min(640px,94vw);max-height:86vh;overflow-y:auto;background:var(--surface);border:1px solid var(--border-strong);border-radius:14px;padding:20px 22px;display:flex;flex-direction:column;gap:12px;color:var(--ink);">
+          <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);padding-bottom:10px;">
+            <strong style="font-size:15px;">代码视频工坊 · 快速操作手册</strong>
+            <button type="button" class="ghost-btn" style="padding:4px 9px;" onclick="cvCloseGuideModal()">✕</button>
+          </div>
+          <div style="font-size:13px;color:var(--ink-muted);line-height:1.7;">
+            <p style="margin:0 0 8px;">本工坊基于 <strong style="color:var(--ink);">BB-Video 纯代码渲染引擎</strong>，无需剪辑软件，按下面 5 步即可从文案直接生成 1080p 成片（渲染与配音均在本地免费完成）：</p>
+            <ol style="margin:0 0 12px;padding-left:20px;display:flex;flex-direction:column;gap:6px;">
+              <li><strong style="color:var(--ink);">选风格 + 导入文案</strong>：左侧支持搜索全部 49 套视觉风格（如 <code>ink 水墨长卷</code>、<code>whiteboard 白板手绘</code>、<code>dossier 财经剪报</code>、<code>chat 聊天剧场</code>）；点击 <strong>「+ 导入文案」</strong>（支持 <code># 章节</code> 自动分段），或从「脚本创作 / 剧情工坊」一键发送过来。</li>
+              <li><strong style="color:var(--ink);">（可选）上传基础图片</strong>：点击左侧 <strong>「+ 上传图片」</strong> 导入截图/插画，先点选左侧某个镜头，再点击图片即可完成「图-镜绑定」，AI 会自动把图片编排进该镜动效中。</li>
+              <li><strong style="color:var(--ink);">合成配音 TTS（必做前置）</strong>：点击顶部 <strong>「合成配音 TTS」</strong> 生成旁白音频与词级时间轴（<code>timeline.json</code>），之后左侧会显示每镜精确秒数。</li>
+              <li><strong style="color:var(--ink);">AI 生成代码并预览</strong>：点击 <strong>「AI 生成代码」</strong>（或点 <strong>「导出零API Prompt」</strong> 复制给网页版 AI），完成后中间画布自动刷新，点击画布按<strong>空格键</strong>即可播放预览，并支持 <code>16:9 / 9:16 / 1:1</code> 实时切换。</li>
+              <li><strong style="color:var(--ink);">局部微创修复 & 导出 MP4</strong>：点击左侧任意镜头锁定片段，在右侧 <strong>「AI 片段修复」</strong> 中修改台词或输入自然语言指令（如“把案例 A 换成 B、改成左右对比卡”），系统会自动存快照、仅重写该镜并跑 <code>--check</code> 自愈；不满意随时切到 <strong>「版本回滚」</strong> 一键撤回。确认无误后点击 <strong>「导出 MP4」</strong> 即可下载成片。</li>
+            </ol>
+            <div style="padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg);font-size:12px;">
+              <strong style="color:var(--accent);">💡 常见提示：</strong>请严格按 <strong>① 导入文案 → ② 合成配音 TTS → ③ AI 生成代码 → ④ 试看/导出 MP4</strong> 顺序操作；未合成 TTS 前无法使用「试看本段」。
+            </div>
+          </div>
+          <div style="display:flex;justify-content:flex-end;">
+            <button type="button" class="primary-btn" style="padding:6px 16px;font-size:13px;" onclick="cvCloseGuideModal()">知道了</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- SYSTEM SETTINGS VIEW (页面级统一设置中心) -->
     <section class="view" id="view-settings">
       <div style="display:flex; justify-content:space-between; align-items:flex-end; gap:16px; flex-wrap:wrap; margin-bottom:28px;">
@@ -3633,6 +3772,7 @@
   <script src="/static/js/distill.js"></script>
   <script src="/static/js/script_studio.js"></script>
   <script src="/static/js/drama_studio.js"></script>
+  <script src="/static/js/code_video.js"></script>
 </body>
 
 </html>

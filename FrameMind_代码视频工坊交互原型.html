@@ -1,0 +1,1481 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FrameMind — 代码视频工坊交互原型</title>
+  <style>
+    /* 延续 FrameMind 双主题设计规范（深色 OLED / 浅色画廊） */
+    :root,
+    [data-theme="dark"] {
+      --bg: #000000;
+      --surface: #111113;
+      --surface-2: #17171a;
+      --surface-hover: #1e1e22;
+      --border: #262629;
+      --border-strong: #3a3a40;
+      --ink: #f5f5f7;
+      --ink-muted: #86868b;
+      --ink-faint: #55555a;
+      --accent: #c8a97e;
+      --accent-soft: rgba(200, 169, 126, 0.14);
+      --accent-ink: #0a0a0b;
+      --danger: #e5534b;
+      --danger-soft: rgba(229, 83, 75, 0.14);
+      --warn: #e3a008;
+      --warn-soft: rgba(227, 160, 8, 0.14);
+      --ok: #57ab5a;
+      --ok-soft: rgba(87, 171, 90, 0.14);
+    }
+
+    [data-theme="light"] {
+      --bg: #f4f4f6;
+      --surface: #ffffff;
+      --surface-2: #f7f7f9;
+      --surface-hover: #efeff2;
+      --border: #e5e5ea;
+      --border-strong: #c7c7cc;
+      --ink: #1d1d1f;
+      --ink-muted: #6e6e73;
+      --ink-faint: #aeaeb2;
+      --accent: #9a7b4f;
+      --accent-soft: rgba(154, 123, 79, 0.12);
+      --accent-ink: #ffffff;
+      --danger: #d1242f;
+      --danger-soft: rgba(209, 36, 47, 0.10);
+      --warn: #b45309;
+      --warn-soft: rgba(180, 83, 9, 0.10);
+      --ok: #1a7f37;
+      --ok-soft: rgba(26, 127, 55, 0.10);
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Hiragino Sans GB", sans-serif;
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* 顶部导航栏 */
+    .topbar {
+      height: 54px;
+      padding: 0 20px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      letter-spacing: 0.2px;
+    }
+
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 10px var(--accent);
+    }
+
+    .steps-nav {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      overflow-x: auto;
+    }
+
+    .step-pill {
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      color: var(--ink-muted);
+      border: 1px solid transparent;
+      white-space: nowrap;
+      cursor: default;
+    }
+
+    .step-pill.active {
+      color: var(--accent-ink);
+      background: var(--accent);
+      font-weight: 600;
+    }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .env-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      background: var(--ok-soft);
+      color: var(--ok);
+      border: 1px solid rgba(87, 171, 90, 0.28);
+    }
+
+    .btn {
+      appearance: none;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
+      color: var(--ink);
+      padding: 6px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.15s ease;
+    }
+
+    .btn:hover { background: var(--surface-hover); }
+
+    .btn-primary {
+      background: var(--accent);
+      color: var(--accent-ink);
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+
+    .btn-primary:hover { filter: brightness(1.06); background: var(--accent); }
+
+    .btn-sm { padding: 4px 9px; font-size: 12px; border-radius: 6px; }
+
+    /* 主三栏布局 */
+    .workspace {
+      height: calc(100vh - 54px);
+      display: grid;
+      grid-template-columns: 300px 1fr 370px;
+      overflow: hidden;
+    }
+
+    .panel {
+      background: var(--surface);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    .panel:last-child { border-right: none; border-left: 1px solid var(--border); }
+
+    .panel-header {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .panel-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .panel-body {
+      padding: 12px 14px;
+      overflow-y: auto;
+      flex: 1;
+      min-height: 0;
+    }
+
+    /* 左栏：导入、风格搜索、基础图片素材库 + 镜头列表 */
+    .import-bar {
+      display: grid;
+      grid-template-columns: 1fr 1fr 1fr;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+
+    .style-search {
+      width: 100%;
+      padding: 6px 9px;
+      margin-bottom: 6px;
+      font-size: 12px;
+    }
+
+    .style-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      margin-bottom: 12px;
+      max-height: 152px;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+
+    .asset-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+
+    .asset-thumb {
+      position: relative;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      overflow: hidden;
+      cursor: pointer;
+      aspect-ratio: 16 / 10;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      color: var(--ink-muted);
+    }
+
+    .asset-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .asset-thumb.bound {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent) inset;
+    }
+
+    .asset-label {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: rgba(0, 0, 0, 0.72);
+      color: #fff;
+      font-size: 10px;
+      padding: 2px 4px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .canvas-img-preview {
+      max-height: 130px;
+      max-width: 90%;
+      border-radius: 8px;
+      border: 2px solid var(--accent);
+      margin-top: 8px;
+      object-fit: cover;
+    }
+
+    /* 文案导入弹窗 */
+    .modal-mask {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.65);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 120;
+    }
+
+    .modal-mask.show { display: flex; }
+
+    .modal-card {
+      width: min(520px, 92vw);
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 12px;
+      padding: 18px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+    }
+
+    .section-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--ink-muted);
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      margin: 10px 0 6px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .style-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+
+    .style-card {
+      padding: 8px 9px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .style-card:hover { border-color: var(--border-strong); }
+
+    .style-card.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .style-name { font-size: 12px; font-weight: 600; }
+    .style-desc { font-size: 11px; color: var(--ink-muted); margin-top: 2px; }
+
+    .shot-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .shot-item {
+      padding: 10px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .shot-item:hover { border-color: var(--border-strong); }
+
+    .shot-item.active {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent) inset;
+      background: var(--accent-soft);
+    }
+
+    .shot-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--ink-muted);
+      margin-bottom: 5px;
+    }
+
+    .shot-id {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .shot-text {
+      font-size: 12.5px;
+      color: var(--ink);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .shot-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-top: 6px;
+    }
+
+    .tag {
+      font-size: 10.5px;
+      padding: 1px 6px;
+      border-radius: 4px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--ink-muted);
+    }
+
+    .tag.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
+    .tag.ok { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+
+    /* 中栏：实时预览舞台 + 时间轴 */
+    .stage-panel {
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    .stage-toolbar {
+      padding: 10px 18px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .aspect-group {
+      display: inline-flex;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 2px;
+    }
+
+    .aspect-btn {
+      border: none;
+      background: transparent;
+      color: var(--ink-muted);
+      padding: 4px 10px;
+      font-size: 12px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+
+    .aspect-btn.active {
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-weight: 600;
+    }
+
+    .stage-viewport {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      min-height: 0;
+      position: relative;
+    }
+
+    /* 模拟 BB-Video iframe 渲染画布 */
+    .canvas-frame {
+      position: relative;
+      border-radius: 12px;
+      border: 1px solid var(--border-strong);
+      overflow: hidden;
+      box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+      transition: width 0.25s ease, height 0.25s ease, background 0.25s ease;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 22px 26px;
+    }
+
+    .canvas-frame.ratio-16-9 { width: min(100%, 760px); aspect-ratio: 16 / 9; }
+    .canvas-frame.ratio-9-16 { height: min(100%, 480px); aspect-ratio: 9 / 16; }
+    .canvas-frame.ratio-1-1 { height: min(100%, 440px); aspect-ratio: 1 / 1; }
+
+    /* 不同风格的画布主题皮肤 */
+    .canvas-frame.style-whiteboard { background: #fbfaf6; color: #1b1b1e; }
+    .canvas-frame.style-dossier { background: #d9d6ce; color: #191919; }
+    .canvas-frame.style-swiss { background: #f2efe9; color: #111111; }
+    .canvas-frame.style-chat { background: #10141c; color: #eef2ff; }
+    .canvas-frame.style-manga { background: #ffffff; color: #000000; }
+
+    .canvas-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      opacity: 0.72;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    .canvas-center {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      gap: 12px;
+      padding: 12px 0;
+    }
+
+    .canvas-visual-box {
+      width: 88%;
+      padding: 16px;
+      border-radius: 10px;
+      border: 2px dashed currentColor;
+      background: rgba(128, 128, 128, 0.08);
+    }
+
+    .canvas-headline {
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: -0.3px;
+    }
+
+    .canvas-sub {
+      font-size: 13px;
+      opacity: 0.85;
+      margin-top: 6px;
+    }
+
+    .canvas-caption {
+      align-self: center;
+      padding: 6px 14px;
+      border-radius: 6px;
+      background: rgba(0, 0, 0, 0.78);
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 500;
+      max-width: 92%;
+      text-align: center;
+    }
+
+    /* 底部时间轴与播放控制 */
+    .timeline-dock {
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      padding: 12px 18px 14px;
+    }
+
+    .player-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+      gap: 12px;
+    }
+
+    .timecode {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12.5px;
+      color: var(--ink-muted);
+    }
+
+    .track-wrap {
+      display: flex;
+      gap: 4px;
+      height: 44px;
+      align-items: stretch;
+    }
+
+    .track-block {
+      border-radius: 7px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-2);
+      padding: 6px 8px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow: hidden;
+      transition: all 0.15s ease;
+    }
+
+    .track-block:hover { background: var(--surface-hover); }
+
+    .track-block.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      box-shadow: 0 0 0 1px var(--accent) inset;
+    }
+
+    .track-block-title {
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .track-block-time {
+      font-size: 10px;
+      color: var(--ink-muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    /* 右栏：三合一操作 Tabs */
+    .tabs {
+      display: flex;
+      border-bottom: 1px solid var(--border);
+      padding: 0 10px;
+      gap: 4px;
+    }
+
+    .tab-btn {
+      flex: 1;
+      border: none;
+      background: transparent;
+      color: var(--ink-muted);
+      padding: 11px 6px;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      border-bottom: 2px solid transparent;
+    }
+
+    .tab-btn.active {
+      color: var(--accent);
+      border-bottom-color: var(--accent);
+      font-weight: 600;
+    }
+
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+
+    .locked-card {
+      padding: 10px 12px;
+      border-radius: 9px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent);
+      margin-bottom: 12px;
+    }
+
+    .locked-title {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--accent);
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .field-label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      margin: 10px 0 5px;
+      color: var(--ink);
+    }
+
+    textarea, input[type="text"] {
+      width: 100%;
+      background: var(--surface-2);
+      color: var(--ink);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-family: inherit;
+      font-size: 13px;
+      resize: vertical;
+    }
+
+    textarea:focus, input[type="text"]:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+
+    .quick-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin: 8px 0 12px;
+    }
+
+    .chip {
+      font-size: 11.5px;
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      border: 1px solid var(--border-strong);
+      color: var(--ink-muted);
+      cursor: pointer;
+    }
+
+    .chip:hover { border-color: var(--accent); color: var(--ink); }
+
+    .code-snippet {
+      margin-top: 10px;
+      padding: 9px 10px;
+      border-radius: 8px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      white-space: pre-wrap;
+      max-height: 120px;
+      overflow-y: auto;
+    }
+
+    /* Lint & 快照卡片 */
+    .issue-card, .snap-card {
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      margin-bottom: 8px;
+    }
+
+    .issue-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
+      margin-bottom: 4px;
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 22px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: var(--ink);
+      color: var(--bg);
+      padding: 9px 16px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 500;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+      z-index: 99;
+    }
+
+    .toast.show { opacity: 1; }
+  </style>
+</head>
+
+<body>
+  <!-- 顶部导航栏 -->
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span>FrameMind</span>
+      <span style="font-size:12px;color:var(--ink-muted);font-weight:400;">代码视频工坊 · 交互原型</span>
+    </div>
+
+    <nav class="steps-nav">
+      <span class="step-pill">1. 导入素材</span>
+      <span class="step-pill">2. 协作打包</span>
+      <span class="step-pill">3. 分镜报告</span>
+      <span class="step-pill">4. 深度蒸馏</span>
+      <span class="step-pill">5. 脚本/剧情</span>
+      <span class="step-pill active">6. 代码视频工坊</span>
+    </nav>
+
+    <div class="top-actions">
+      <span class="env-badge" title="Node 20 · Chrome CDP · FFmpeg · edge-tts 均就绪">● 引擎就绪</span>
+      <button class="btn btn-sm" id="themeBtn">浅色主题</button>
+      <button class="btn btn-primary btn-sm" id="renderFinalBtn">导出 MP4 (16:9 + 9:16)</button>
+    </div>
+  </header>
+
+  <!-- 三栏工作台 -->
+  <main class="workspace">
+    <!-- 左栏：导入、风格与镜头列表 -->
+    <aside class="panel">
+      <div class="panel-header">
+        <span class="panel-title">项目与分镜时间轴</span>
+        <span class="tag ok">v3</span>
+      </div>
+      <div class="panel-body">
+        <div class="import-bar">
+          <button class="btn btn-sm btn-primary" onclick="openCopyModal()">+ 导入文案</button>
+          <button class="btn btn-sm" onclick="showToast('已从「脚本创作」导入分镜脚本')">← 脚本</button>
+          <button class="btn btn-sm" onclick="showToast('已从「剧情工坊」导入多角色剧本')">← 剧情</button>
+        </div>
+
+        <div class="section-label">
+          <span>全部视觉风格（Git 全量 50 套）</span>
+          <span id="styleCountLabel" style="font-weight:400;">50 套</span>
+        </div>
+        <input type="text" class="style-search" id="styleSearch" placeholder="搜索风格，如：水墨 / 剪报 / 像素 / 立体书 / blueprint..." />
+        <div class="style-grid" id="styleGrid"></div>
+
+        <div class="section-label">
+          <span>基础图片素材库（点击绑定当前镜）</span>
+          <label style="color:var(--accent);cursor:pointer;font-weight:600;">
+            + 上传图片
+            <input type="file" id="assetUploadInput" accept="image/*" multiple style="display:none;" />
+          </label>
+        </div>
+        <div class="asset-grid" id="assetGrid"></div>
+
+        <div class="section-label">
+          <span>镜头与台词锚点（@shot）</span>
+          <span id="shotCount">4 镜 · 28.0s</span>
+        </div>
+        <div class="shot-list" id="shotList"></div>
+      </div>
+    </aside>
+
+    <!-- 中栏：实时预览舞台 + 时间轴 -->
+    <section class="stage-panel">
+      <div class="stage-toolbar">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <strong style="font-size:13px;" id="projectTitle">《为什么90%的人做不好短视频》</strong>
+          <span class="tag" id="styleBadge">whiteboard · 白板手绘</span>
+        </div>
+
+        <div class="aspect-group" id="aspectGroup">
+          <button class="aspect-btn active" data-ratio="16-9">16:9 横屏</button>
+          <button class="aspect-btn" data-ratio="9-16">9:16 竖屏</button>
+          <button class="aspect-btn" data-ratio="1-1">1:1 方形</button>
+        </div>
+
+        <div style="display:flex;gap:6px;">
+          <button class="btn btn-sm" onclick="showToast('已执行局部试看渲染：--from ' + currentShot().start + ' --to ' + currentShot().end + ' --draft')">试看本段</button>
+          <button class="btn btn-sm" onclick="runLintCheck()">运行 --check</button>
+        </div>
+      </div>
+
+      <div class="stage-viewport">
+        <div class="canvas-frame ratio-16-9 style-whiteboard" id="canvasFrame">
+          <div class="canvas-top">
+            <span id="canvasShotTag">// @shot:01 · 开篇钩子</span>
+            <span id="canvasClock">t = 00:00.0 / 00:28.0</span>
+          </div>
+          <div class="canvas-center">
+            <div class="canvas-visual-box" id="canvasVisualBox">
+              <div class="canvas-headline" id="canvasHeadline"></div>
+              <div class="canvas-sub" id="canvasSub"></div>
+              <img id="canvasImgPreview" class="canvas-img-preview" style="display:none;" alt="绑定的基础图片" />
+            </div>
+          </div>
+          <div class="canvas-caption" id="canvasCaption"></div>
+        </div>
+      </div>
+
+      <div class="timeline-dock">
+        <div class="player-controls">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <button class="btn btn-sm btn-primary" id="playBtn">▶ 播放预览</button>
+            <button class="btn btn-sm" onclick="stepShot(-1)">◀ 上一镜</button>
+            <button class="btn btn-sm" onclick="stepShot(1)">下一镜 ▶</button>
+          </div>
+          <span class="timecode" id="timelineStatus">已锁定片段：#01 (00:00.0 – 00:06.5) · 点击任意轨道块即可微创修复</span>
+        </div>
+        <div class="track-wrap" id="trackWrap"></div>
+      </div>
+    </section>
+
+    <!-- 右栏：片段微创修复 / Lint 质检 / 版本快照 -->
+    <aside class="panel">
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="patch">AI 片段修复</button>
+        <button class="tab-btn" data-tab="lint">质检 Lint (<span id="lintBadge">1</span>)</button>
+        <button class="tab-btn" data-tab="snapshots">版本回滚 (<span id="snapBadge">2</span>)</button>
+      </div>
+
+      <div class="panel-body">
+        <!-- Tab 1: 按时间片段 AI 局部微创修复 -->
+        <div class="tab-pane active" id="pane-patch">
+          <div class="locked-card">
+            <div class="locked-title">
+              <span id="lockedShotName">锁定片段：#01 开篇钩子</span>
+              <span id="lockedShotRange">00:00.0 – 00:06.5</span>
+            </div>
+            <div style="font-size:11.5px;color:var(--ink-muted);margin-top:4px;">
+              仅重写该锚点代码块，前后镜头 100% 不受影响，修改前自动保存快照。
+            </div>
+          </div>
+
+          <label class="field-label">本段台词（修改将自动增量重跑 TTS 配音）</label>
+          <textarea id="editDialogue" rows="3"></textarea>
+
+          <label class="field-label">对 AI 说你想怎么改这一段（内容替换 / 呈现方式）</label>
+          <textarea id="patchPrompt" rows="3" placeholder="例如：把 A 案例换成 B 案例；把纯文字改成左右对比卡片，加一个推镜和重音音效"></textarea>
+
+          <div class="quick-chips">
+            <span class="chip" onclick="fillChip('把这里的案例 A 换成「咖啡店排队」的案例 B，同步更新配音')">A 内容 → B 内容</span>
+            <span class="chip" onclick="fillChip('画面改为左右分屏对比卡片，突出反差感')">改左右对比卡</span>
+            <span class="chip" onclick="fillChip('把文字列表改成动态折线图，数据逐点弹出')">改动态折线图</span>
+            <span class="chip" onclick="fillChip('镜头缓慢推近 15%，关键词出现时加重音音效')">加推镜+重音</span>
+          </div>
+
+          <button class="btn btn-primary" style="width:100%;justify-content:center;padding:9px;" id="applyPatchBtn">
+            ⚡ 执行片段 AI 微创修复（自动质检）
+          </button>
+
+          <label class="field-label" style="margin-top:14px;">当前锁定代码块预览（只读）</label>
+          <div class="code-snippet" id="codeSnippet"></div>
+        </div>
+
+        <!-- Tab 2: 自动质检 Lint -->
+        <div class="tab-pane" id="pane-lint">
+          <div style="font-size:12px;color:var(--ink-muted);margin-bottom:10px;">
+            基于 <code>render.mjs --check</code> 自动检测文字重叠、元素出画、阅读时间不足与事实核查。
+          </div>
+          <div id="lintList"></div>
+        </div>
+
+        <!-- Tab 3: 版本快照与回滚 -->
+        <div class="tab-pane" id="pane-snapshots">
+          <div style="font-size:12px;color:var(--ink-muted);margin-bottom:10px;">
+            每次 AI 局部修复前都会自动备份 <code>script.json</code> 与 <code>index.html</code>，随时一键无损回滚。
+          </div>
+          <div id="snapList"></div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <!-- 导入纯文案弹窗 -->
+  <div class="modal-mask" id="copyModal">
+    <div class="modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <strong>导入纯文案 / Markdown（自动拆镜）</strong>
+        <button class="btn btn-sm" onclick="closeCopyModal()">✕</button>
+      </div>
+      <div style="font-size:12px;color:var(--ink-muted);margin-bottom:8px;">
+        每行一段将自动拆分为一个 <code>@shot</code> 镜头锚点并生成 <code>script.json</code>，随后可结合基础图片一键生成代码视频。
+      </div>
+      <textarea id="rawCopyInput" rows="7" placeholder="粘贴你的口播文案或科普脚本（每行一句/一段）...">为什么很多产品做完没人用？因为开发者总在讲功能，而不是讲痛点。
+看看这张产品首页截图，首屏放了八个按钮，用户进来三秒就迷路了。
+真正高转化的页面，第一眼只让用户看懂一件事：它能帮你省下多少时间。</textarea>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
+        <button class="btn btn-sm" onclick="closeCopyModal()">取消</button>
+        <button class="btn btn-primary btn-sm" onclick="importRawCopy()">一键拆镜并导入</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    // Git 仓库 BB-Video 全量 50 套风格（真实同步自 skills/bb-video/styles/）
+    const STYLES = [
+      { id: "whiteboard", name: "白板手绘", desc: "科普推导 · 角色讲解" },
+      { id: "riso", name: "孔版印刷", desc: "杂志套色 · 趣味科普" },
+      { id: "ink", name: "水墨长卷", desc: "国风历史 · 书法诗词" },
+      { id: "launch", name: "发布会动效", desc: "SaaS · 产品发布" },
+      { id: "origami", name: "折纸纸艺", desc: "折叠展开 · 教育创作" },
+      { id: "pop", name: "波普漫画", desc: "60年代美漫 · 对话气泡" },
+      { id: "op", name: "欧普视觉", desc: "黑白条纹 · 科技极客" },
+      { id: "cutout", name: "马蒂斯剪纸", desc: "手工拼贴 · 生活方式" },
+      { id: "ascii", name: "ASCII 字符画", desc: "等宽字符 · 开发者工具" },
+      { id: "shadow", name: "皮影戏", desc: "灯影人物 · 历史故事" },
+      { id: "bauhaus", name: "包豪斯", desc: "几何构成 · 工业设计" },
+      { id: "pixel", name: "8-bit 像素", desc: "复古游戏 · 角色闯关" },
+      { id: "chat", name: "聊天剧场", desc: "多角色对话 · 轻短剧" },
+      { id: "toy3d", name: "玩具 3D", desc: "软胶公仔 · 操作真实UI" },
+      { id: "newsreel", name: "老新闻片", desc: "30年代胶片 · 历史档案" },
+      { id: "filmroom", name: "录像分析", desc: "定格画圈 · 战术/录屏拆解" },
+      { id: "mystery", name: "悬疑探秘", desc: "伪科普TV · 趣味反转" },
+      { id: "isometric", name: "等距微缩世界", desc: "45°上帝视角 · 系统流程" },
+      { id: "trailer", name: "电影预告片", desc: "2.39:1宽银幕 · 史诗节奏" },
+      { id: "dossier", name: "财经剪报", desc: "新闻评论 · 证据高亮" },
+      { id: "manga", name: "日漫分镜", desc: "黑白网点 · 冲突反转" },
+      { id: "map", name: "地图动画", desc: "真实地理 · 路线迁徙" },
+      { id: "swiss", name: "瑞士动态排版", desc: "大字节奏 · 数据对比" },
+      { id: "lumen", name: "暗调励志动画", desc: "单光源情绪 · 习惯自律" },
+      { id: "blueprint", name: "蓝图工程图", desc: "机械齿轮 · 原理拆解" },
+      { id: "collage", name: "纸艺拼贴新闻", desc: "2.5D景深 · 档案照片" },
+      { id: "grain", name: "扁平颗粒插画", desc: "双专色 · 时代演变" },
+      { id: "storybook", name: "手绘绘本吉祥物", desc: "可爱角色 · 流程拟人" },
+      { id: "tapestry", name: "贝叶挂毯", desc: "中世纪刺绣 · 编年史" },
+      { id: "parable", name: "3D 火柴人寓言", desc: "极简对比 · 习惯复利" },
+      { id: "pencil", name: "铅笔手绘动画", desc: "原画线稿 · 人物运动" },
+      { id: "drawnworld", name: "线稿成世界", desc: "一笔绘全图 · 上色激活" },
+      { id: "goldenage", name: "美式黄金卡通", desc: "夸张物理 · 趣味连锁" },
+      { id: "rubberhose", name: "黑白橡皮管卡通", desc: "30年代复古 · 拟人踩点" },
+      { id: "supercut", name: "踩点混剪", desc: "实拍快切 · 品牌情绪" },
+      { id: "cutaway", name: "3D 剖视图解", desc: "硬件/解剖 · 内部透视" },
+      { id: "watercolour", name: "水彩晕染", desc: "自然生态 · 温润叙事" },
+      { id: "marker", name: "马克笔白板", desc: "流畅彩笔 · 干擦讲解" },
+      { id: "impressionist", name: "印象派油画", desc: "厚涂笔触 · 光影流转" },
+      { id: "popup", name: "3D 立体书纸雕", desc: "移轴微距 · 纸艺展开" },
+      { id: "hudson", name: "哈德逊河画派", desc: "宏大风光 · 博物馆画框" },
+      { id: "monolith", name: "巨物科幻", desc: "迷雾巨构 · 宇宙尺度" },
+      { id: "tableau", name: "暮色剧照", desc: "静谧蓝调 · 心理叙事" },
+      { id: "tarot", name: "塔罗多米诺", desc: "物理连锁 · 自动化流程" },
+      { id: "y2k", name: "千禧年数码", desc: "CCD相机 · 银铬美学" },
+      { id: "kinetic-print", name: "动态印刷", desc: "套印叠层 · 视觉标识" },
+      { id: "glitch", name: "信号故障", desc: "红青分离 · 科技音乐" },
+      { id: "arc-match", name: "弧线匹配剪辑", desc: "几何转场 · 收藏设计" },
+      { id: "qinglu", name: "青绿山水", desc: "唐风古绢 · 3D国风画卷" },
+      { id: "custom", name: "自定义私有风格", desc: "由拉片反编译生成" }
+    ];
+
+    // 基础图片素材库（演示内置 2 张 SVG 占位图，支持上传真实本地图片）
+    let baseAssets = [
+      {
+        id: "img_ui",
+        name: "产品首页截图.png",
+        url: "data:image/svg+xml;utf8," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#1e293b"/><rect x="20" y="20" width="280" height="32" rx="6" fill="#334155"/><rect x="20" y="68" width="130" height="110" rx="8" fill="#c8a97e" opacity="0.85"/><rect x="166" y="68" width="134" height="50" rx="8" fill="#475569"/><rect x="166" y="128" width="134" height="50" rx="8" fill="#475569"/><text x="160" y="41" fill="#f8fafc" font-size="13" text-anchor="middle" font-family="sans-serif">基础图片：产品 UI 截图</text></svg>`)
+      },
+      {
+        id: "img_chart",
+        name: "留存率数据图.png",
+        url: "data:image/svg+xml;utf8," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200"><rect width="320" height="200" fill="#0f172a"/><polyline points="30,160 100,140 180,95 280,40" fill="none" stroke="#c8a97e" stroke-width="5"/><circle cx="280" cy="40" r="7" fill="#57ab5a"/><text x="160" y="185" fill="#cbd5e1" font-size="12" text-anchor="middle" font-family="sans-serif">基础图片：留存曲线图</text></svg>`)
+      }
+    ];
+
+    // 原型演示数据：分镜与代码锚点
+    let shots = [
+      {
+        id: "shot_01",
+        num: "#01",
+        title: "开篇钩子",
+        start: 0.0,
+        end: 6.5,
+        voice: "zh-CN-YunxiNeural",
+        visualMode: "大字冲击 + 手绘问号",
+        headline: "为什么 90% 的短视频，前 3 秒就被划走？",
+        sub: "【视觉呈现】白板红笔圈出「3 秒」数字 + 倒计时音效",
+        dialogue: "你有没有发现，大多数人花三天剪出来的视频，观众不到三秒就划走了？",
+        code: `// @shot:start id=shot_01\nb.title("前 3 秒流失陷阱", { at: T.start("shot_01"), accent: "#e5534b" });\nb.circle(T.word("shot_01", "三秒"), { color: "red" });\n// @shot:end id=shot_01`
+      },
+      {
+        id: "shot_02",
+        num: "#02",
+        title: "案例 A 剖析",
+        start: 6.5,
+        end: 14.0,
+        voice: "zh-CN-YunxiNeural",
+        visualMode: "单列文字列表",
+        headline: "常见误区：按时间顺序记流水账",
+        sub: "【视觉呈现】案例 A：旅游 Vlog 从起床刷牙讲到坐地铁（信息密度偏低）",
+        dialogue: "比如很多人拍旅游视频，习惯从早上起床刷牙开始按时间顺序往后讲，观众根本没耐心等。",
+        code: `// @shot:start id=shot_02\nb.list(["起床刷牙", "出门坐地铁", "到达景点"], { at: T.start("shot_02") });\n// @shot:end id=shot_02`
+      },
+      {
+        id: "shot_03",
+        num: "#03",
+        title: "节奏数据对比",
+        start: 14.0,
+        end: 21.5,
+        voice: "zh-CN-YunxiNeural",
+        visualMode: "双柱对比图表",
+        headline: "爆款均值：前 30 秒每 1.8 秒一镜",
+        sub: "【视觉呈现】左侧 4.5s（普通） vs 右侧 1.8s（爆款）柱状图升起",
+        dialogue: "我们拆解了一百条爆款视频发现，它们前三十秒平均每一点八秒就切换一次画面信息。",
+        code: `// @shot:start id=shot_03\nb.barChart([{ label: "普通", v: 4.5 }, { label: "爆款", v: 1.8 }], { at: T.start("shot_03") });\n// @shot:end id=shot_03`
+      },
+      {
+        id: "shot_04",
+        num: "#04",
+        title: "结尾收束",
+        start: 21.5,
+        end: 28.0,
+        voice: "zh-CN-YunxiNeural",
+        visualMode: "总结清单 + 引导卡片",
+        headline: "记住公式：先抛高潮 → 再补过程",
+        sub: "【视觉呈现】全白板拉远总览知识大图 + 印章落款",
+        dialogue: "所以下次剪片，把最炸裂的画面直接剪到开头第一秒，完播率立刻翻倍。",
+        code: `// @shot:start id=shot_04\nb.cameraOverview({ at: T.start("shot_04"), dur: 1.4 });\nb.stamp("先抛高潮，再补过程", { at: T.word("shot_04", "开头") });\n// @shot:end id=shot_04`
+      }
+    ];
+
+    let lintIssues = [
+      {
+        id: "lint_1",
+        shotId: "shot_02",
+        level: "warn",
+        time: "00:08.4",
+        msg: "信息密度偏低：该段仅展示纯文字列表，建议改为对比卡片或图示。"
+      }
+    ];
+
+    let snapshots = [
+      {
+        id: "v2",
+        time: "21:35",
+        note: "初始 AI 代码生成（白板手绘风格）",
+        data: JSON.stringify(shots)
+      },
+      {
+        id: "v1",
+        time: "21:30",
+        note: "从脚本工坊导入并生成 TTS 词级时间轴",
+        data: JSON.stringify(shots)
+      }
+    ];
+
+    let currentStyle = "whiteboard";
+    let styleKeyword = "";
+    let currentShotIndex = 1; // 默认选中 #02，方便用户直接体验修复 Lint 警告
+    let isPlaying = false;
+    let playTimer = null;
+
+    function currentShot() {
+      return shots[currentShotIndex];
+    }
+
+    function fmtTime(sec) {
+      const m = String(Math.floor(sec / 60)).padStart(2, "0");
+      const s = (sec % 60).toFixed(1).padStart(4, "0");
+      return `${m}:${s}`;
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(showToast._t);
+      showToast._t = setTimeout(() => el.classList.remove("show"), 2600);
+    }
+
+    function renderAll() {
+      renderStyles();
+      renderAssets();
+      renderShots();
+      renderCanvas();
+      renderTrack();
+      renderPatchPanel();
+      renderLint();
+      renderSnapshots();
+    }
+
+    function renderStyles() {
+      const kw = styleKeyword.trim().toLowerCase();
+      const filtered = kw
+        ? STYLES.filter(s => s.id.includes(kw) || s.name.toLowerCase().includes(kw) || s.desc.toLowerCase().includes(kw))
+        : STYLES;
+      document.getElementById("styleCountLabel").textContent = `${filtered.length} / ${STYLES.length} 套`;
+      const grid = document.getElementById("styleGrid");
+      grid.innerHTML = filtered.map(s => `
+        <div class="style-card ${s.id === currentStyle ? "active" : ""}" onclick="switchStyle('${s.id}')">
+          <div class="style-name">${s.name}</div>
+          <div class="style-desc">${s.id} · ${s.desc}</div>
+        </div>
+      `).join("");
+    }
+
+    function renderAssets() {
+      const s = currentShot();
+      const grid = document.getElementById("assetGrid");
+      grid.innerHTML = baseAssets.map(a => {
+        const isBound = s.assetId === a.id;
+        return `
+          <div class="asset-thumb ${isBound ? "bound" : ""}" onclick="toggleAssetForShot('${a.id}')" title="点击绑定/解绑到当前镜头 ${s.num}">
+            <img src="${a.url}" alt="${a.name}" />
+            <span class="asset-label">${isBound ? "✓ " : ""}${a.name}</span>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function toggleAssetForShot(assetId) {
+      const s = currentShot();
+      const asset = baseAssets.find(a => a.id === assetId);
+      if (!asset) return;
+      if (s.assetId === assetId) {
+        s.assetId = null;
+        showToast(`已取消 ${s.num} 绑定的基础图片`);
+      } else {
+        s.assetId = assetId;
+        s.visualMode = `基于基础图：${asset.name}`;
+        s.sub = `【代码动效编排】已将「${asset.name}」通过 assets/manifest.js 注入，自动添加推镜与高亮标注`;
+        s.code = `// @shot:start id=${s.id}\nb.photo("${asset.name}", { at: T.start("${s.id}"), zoom: [1.0, 1.12], highlight: true });\n// @shot:end id=${s.id}`;
+        showToast(`已将基础图片「${asset.name}」绑定至 ${s.num} 并更新代码块`);
+      }
+      renderAll();
+    }
+
+    function openCopyModal() {
+      document.getElementById("copyModal").classList.add("show");
+    }
+
+    function closeCopyModal() {
+      document.getElementById("copyModal").classList.remove("show");
+    }
+
+    function importRawCopy() {
+      const text = document.getElementById("rawCopyInput").value.trim();
+      const lines = text.split(/\n+/).map(x => x.trim()).filter(Boolean);
+      if (!lines.length) {
+        showToast("请先输入至少一行文案");
+        return;
+      }
+      let cursor = 0;
+      shots = lines.map((line, idx) => {
+        const dur = Math.max(4.0, Math.min(9.0, +(line.length * 0.22).toFixed(1)));
+        const start = +cursor.toFixed(1);
+        const end = +(cursor + dur).toFixed(1);
+        cursor = end;
+        const id = `shot_${String(idx + 1).padStart(2, "0")}`;
+        return {
+          id,
+          num: `#${String(idx + 1).padStart(2, "0")}`,
+          title: `文案段落 ${idx + 1}`,
+          start,
+          end,
+          voice: "zh-CN-XiaoxiaoNeural",
+          visualMode: "文案自动编排",
+          headline: line.slice(0, 18) + (line.length > 18 ? "…" : ""),
+          sub: "【视觉呈现】由导入文案自动拆镜，可点击左侧基础图片绑定入画",
+          dialogue: line,
+          code: `// @shot:start id=${id}\nb.section("${line.slice(0, 12)}", { at: T.start("${id}") });\n// @shot:end id=${id}`
+        };
+      });
+      currentShotIndex = 0;
+      lintIssues = [];
+      document.getElementById("projectTitle").textContent = "《自定义导入文案项目》";
+      document.getElementById("shotCount").textContent = `${shots.length} 镜 · ${cursor.toFixed(1)}s`;
+      closeCopyModal();
+      renderAll();
+      showToast(`✓ 已成功将文案拆分为 ${shots.length} 个镜头并生成 script.json`);
+    }
+
+    // 监听风格搜索与本地基础图片上传
+    document.getElementById("styleSearch").addEventListener("input", (e) => {
+      styleKeyword = e.target.value;
+      renderStyles();
+    });
+
+    document.getElementById("assetUploadInput").addEventListener("change", (e) => {
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      files.forEach((file) => {
+        const url = URL.createObjectURL(file);
+        baseAssets.unshift({
+          id: "img_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+          name: file.name,
+          url
+        });
+      });
+      renderAssets();
+      showToast(`已导入 ${files.length} 张基础图片到素材库，点击图片即可绑定到当前镜头`);
+      e.target.value = "";
+    });
+
+    function renderShots() {
+      const list = document.getElementById("shotList");
+      list.innerHTML = shots.map((s, idx) => {
+        const hasWarn = lintIssues.some(i => i.shotId === s.id);
+        return `
+          <div class="shot-item ${idx === currentShotIndex ? "active" : ""}" onclick="selectShot(${idx})">
+            <div class="shot-meta">
+              <span class="shot-id">${s.num} ${s.title}</span>
+              <span>${fmtTime(s.start)}–${fmtTime(s.end)}</span>
+            </div>
+            <div class="shot-text">${s.dialogue}</div>
+            <div class="shot-tags">
+              <span class="tag">${s.visualMode}</span>
+              ${hasWarn ? '<span class="tag warn">⚠ 1 条建议</span>' : '<span class="tag ok">✓ 通过</span>'}
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function renderCanvas() {
+      const s = currentShot();
+      const frame = document.getElementById("canvasFrame");
+      const knownSkins = ["whiteboard", "dossier", "swiss", "chat", "manga"];
+      const skin = knownSkins.includes(currentStyle) ? currentStyle : "whiteboard";
+      frame.className = frame.className.replace(/style-\w+/g, "") + ` style-${skin}`;
+      const st = STYLES.find(x => x.id === currentStyle) || STYLES[0];
+      document.getElementById("styleBadge").textContent = `${st.id} · ${st.name}`;
+      document.getElementById("canvasShotTag").textContent = `// @shot:${s.id} · ${s.title}`;
+      const totalDur = shots.length ? shots[shots.length - 1].end : 28.0;
+      document.getElementById("canvasClock").textContent = `t = ${fmtTime(s.start)} / ${fmtTime(totalDur)}`;
+      document.getElementById("canvasHeadline").textContent = s.headline;
+      document.getElementById("canvasSub").textContent = s.sub;
+      document.getElementById("canvasCaption").textContent = s.dialogue;
+
+      const imgEl = document.getElementById("canvasImgPreview");
+      const asset = s.assetId ? baseAssets.find(a => a.id === s.assetId) : null;
+      if (asset) {
+        imgEl.src = asset.url;
+        imgEl.style.display = "inline-block";
+      } else {
+        imgEl.style.display = "none";
+      }
+    }
+
+    function renderTrack() {
+      const wrap = document.getElementById("trackWrap");
+      wrap.innerHTML = shots.map((s, idx) => {
+        const flex = Math.max(1, s.end - s.start);
+        return `
+          <div class="track-block ${idx === currentShotIndex ? "active" : ""}" style="flex:${flex}" onclick="selectShot(${idx})">
+            <div class="track-block-title">${s.num} ${s.title}</div>
+            <div class="track-block-time">${fmtTime(s.start)}–${fmtTime(s.end)}</div>
+          </div>
+        `;
+      }).join("");
+      const s = currentShot();
+      document.getElementById("timelineStatus").textContent =
+        `已锁定片段：${s.num} ${s.title} (${fmtTime(s.start)} – ${fmtTime(s.end)}) · 点击任意轨道块即可微创修复`;
+    }
+
+    function renderPatchPanel() {
+      const s = currentShot();
+      document.getElementById("lockedShotName").textContent = `锁定片段：${s.num} ${s.title}`;
+      document.getElementById("lockedShotRange").textContent = `${fmtTime(s.start)} – ${fmtTime(s.end)}`;
+      document.getElementById("editDialogue").value = s.dialogue;
+      document.getElementById("codeSnippet").textContent = s.code;
+    }
+
+    function renderLint() {
+      document.getElementById("lintBadge").textContent = lintIssues.length;
+      const box = document.getElementById("lintList");
+      if (!lintIssues.length) {
+        box.innerHTML = `<div class="issue-card" style="border-color:var(--ok);color:var(--ok);">✓ 全部镜头已通过 --check 自动质检，无重叠、无出画、无冷场！</div>`;
+        return;
+      }
+      box.innerHTML = lintIssues.map(item => `
+        <div class="issue-card">
+          <div class="issue-head">
+            <span class="tag warn">WARNING · ${item.time}</span>
+            <button class="btn btn-sm" onclick="jumpAndFix('${item.shotId}')">定位并 AI 修复</button>
+          </div>
+          <div style="font-size:12.5px;margin-top:4px;">${item.msg}</div>
+        </div>
+      `).join("");
+    }
+
+    function renderSnapshots() {
+      document.getElementById("snapBadge").textContent = snapshots.length;
+      const box = document.getElementById("snapList");
+      box.innerHTML = snapshots.map((sn, i) => `
+        <div class="snap-card">
+          <div class="issue-head">
+            <strong>${sn.id}</strong>
+            <span style="color:var(--ink-muted);font-size:11px;">${sn.time}</span>
+          </div>
+          <div style="font-size:12px;color:var(--ink-muted);margin:4px 0 8px;">${sn.note}</div>
+          ${i === 0 ? '<span class="tag ok">当前版本</span>' : `<button class="btn btn-sm" onclick="restoreSnapshot('${sn.id}')">↺ 一键回滚到此版</button>`}
+        </div>
+      `).join("");
+    }
+
+    function switchStyle(id) {
+      currentStyle = id;
+      renderAll();
+      const st = STYLES.find(x => x.id === id);
+      showToast(`已切换视觉风格为「${st.name}」，画布已实时预览`);
+    }
+
+    function selectShot(idx) {
+      currentShotIndex = idx;
+      renderAll();
+    }
+
+    function stepShot(delta) {
+      currentShotIndex = (currentShotIndex + delta + shots.length) % shots.length;
+      renderAll();
+    }
+
+    function fillChip(text) {
+      document.getElementById("patchPrompt").value = text;
+    }
+
+    function jumpAndFix(shotId) {
+      const idx = shots.findIndex(s => s.id === shotId);
+      if (idx >= 0) selectShot(idx);
+      switchTab("patch");
+      document.getElementById("patchPrompt").value = "把纯文字列表改为左右分屏对比卡片，提升信息密度";
+      showToast("已定位到警告镜头并填入修复建议");
+    }
+
+    function runLintCheck() {
+      switchTab("lint");
+      showToast(`--check 质检完成：当前剩余 ${lintIssues.length} 条建议`);
+    }
+
+    function restoreSnapshot(snapId) {
+      const snap = snapshots.find(x => x.id === snapId);
+      if (!snap) return;
+      shots = JSON.parse(snap.data);
+      renderAll();
+      showToast(`已无损回滚到版本 ${snapId}`);
+    }
+
+    // 执行片段 AI 微创修复（模拟完整闭环）
+    document.getElementById("applyPatchBtn").addEventListener("click", () => {
+      const prompt = document.getElementById("patchPrompt").value.trim();
+      const newDialogue = document.getElementById("editDialogue").value.trim();
+      if (!prompt && newDialogue === currentShot().dialogue) {
+        showToast("请先输入修改指令或调整本段台词");
+        return;
+      }
+
+      // 1. 修改前自动打快照
+      const nextVer = `v${snapshots.length + 1}`;
+      const now = new Date();
+      const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+      snapshots.unshift({
+        id: nextVer,
+        time: hhmm,
+        note: `修复 ${currentShot().num}：${prompt || "更新台词与配音"}`,
+        data: JSON.stringify(shots)
+      });
+
+      // 2. 仅更新当前锁定片段的数据与代码锚点
+      const s = currentShot();
+      if (newDialogue) s.dialogue = newDialogue;
+      if (prompt.includes("案例 B") || prompt.includes("咖啡店")) {
+        s.title = "案例 B 剖析";
+        s.headline = "反差案例：咖啡店排队的 3 秒钩子";
+        s.sub = "【视觉呈现】已由 AI 局部替换为「咖啡店排队」对比场景";
+        s.visualMode = "案例 B · 场景图解";
+        s.code = `// @shot:start id=${s.id}\nb.scene("coffee_queue", { at: T.start("${s.id}"), highlight: "3s_hook" });\n// @shot:end id=${s.id}`;
+      } else if (prompt.includes("折线图")) {
+        s.visualMode = "动态折线图";
+        s.sub = "【视觉呈现】AI 已重构为动态折线图，数据逐点弹出";
+        s.code = `// @shot:start id=${s.id}\nb.lineChart([12, 38, 76, 94], { at: T.start("${s.id}"), animate: "point_by_point" });\n// @shot:end id=${s.id}`;
+      } else {
+        s.visualMode = "左右对比卡片";
+        s.sub = `【视觉呈现】已按指令重构：${prompt || "同步更新配音与画面"}`;
+        s.code = `// @shot:start id=${s.id}\nb.compareCard({ left: "平铺直叙", right: "倒叙钩子" }, { at: T.start("${s.id}"), zoom: 1.12 });\n// @shot:end id=${s.id}`;
+      }
+
+      // 3. 清除该镜头的 Lint 警告
+      lintIssues = lintIssues.filter(i => i.shotId !== s.id);
+      document.getElementById("patchPrompt").value = "";
+
+      renderAll();
+      showToast(`✓ 已完成 ${s.num} 局部修复，--check 质检通过，已存快照 ${nextVer}`);
+    });
+
+    // 右栏 Tab 切换
+    function switchTab(name) {
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
+      document.querySelectorAll(".tab-pane").forEach(p => p.classList.toggle("active", p.id === `pane-${name}`));
+    }
+    document.querySelectorAll(".tab-btn").forEach(btn => {
+      btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+    });
+
+    // 画幅切换
+    document.querySelectorAll(".aspect-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".aspect-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        const frame = document.getElementById("canvasFrame");
+        frame.className = frame.className.replace(/ratio-[\d-]+/g, "") + ` ratio-${btn.dataset.ratio}`;
+        showToast(`预览画幅已切换为 ${btn.textContent}`);
+      });
+    });
+
+    // 模拟播放预览
+    document.getElementById("playBtn").addEventListener("click", () => {
+      isPlaying = !isPlaying;
+      const btn = document.getElementById("playBtn");
+      if (isPlaying) {
+        btn.textContent = "⏸ 暂停预览";
+        playTimer = setInterval(() => stepShot(1), 2200);
+      } else {
+        btn.textContent = "▶ 播放预览";
+        clearInterval(playTimer);
+      }
+    });
+
+    // 深浅双主题切换
+    document.getElementById("themeBtn").addEventListener("click", () => {
+      const root = document.documentElement;
+      const next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      root.setAttribute("data-theme", next);
+      document.getElementById("themeBtn").textContent = next === "dark" ? "浅色主题" : "深色主题";
+    });
+
+    document.getElementById("renderFinalBtn").addEventListener("click", () => {
+      showToast("已提交后台渲染任务：同时输出 16:9 与 9:16 1080p MP4 + 封面图");
+    });
+
+    renderAll();
+  </script>
+</body>
+
+</html>
