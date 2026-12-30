@@ -13,12 +13,15 @@ from storyboard_analyzer.code_video import (
     LintIssue,
     RenderTaskConfig,
     SegmentPatchRequest,
+    build_copy_copilot_system_prompt,
     build_initial_code_prompt,
     build_render_command,
     build_segment_patch_prompt,
     check_code_video_environment,
+    ensure_style_head_tags,
     execute_segment_patch_loop,
     export_zero_api_prompt,
+    extract_copy_plan_from_reply,
     extract_html_from_llm_response,
     extract_shot_block,
     list_shot_anchors,
@@ -197,3 +200,139 @@ def test_runner_helpers_and_prompts(tmp_path: Path) -> None:
         instruction="改折线图",
     )
     assert "改折线图" in patch_up
+
+
+def test_enhanced_raw_copy_translator_and_copy_copilot() -> None:
+    """验证纯文案增强拆镜（核心事实、画面指令分离、静默定格、多角色分音色）与 AI 导演方案卡解析。"""
+    sample_copy = """# 乔丹后仰跳投拆解
+## 核心事实
+- 后仰倾角约 25 度
+- 滞空时间约 0.92 秒
+## 一、重心欺骗
+解说员：第一步先压低重心做交叉步变向。 ｜ 画面：火柴人低重心运球，洋葱皮残影展示脚步
+[静默 1.5s] ｜ 画面：定格标注膝盖与肩部夹角
+教练：注意防守人的重心已经被彻底晃开！ ｜ 画面：红色箭头指向防守人失衡方向
+"""
+    brief, sj = translate_raw_copy_to_code_video(sample_copy, rate="+5%", bgm="none")
+    assert "后仰倾角约 25 度" in brief
+    assert "出场角色与音色映射" in brief
+    assert "洋葱皮残影展示脚步" in brief
+    assert sj["rate"] == "+5%"
+    assert sj["bgm"] is False
+    assert len(sj["lines"]) == 3
+    # 画面指令不应污染 TTS 台词
+    assert "画面" not in sj["lines"][0]["text"]
+    assert "解说员：" in brief and "教练：" in brief
+    assert sj["lines"][1]["silence"] == 1.5
+    assert sj["lines"][0]["voice"] != sj["lines"][2]["voice"]
+
+    # 单角色或普通解说中的「第一步：」不应误触发多角色
+    _, sj_single = translate_raw_copy_to_code_video("# 测试\n第一步：先热身。\n第二步：再起跳。")
+    assert "voice" not in sj_single["lines"][0]
+    assert sj_single["lines"][0]["text"].startswith("第一步：")
+
+    # 验证 AI 导演系统提示词与结构化方案卡提取
+    sys_prompt = build_copy_copilot_system_prompt(current_title="测试标题", current_style_id="pencil")
+    assert "`pencil`" in sys_prompt and "`ink`" in sys_prompt and "测试标题" in sys_prompt
+
+    fake_reply = (
+        "推荐你使用铅笔手绘动画来拆解乔丹动作，下面给出初版分镜：\n\n"
+        "```framemind_copy_plan\n"
+        + json.dumps(
+            {
+                "title": "乔丹后仰跳投火柴人拆解",
+                "recommended_style": "pencil",
+                "style_reason": "原画线稿与洋葱皮残影最适合表现运动轨迹",
+                "alternative_styles": [
+                    {"id": "parable", "reason": "3D 火柴人双人对比"},
+                    {"id": "unknown_style", "reason": "无效风格应被过滤"},
+                ],
+                "aspect_ratio": "9:16",
+                "voice": "zh-CN-YunjianNeural",
+                "rate": "+5%",
+                "bgm": "bright",
+                "suggested_assets": ["乔丹后仰定格图"],
+                "copy_markdown": "# 乔丹后仰跳投\n第一镜 ｜ 画面：起跳",
+            },
+            ensure_ascii=False,
+        )
+        + "\n```"
+    )
+    display_text, plan = extract_copy_plan_from_reply(fake_reply)
+    assert "framemind_copy_plan" not in display_text
+    assert plan is not None
+    assert plan["recommended_style"] == "pencil"
+    assert len(plan["alternative_styles"]) == 1 and plan["alternative_styles"][0]["id"] == "parable"
+    assert plan["aspect_ratio"] == "9:16"
+    assert plan["voice"] == "zh-CN-YunjianNeural"
+
+    # 验证 Three.js 3D 风格（如 parable / qinglu）自动保留与补齐 <script type="importmap">
+    synced_html = ensure_style_head_tags(
+        "<!doctype html><html><head><title>t</title><script src='lib/core.js'></script></head><body></body></html>",
+        "parable",
+    )
+    assert '<script type="importmap">' in synced_html
+    assert '"three"' in synced_html
+    assert synced_html.index('type="importmap"') < synced_html.index("lib/parable.js")
+
+    # 验证硬崩溃兜底：当 --check 退出非 0 且 issues 为空时，必须注入显式 error 杜绝假绿灯
+    from storyboard_analyzer.code_video.runner import RunnerResult
+    from storyboard_analyzer.web.routes.code_video import _normalize_check_issues
+
+    crash_res = RunnerResult(
+        ok=False,
+        returncode=1,
+        command=["node", "render.mjs", "--check"],
+        stdout="",
+        stderr="TypeError: Failed to resolve module specifier 'three'",
+    )
+    norm_issues, detail = _normalize_check_issues(crash_res, [])
+    assert len(norm_issues) == 1 and norm_issues[0].level == "error"
+    assert "three" in norm_issues[0].message and "three" in detail
+
+    # 验证 TTS 与 MP4 渲染进度解析器
+    from storyboard_analyzer.code_video import parse_render_progress_line, parse_tts_progress_line
+
+    p1, s1, seen1 = parse_tts_progress_line("synthesizing 5/10 shot_05", total_lines=10, seen_count=0, current_pct=8)
+    assert p1 == 50 and "5/10" in s1 and seen1 == 5
+    p2, s2 = parse_render_progress_line("rendered 450/900 frames", current_pct=14)
+    assert p2 == 50 and "450/900" in s2
+    p3, s3 = parse_render_progress_line("ffmpeg encoding video.mp4", current_pct=50)
+    assert p3 >= 90 and "FFmpeg" in s3
+
+    # 验证任务 1~4：6 大叙事范式 + 动态 STYLE.md 精华 + 官方范例注入 + 音效同步 + 宣传片模式 + --blur 6
+    from storyboard_analyzer.code_video import sync_style_audio_assets
+
+    chat_prompt = build_copy_copilot_system_prompt(current_style_id="chat", workflow_mode="promo")
+    assert "六大风格专属文案写作心法" in chat_prompt
+    assert "Chat log" in chat_prompt or "PROMO.chat" in chat_prompt
+    assert "宣传片模式" in chat_prompt
+
+    sp_promo, up_promo = build_initial_code_prompt(
+        style_id="chat",
+        brief_md="# 宣传片",
+        timeline_data={"duration": 0, "lines": []},
+        starter_html="<!doctype html><html><head></head><body></body></html>",
+        workflow_mode="promo",
+    )
+    assert "BPM" in sp_promo and "PROMO.chat" in up_promo
+
+    tmp_audio = Path(tempfile.mkdtemp())
+    assert sync_style_audio_assets(tmp_audio, "chat") == 2
+    assert (tmp_audio / "score.js").is_file() and (tmp_audio / "sound.js").is_file()
+
+    blur_cmd = build_render_command(tmp_audio, RenderTaskConfig(aspect="16:9", motion_blur=6))
+    assert "--blur" in blur_cmd and "6" in blur_cmd
+
+    # 验证全局修复 Prompt 也注入了官方范例与 PROMO.compose 入口铁律
+    from storyboard_analyzer.code_video import build_global_fix_prompt
+
+    fix_sp, fix_up = build_global_fix_prompt(
+        style_id="chat",
+        current_html="<html><script>EV.composition({})</script></html>",
+        brief_md="# 测试",
+        timeline_data={"lines": []},
+        error_message="Cannot read properties of undefined (reading 'fonts')",
+    )
+    assert "PROMO.compose" in fix_sp and "EV.composition" in fix_sp
+    assert "PROMO.chat(F" in fix_up

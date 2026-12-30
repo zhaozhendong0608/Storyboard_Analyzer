@@ -14,6 +14,12 @@ from .ai_coder import (
     extract_html_from_llm_response,
     format_shot_anchor_block,
 )
+from .copy_copilot import (
+    AVAILABLE_BGMS,
+    AVAILABLE_VOICES,
+    build_copy_copilot_system_prompt,
+    extract_copy_plan_from_reply,
+)
 from .env_check import check_code_video_environment, get_bb_video_root
 from .patcher import (
     execute_segment_patch_loop,
@@ -26,9 +32,12 @@ from .patcher import (
 from .runner import (
     RunnerResult,
     build_render_command,
+    collect_render_outputs,
     init_bb_project,
     load_timeline,
     parse_lint_output,
+    parse_render_progress_line,
+    parse_tts_progress_line,
     render_segment_preview,
     resolve_segment_preview_window,
     run_assets,
@@ -37,6 +46,8 @@ from .runner import (
     run_stills,
     run_strip,
     run_tts,
+    stream_cmd_lines,
+    sync_style_audio_assets,
     sync_style_runtime_lib,
 )
 from .schemas import (
@@ -49,6 +60,7 @@ from .schemas import (
     ScriptLineItem,
     SegmentPatchRequest,
     ShotSegment,
+    WorkflowMode,
 )
 from .store import CodeVideoStore
 from .styles import get_style, list_styles, scan_all_styles
@@ -59,6 +71,8 @@ from .translator import (
 )
 
 __all__ = [
+    "AVAILABLE_BGMS",
+    "AVAILABLE_VOICES",
     "AspectRatio",
     "BaseImageAsset",
     "CodeVideoProject",
@@ -71,14 +85,18 @@ __all__ = [
     "ScriptLineItem",
     "SegmentPatchRequest",
     "ShotSegment",
+    "WorkflowMode",
+    "build_copy_copilot_system_prompt",
     "build_global_fix_prompt",
     "build_initial_code_prompt",
     "build_render_command",
     "build_segment_patch_prompt",
     "check_code_video_environment",
+    "collect_render_outputs",
     "ensure_style_head_tags",
     "execute_segment_patch_loop",
     "export_zero_api_prompt",
+    "extract_copy_plan_from_reply",
     "extract_html_from_llm_response",
     "extract_shot_block",
     "format_shot_anchor_block",
@@ -89,6 +107,8 @@ __all__ = [
     "list_styles",
     "load_timeline",
     "parse_lint_output",
+    "parse_render_progress_line",
+    "parse_tts_progress_line",
     "render_segment_preview",
     "replace_shot_block",
     "resolve_segment_preview_window",
@@ -100,6 +120,8 @@ __all__ = [
     "run_strip",
     "run_tts",
     "scan_all_styles",
+    "stream_cmd_lines",
+    "sync_style_audio_assets",
     "sync_style_runtime_lib",
     "translate_drama_episode_to_code_video",
     "translate_raw_copy_to_code_video",

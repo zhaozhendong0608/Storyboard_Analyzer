@@ -8,13 +8,14 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from .env_check import get_bb_video_root
 from .schemas import AspectRatio, LintIssue, RenderTaskConfig
@@ -80,11 +81,154 @@ def _run_cmd(
         )
 
 
+def stream_cmd_lines(
+    cmd: list[str],
+    *,
+    cwd: Path | None = None,
+    timeout: float = 600.0,
+) -> Iterator[tuple[str, Any]]:
+    """以流式子进程方式执行命令，逐行 yield ('line', line_text)，最后 yield ('result', RunnerResult)。"""
+    env = os.environ.copy()
+    env["PYTHONUNBUFFERED"] = "1"
+    collected: list[str] = []
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=str(cwd) if cwd else None,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+            env=env,
+        )
+    except Exception as exc:
+        yield ("result", RunnerResult(ok=False, returncode=-1, stdout="", stderr=f"命令启动失败：{exc}", command=cmd))
+        return
+
+    assert proc.stdout is not None
+    try:
+        for raw_line in proc.stdout:
+            line = raw_line.rstrip("\r\n")
+            if line:
+                collected.append(line)
+                yield ("line", line)
+        ret = proc.wait(timeout=timeout)
+        joined = "\n".join(collected)
+        yield (
+            "result",
+            RunnerResult(
+                ok=ret == 0,
+                returncode=ret,
+                stdout=joined,
+                stderr="" if ret == 0 else joined,
+                command=cmd,
+            ),
+        )
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        joined = "\n".join(collected)
+        yield (
+            "result",
+            RunnerResult(
+                ok=False,
+                returncode=-1,
+                stdout=joined,
+                stderr=f"命令执行超时（>{timeout}秒）：{' '.join(cmd)}",
+                command=cmd,
+            ),
+        )
+    except Exception as exc:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        joined = "\n".join(collected)
+        yield (
+            "result",
+            RunnerResult(
+                ok=False,
+                returncode=-1,
+                stdout=joined,
+                stderr=f"流式执行异常：{exc}",
+                command=cmd,
+            ),
+        )
+
+
+_RATIO_PROGRESS_RE = re.compile(r"(\d+)\s*/\s*(\d+)")
+_PCT_PROGRESS_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%")
+_SHOT_ID_LOG_RE = re.compile(r"\b(shot_\d+(?:_[a-z0-9]+)?|l\d+)\b", re.IGNORECASE)
+
+
+def parse_tts_progress_line(
+    line: str,
+    *,
+    total_lines: int,
+    seen_count: int,
+    current_pct: int,
+) -> tuple[int, str, int]:
+    """解析 tts.py 实时输出行，返回 (percent, stage_label, new_seen_count)。"""
+    clean = (line or "").strip()
+    low = clean.lower()
+    total = max(1, int(total_lines or 1))
+    new_seen = seen_count
+
+    m_ratio = _RATIO_PROGRESS_RE.search(clean)
+    if m_ratio:
+        cur, tot = int(m_ratio.group(1)), max(1, int(m_ratio.group(2)))
+        if cur <= tot and tot <= 500:
+            pct = max(current_pct, min(90, 10 + int((cur / tot) * 80)))
+            return pct, f"正在合成旁白（{cur}/{tot} 句）", max(new_seen, cur)
+
+    if _SHOT_ID_LOG_RE.search(clean) and any(k in low for k in ("tts", "cache", "synth", "audio", "mp3", "wav", "ok", "✓", "s)")):
+        new_seen = min(total, seen_count + 1)
+        pct = max(current_pct, min(90, 10 + int((new_seen / total) * 80)))
+        return pct, f"正在合成旁白（{new_seen}/{total} 句）", new_seen
+
+    if any(k in low for k in ("timeline", "merge", "concat", "mix", "wrote", "duration")):
+        return max(current_pct, 94), "正在合并配音音频与词级时间轴...", new_seen
+
+    return current_pct, clean[:80] or "正在合成旁白语音...", new_seen
+
+
+def parse_render_progress_line(line: str, *, current_pct: int) -> tuple[int, str]:
+    """解析 render.mjs 实时输出行，返回 (percent, stage_label)。"""
+    clean = (line or "").strip()
+    low = clean.lower()
+
+    m_ratio = _RATIO_PROGRESS_RE.search(clean)
+    if m_ratio:
+        cur, tot = int(m_ratio.group(1)), max(1, int(m_ratio.group(2)))
+        if tot >= 5 and cur <= tot:
+            pct = max(current_pct, min(86, 14 + int((cur / tot) * 72)))
+            return pct, f"正在逐帧渲染（{cur}/{tot} 帧）"
+
+    m_pct = _PCT_PROGRESS_RE.search(clean)
+    if m_pct and any(k in low for k in ("frame", "render", "帧", "渲染", "progress")):
+        raw_p = float(m_pct.group(1))
+        pct = max(current_pct, min(86, 14 + int(raw_p * 0.72)))
+        return pct, f"正在逐帧渲染（{raw_p:.0f}%）"
+
+    if any(k in low for k in ("launch", "chrome", "browser", "cdp")):
+        return max(current_pct, 10), "正在启动无头浏览器渲染环境..."
+    if any(k in low for k in ("check", "lint", "质检", "检查")):
+        return max(current_pct, 14), "正在执行渲染前画面质检..."
+    if any(k in low for k in ("bgm", "audio", "mix", "sound", "混音", "音轨")):
+        return max(current_pct, 89), "正在混音旁白与背景音乐..."
+    if any(k in low for k in ("ffmpeg", "encode", "mux", "mp4", "编码", "封装")):
+        return max(current_pct, 93), "正在使用 FFmpeg 封装 1080p MP4..."
+    if any(k in low for k in ("scan", "wrote", "done", "完成", "成片")):
+        return max(current_pct, 97), "正在收尾并校验成片文件..."
+
+    return current_pct, clean[:80] or "正在渲染视频..."
+
+
 def init_bb_project(
     project_dir: Path,
     *,
     style_id: str = "whiteboard",
     lang: str = "zh-CN",
+    workflow_mode: str = "explainer",
     update_lib: bool = False,
 ) -> RunnerResult:
     """调用 BB-Video new.mjs 初始化代码视频工程目录及 lib/ 运行时。
@@ -93,14 +237,15 @@ def init_bb_project(
         project_dir: 目标项目目录路径。
         style_id: 风格 ID（如 whiteboard / dossier / swiss / chat / manga 等）。
         lang: 主语言代码（如 zh-CN / en）。
+        workflow_mode: 制作模式（explainer 旁白驱动 / promo 无旁白 BPM 踩点宣传片）。
         update_lib: 是否仅刷新 lib/ 运行时文件而不覆盖用户文件。
     """
     node_path = _ensure_node()
     bb_root = get_bb_video_root()
     clean_style = (style_id or "whiteboard").strip().lower()
+    use_promo = clean_style == "supercut" or str(workflow_mode or "").strip().lower() == "promo"
 
-    # supercut 仅支持 promo 工作流，其余全部走 explainer（旁白驱动）
-    if clean_style == "supercut":
+    if use_promo:
         script = bb_root / "promo" / "scripts" / "new.mjs"
     else:
         script = bb_root / "explainer" / "scripts" / "new.mjs"
@@ -113,10 +258,33 @@ def init_bb_project(
         cmd.append("--update-lib")
     else:
         cmd.extend(["--style", clean_style])
-        if clean_style != "supercut" and lang:
+        if not use_promo and lang:
             cmd.extend(["--lang", lang.strip()])
 
-    return _run_cmd(cmd, cwd=bb_root, timeout=60.0)
+    res = _run_cmd(cmd, cwd=bb_root, timeout=60.0)
+    if res.ok and not update_lib:
+        sync_style_audio_assets(project_dir, clean_style)
+    return res
+
+
+def sync_style_audio_assets(project_dir: Path, style_id: str) -> int:
+    """同步指定风格官方专属的配乐（score.js）与拟真音效（sound.js）到项目根目录。"""
+    clean_style = (style_id or "").strip().lower()
+    if not clean_style:
+        return 0
+    bb_root = get_bb_video_root()
+    style_dir = bb_root / "styles" / clean_style
+    if not style_dir.is_dir():
+        return 0
+    pdir = project_dir.resolve()
+    pdir.mkdir(parents=True, exist_ok=True)
+    copied = 0
+    for fname in ("score.js", "sound.js"):
+        src = style_dir / fname
+        if src.is_file():
+            shutil.copy2(src, pdir / fname)
+            copied += 1
+    return copied
 
 
 def sync_style_runtime_lib(project_dir: Path, style_id: str = "") -> int:
@@ -162,6 +330,8 @@ def sync_style_runtime_lib(project_dir: Path, style_id: str = "") -> int:
         if src_font.is_file():
             shutil.copy2(src_font, lib_dir / "fonts.css")
             copied += 1
+    if style_id:
+        copied += sync_style_audio_assets(project_dir, style_id)
     return copied
 
 
@@ -381,6 +551,8 @@ def build_render_command(project_dir: Path, config: RenderTaskConfig) -> list[st
         cmd.append("--offline")
     if config.force:
         cmd.append("--force")
+    if config.motion_blur and int(config.motion_blur) > 1:
+        cmd.extend(["--blur", str(int(config.motion_blur))])
     return cmd
 
 
@@ -412,6 +584,9 @@ def _collect_render_outputs(project_dir: Path, config: RenderTaskConfig) -> dict
                 outputs[key] = f"out/{name}"
                 break
     return outputs
+
+
+collect_render_outputs = _collect_render_outputs
 
 
 def run_render(

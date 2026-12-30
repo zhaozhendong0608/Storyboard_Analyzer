@@ -49,6 +49,11 @@ SHOT_ANCHOR_SPEC_MD = """## 代码视频工程硬性规范（必须严格遵守�
    - 使用竖排书法（`vertical: true`）时，两句诗或双列文字必须横向错开 `x` 坐标（列间距至少 `160px`，例如左列 `x=150`、右列 `x=330`），严禁把横排文字放在竖排文字相同的 `x` 坐标区域内造成压字；
    - 所有文字的 `y` 坐标须控制在画面安全区内（16:9 横屏底部留出至少 `140px` 字幕区），避免超出画框（`outside the frame`）；
    - 水墨/白板切换新段落（`b.section`）时，首元素入场时间应使用 `Math.max(s.ready, T.start(...))`，避免镜头尚未平移到位就开始绘制。
+
+7. **入口函数铁律（`PROMO.compose` 严禁误写为 `EV.composition`）**：
+   - 凡是 `<head>` 中引入了 `lib/promo.js` 的风格（如 `chat`、`parable`、`pencil`、`dossier`、`manga`、`shadow`、`qinglu`、`swiss`、`launch`、`blueprint` 等），入口**必须**严格使用 `PROMO.compose({ bpm: 100, offset: 0, grain: false, tail: 1.5, theme: { bg, fg, ink, paper, accent, muted, fonts: { display, sans, serif, mono } }, build: async (F) => { ... } })`，并在 `build` 内通过 `const T = F.T` 获取旁白时间 `T.start('shot_01')` / `T.end('shot_01')`；
+   - **严禁**对 `PROMO.*` 风格使用 `EV.composition(...)`（`EV.composition` 不会初始化 `F.theme.fonts`、`F.layer()` 与 `F.T`，必然导致 `Cannot read properties of undefined (reading 'fonts')` 崩溃）；
+   - 以 `chat` 风格为例，`C.stage(L)` 的参数 `L` 必须是 `const L = F.layer('', 1);` 创建的图层节点（绝不能传数字 `0`），请严格对照下方官方范例骨架调用。
 """
 
 
@@ -92,6 +97,26 @@ def _format_assets_section(assets: list[BaseImageAsset] | list[dict[str, Any]] |
     return "\n".join(lines)
 
 
+def _load_style_official_example_html(style_id: str, max_chars: int = 4200) -> str:
+    """读取指定风格的 BB-Video 官方范例 index.html，供 AI 学习高级组件与布局写法。"""
+    bb_root = get_bb_video_root()
+    clean = (style_id or "").strip().lower()
+    if not clean:
+        return ""
+    sample_path = bb_root / "styles" / clean / "index.html"
+    if not sample_path.is_file():
+        return ""
+    try:
+        text = sample_path.read_text(encoding="utf-8", errors="ignore").strip()
+    except OSError:
+        return ""
+    if not text:
+        return ""
+    if len(text) > max_chars:
+        text = text[:max_chars] + "\n<!-- ...（官方范例后续代码省略） -->"
+    return text
+
+
 def build_initial_code_prompt(
     *,
     style_id: str,
@@ -100,17 +125,31 @@ def build_initial_code_prompt(
     starter_html: str,
     assets: list[BaseImageAsset] | list[dict[str, Any]] | None = None,
     extra_instruction: str = "",
+    workflow_mode: str = "explainer",
 ) -> tuple[str, str]:
     """组装 AI 初始视频代码生成所需的 (system_prompt, user_prompt)。"""
     style = get_style(style_id) or {"id": style_id, "name_zh": style_id}
     style_md = _load_style_md_excerpt(style_id)
+    official_example = _load_style_official_example_html(style_id)
+    is_promo = str(workflow_mode or "").strip().lower() == "promo" or style_id == "supercut"
+
+    mode_spec = (
+        "\n\n## 当前为「宣传片模式（Promo · 无旁白 BPM 踩点）」\n"
+        "- 请使用 `PROMO.compose({ bpm: 100, offset: 0.3, duration: <总秒数>, ... })` 与 `F.beat(n)` 强踩节拍推进画面，**不要依赖 `timeline.js` / `T.start()`**；\n"
+        "- 仍需用 `// @shot:start id=<id>` 与 `// @shot:end id=<id>` 包裹每个节奏段落，以便后续支持局部微创修复；\n"
+        "- 画面文字极简大字冲击，充分利用该风格专属动效与 `sound.js` 音效卡点。\n"
+        if is_promo
+        else "\n\n## 高级视觉表现要求（向 BB-Video 官方 Demo 看齐）\n"
+        "- 请充分调用该风格 `STYLE.md` 中的标志性高级组件（例如：`chat` 风格优先使用 `theme: 'im'`、`C.cast` 的代码人物 `look` 头像、`T.card({ kind: 'quote' | 'poem' | 'poll' })` 与至少 1 次 `A.focus()` 镜头推近；`parable` 充分运用双人对比动作与红色道具；`ink` 充分运用竖排书法与印章），严禁退化成枯燥纯文字卡片。\n"
+    )
 
     system_prompt = (
         "你是 FrameMind 代码视频首席动效工程师，精通 BB-Video 纯函数时间驱动渲染引擎（window.renderFrame(t)）。\n"
-        "你的任务是根据用户提供的事实清单、词级时间轴、基础图片素材与风格规范，"
+        "你的任务是根据用户提供的事实清单、词级时间轴、基础图片素材、官方风格范例与风格规范，"
         "编写一个完整、可直接运行且能通过 `render.mjs --check` 的 `index.html` 文件。\n"
         "请直接输出完整的 HTML 代码（包裹在 ```html ... ``` 代码块中），不要省略任何既有脚本引用。\n\n"
         f"{SHOT_ANCHOR_SPEC_MD}"
+        f"{mode_spec}"
     )
 
     compact_lines = [
@@ -134,12 +173,19 @@ def build_initial_code_prompt(
         "```json\n" + json.dumps(compact_lines, ensure_ascii=False, indent=2) + "\n```",
         "\n## 4. 已导入的基础图片素材",
         _format_assets_section(assets),
-        "\n## 5. 当前项目起始模板（index.html）",
-        "请保留模板中的 `lib/*.js`、`timeline.js`（以及有图片时的 `assets/manifest.js`）引入，仅完善/重写核心绘制逻辑，并严格使用 `// @shot:start id=<id>` 与 `// @shot:end id=<id>` 包裹每个镜头：",
-        "```html\n" + starter_html.strip() + "\n```",
     ]
+    if official_example:
+        user_parts.extend([
+            f"\n## 5. 官方 `{style_id}` 风格范例代码参考（请学习其组件调用方式与高级质感，但内容必须 100% 替换为本项目文案）",
+            "```html\n" + official_example + "\n```",
+        ])
+    user_parts.extend([
+        "\n## 6. 当前项目起始模板（index.html）",
+        "请保留模板中的 `lib/*.js`、`importmap`、`timeline.js`（宣传片模式可不引入）以及有图片时的 `assets/manifest.js` 引入，仅完善/重写核心绘制逻辑，并严格使用 `// @shot:start id=<id>` 与 `// @shot:end id=<id>` 包裹每个镜头：",
+        "```html\n" + starter_html.strip() + "\n```",
+    ])
     if extra_instruction.strip():
-        user_parts.append(f"\n## 6. 额外创作要求\n{extra_instruction.strip()}")
+        user_parts.append(f"\n## 7. 额外创作要求\n{extra_instruction.strip()}")
 
     return system_prompt, "\n".join(user_parts)
 
@@ -235,6 +281,10 @@ _TITLE_TAG_RE = re.compile(r"<title\b[^>]*>[\s\S]*?</title>", re.IGNORECASE)
 _META_TAG_RE = re.compile(r"<meta\b[^>]*>", re.IGNORECASE)
 _STYLE_TAG_RE = re.compile(r"<style\b[^>]*>[\s\S]*?</style>", re.IGNORECASE)
 _LINK_TAG_RE = re.compile(r"<link\b[^>]*>", re.IGNORECASE)
+_IMPORTMAP_TAG_RE = re.compile(
+    r"""<script\b[^>]*\btype\s*=\s*["']importmap["'][^>]*>[\s\S]*?</script>""",
+    re.IGNORECASE,
+)
 _SCRIPT_SRC_TAG_RE = re.compile(r"""<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>\s*</script>""", re.IGNORECASE)
 
 
@@ -285,8 +335,9 @@ def ensure_style_head_tags(
     title_m = _TITLE_TAG_RE.search(cur_head)
     title_tag = title_m.group(0) if title_m else "<title>FrameMind Code Video</title>"
 
-    # 2. 提取官方模板中的 <link> 与 <script src="...">
+    # 2. 提取官方模板中的 <link>、<script type="importmap"> 与 <script src="...">
     tpl_links = _LINK_TAG_RE.findall(tpl_head)
+    tpl_importmaps = _IMPORTMAP_TAG_RE.findall(tpl_head) or _IMPORTMAP_TAG_RE.findall(cur_head)
     tpl_scripts: list[tuple[str, str]] = [
         (m.group(1).strip(), m.group(0))
         for m in _SCRIPT_SRC_TAG_RE.finditer(tpl_head)
@@ -333,6 +384,7 @@ def ensure_style_head_tags(
         title_tag,
         *tpl_links,
         *styles,
+        *tpl_importmaps,
         *ordered_scripts,
     ]
     new_head_block = f"{head_match.group(1)}\n" + "\n".join(new_head_lines) + f"\n{head_match.group(3)}"
@@ -352,10 +404,12 @@ def build_global_fix_prompt(
     """组装浏览器运行时报错 / 质检错误的一键 AI 全局修复 Prompt。"""
     style = get_style(style_id) or {"id": style_id, "name_zh": style_id}
     style_md = _load_style_md_excerpt(style_id, max_chars=20000)
+    official_example = _load_style_official_example_html(style_id)
 
     system_prompt = (
         "你是 FrameMind 代码视频首席排错与自愈工程师，精通 BB-Video 渲染引擎与 --check 自动质检规范。\n"
-        "你的任务是根据浏览器运行时报错堆栈与 --check 质检问题，**对整份 index.html（包括 <head> 依赖、全局布局与所有 @shot 片段）进行精准修复**。\n"
+        "你的任务是根据浏览器运行时报错堆栈与 --check 质检问题，**对整份 index.html（包括 <head> 依赖、入口函数 PROMO.compose、全局布局与所有 @shot 片段）进行精准修复**。\n"
+        "如果发现当前代码用错了入口函数（例如误用 `EV.composition` 而非 `PROMO.compose`）或 API 签名与官方范例不符，**必须直接按官方范例骨架重构修复**。\n"
         "必须严格保留所有 `// @shot:start id=<id>` 与 `// @shot:end id=<id>` 锚点，修复所有报错与重叠/出画/缺参问题，并直接输出完整的 HTML 文档（包裹在 ```html ... ``` 中）。\n\n"
         f"{SHOT_ANCHOR_SPEC_MD}"
     )
@@ -390,10 +444,17 @@ def build_global_fix_prompt(
         "```json\n" + json.dumps(compact_lines, ensure_ascii=False, indent=2) + "\n```",
         "\n## 4. 项目事实与文案（brief.md）",
         brief_md.strip() or "（无）",
-        "\n## 5. 当前待修复的完整 index.html",
-        "```html\n" + current_html.strip() + "\n```",
     ]
+    if official_example:
+        user_parts.extend([
+            f"\n## 5. 官方 `{style_id}` 风格正确入口与调用范例（排错时请严格以此校验入口函数与 API 签名）",
+            "```html\n" + official_example + "\n```",
+        ])
+    user_parts.extend([
+        "\n## 6. 当前待修复的完整 index.html",
+        "```html\n" + current_html.strip() + "\n```",
+    ])
     if (extra_instruction or "").strip():
-        user_parts.append(f"\n## 6. 用户补充修复要求\n{extra_instruction.strip()}")
+        user_parts.append(f"\n## 7. 用户补充修复要求\n{extra_instruction.strip()}")
 
     return system_prompt, "\n".join(user_parts)

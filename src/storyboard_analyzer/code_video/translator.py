@@ -218,6 +218,34 @@ def translate_drama_episode_to_code_video(
 _MD_HEADING_RE = re.compile(r"^(#{1,3})\s+(.+)$")
 _MD_LIST_PREFIX_RE = re.compile(r"^(?:[-*+]\s+|\d+[.、)]\s+)")
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[。！？!?])\s*")
+_VISUAL_CUE_SPLIT_RE = re.compile(r"\s*[｜|]\s*(?:画面|视觉|动效|镜头)\s*[:：]\s*")
+_SILENCE_MARKER_RE = re.compile(
+    r"^(?:\[|【|\(|（)\s*(?:静默|定格|留白|空镜|停顿)\s*(\d+(?:\.\d+)?)\s*(?:s|秒)?\s*(?:\]|】|\)|）)$",
+    re.IGNORECASE,
+)
+_SPEAKER_LINE_RE = re.compile(r"^([^\s:：，。！？!?【】\[\]()（）]{1,10})\s*[:：]\s*(.+)$")
+_FACTS_HEADING_KEYWORDS = ("核心事实", "事实清单", "事实与数据", "数据来源", "事实核查")
+_NON_SPEAKER_PREFIXES = {
+    "第一步", "第二步", "第三步", "第四步", "第五步",
+    "步骤一", "步骤二", "步骤三", "注意", "提示", "总结",
+    "结论", "核心", "要点", "背景", "解析", "赏析", "译文",
+    "原诗", "原文", "例子", "例如", "比如", "重点", "时间",
+    "数据", "地点", "说明", "备注", "画外", "场景", "字幕",
+}
+
+
+def _parse_speaker_prefix(text: str) -> tuple[str, str]:
+    """尝试从台词行中提取「角色名：台词」，过滤常见非角色前缀。"""
+    m = _SPEAKER_LINE_RE.match(text)
+    if not m:
+        return "", text
+    cand = m.group(1).strip()
+    body = m.group(2).strip()
+    if not cand or not body:
+        return "", text
+    if cand in _NON_SPEAKER_PREFIXES or re.match(r"^(?:第[一二三四五六七八九十\d]+[步镜幕节集]?|\d+)$", cand):
+        return "", text
+    return cand, body
 
 
 def translate_raw_copy_to_code_video(
@@ -225,17 +253,29 @@ def translate_raw_copy_to_code_video(
     *,
     title: str = "",
     voice: str = "zh-CN-XiaoxiaoNeural",
+    rate: str = "+0%",
     bgm: str | bool = "bright",
     max_chars_per_shot: int = 58,
 ) -> tuple[str, dict[str, Any]]:
-    """将纯文本或 Markdown 文案直接拆镜转译为 (brief_md, script_json_dict)。"""
+    """将纯文本或 Markdown 文案拆镜转译为 (brief_md, script_json_dict)。
+
+    支持扩展语法：
+    - `# 标题` / `## 章节名`：提取主标题与章节分段
+    - `## 核心事实` 区块：直接沉淀到 `brief.md` 供 `--check` 溯源，不拆为 TTS 镜头
+    - `旁白 ｜ 画面：视觉动作`：旁白进 `script.json`，画面指令进 `brief.md`
+    - `[静默 1.5s] ｜ 画面：动作定格`：生成静默/定格镜头（`silence`）
+    - `角色名：台词`：当检测到 >= 2 个角色时自动分配多音色
+    """
     text = (raw_text or "").strip()
     if not text:
         raise ValueError("导入的文案内容不能为空")
 
     inferred_title = title.strip()
     pending_chapter = ""
-    raw_segments: list[tuple[str, str]] = []  # (chapter, sentence)
+    in_facts_section = False
+    fact_items: list[str] = []
+    # (chapter, speaker, text, visual_cue, silence_sec)
+    parsed_items: list[tuple[str, str, str, str, float | None]] = []
 
     for raw_line in text.splitlines():
         line = raw_line.strip()
@@ -247,7 +287,11 @@ def translate_raw_copy_to_code_video(
             heading_text = hm.group(2).strip()
             if level == 1 and not inferred_title:
                 inferred_title = heading_text
+                in_facts_section = False
+            elif any(kw in heading_text for kw in _FACTS_HEADING_KEYWORDS):
+                in_facts_section = True
             else:
+                in_facts_section = False
                 pending_chapter = heading_text[:12]
             continue
 
@@ -255,54 +299,134 @@ def translate_raw_copy_to_code_video(
         if not clean_line:
             continue
 
-        if len(clean_line) <= max_chars_per_shot:
-            raw_segments.append((pending_chapter, clean_line))
+        if in_facts_section:
+            fact_items.append(clean_line)
+            continue
+
+        # 1. 分离「｜画面：...」视觉指令
+        parts_vc = _VISUAL_CUE_SPLIT_RE.split(clean_line, maxsplit=1)
+        spoken_part = parts_vc[0].strip()
+        visual_cue = parts_vc[1].strip() if len(parts_vc) > 1 else ""
+
+        # 2. 检查是否为静默 / 定格 / 留白镜头
+        sm = _SILENCE_MARKER_RE.match(spoken_part)
+        if sm:
+            dur = round(max(0.5, min(float(sm.group(1)), 6.0)), 2)
+            parsed_items.append((pending_chapter, "", "", visual_cue, dur))
+            pending_chapter = ""
+            continue
+
+        if not spoken_part:
+            continue
+
+        # 3. 检查是否带「角色名：台词」前缀
+        speaker, dialogue_text = _parse_speaker_prefix(spoken_part)
+
+        if len(dialogue_text) <= max_chars_per_shot:
+            parsed_items.append((pending_chapter, speaker, dialogue_text, visual_cue, None))
             pending_chapter = ""
         else:
             # 超长段落按句末标点拆分成节奏更紧凑的独立镜头
-            parts = [p.strip() for p in _SENTENCE_SPLIT_RE.split(clean_line) if p.strip()]
+            parts = [p.strip() for p in _SENTENCE_SPLIT_RE.split(dialogue_text) if p.strip()]
             buf = ""
+            first_chunk = True
             for p in parts:
                 if buf and len(buf) + len(p) > max_chars_per_shot:
-                    raw_segments.append((pending_chapter, buf))
+                    parsed_items.append((pending_chapter, speaker, buf, visual_cue if first_chunk else "", None))
                     pending_chapter = ""
+                    first_chunk = False
                     buf = p
                 else:
                     buf = f"{buf}{p}" if buf else p
             if buf:
-                raw_segments.append((pending_chapter, buf))
+                parsed_items.append((pending_chapter, speaker, buf, visual_cue if first_chunk else "", None))
                 pending_chapter = ""
 
-    if not raw_segments:
+    if not parsed_items:
         raise ValueError("未能从文案中解析出有效旁白句子")
 
-    final_title = inferred_title or raw_segments[0][1][:18]
-    lines: list[ScriptLineItem] = []
-    brief_lines: list[str] = [
-        f"# {final_title}",
-        "",
-        "## 导入文案拆镜清单（供 --check 事实核查溯源）",
-    ]
+    # 仅当文案中出现 >= 2 个不同角色时启用多角色音色分配，避免普通解说文案误判
+    distinct_speakers: list[str] = []
+    for _, sp, _, _, _ in parsed_items:
+        if sp and sp not in distinct_speakers:
+            distinct_speakers.append(sp)
+    enable_multi_voice = len(distinct_speakers) >= 2
 
-    for idx, (chapter, sentence) in enumerate(raw_segments, start=1):
+    default_voice = voice.strip() or "zh-CN-XiaoxiaoNeural"
+    speaker_voice_map: dict[str, str] = {}
+    if enable_multi_voice:
+        voice_pool = [default_voice] + [v for v in _DRAMA_VOICE_POOL if v != default_voice]
+        for idx_sp, sp in enumerate(distinct_speakers):
+            speaker_voice_map[sp] = voice_pool[idx_sp % len(voice_pool)]
+
+    first_spoken = next((t for _, _, t, _, sil in parsed_items if t and sil is None), "")
+    final_title = inferred_title or (first_spoken[:18] if first_spoken else "导入文案项目")
+
+    lines: list[ScriptLineItem] = []
+    brief_lines: list[str] = [f"# {final_title}", ""]
+
+    if fact_items:
+        brief_lines.append("## 核心事实与数据（供 --check 事实核查溯源）")
+        for fi in fact_items:
+            brief_lines.append(f"- {fi}")
+        brief_lines.append("")
+
+    if enable_multi_voice:
+        brief_lines.append("## 出场角色与音色映射")
+        for sp, v in speaker_voice_map.items():
+            brief_lines.append(f"- {sp}（音色：{v}）")
+        brief_lines.append("")
+
+    brief_lines.append("## 导入文案拆镜清单（供 --check 事实核查溯源）")
+
+    for idx, (chapter, speaker, sentence, visual_cue, silence_sec) in enumerate(parsed_items, start=1):
         shot_id = f"shot_{idx:02d}"
-        lines.append(
-            ScriptLineItem(
-                id=shot_id,
-                text=sentence,
-                chapter=chapter,
-            )
-        )
         ch_tag = f"【{chapter}】" if chapter else ""
-        brief_lines.append(f"- [{shot_id}] {ch_tag}{sentence}")
+        vc_suffix = f"｜画面：{visual_cue}" if visual_cue else ""
+
+        if silence_sec is not None:
+            lines.append(
+                ScriptLineItem(
+                    id=shot_id,
+                    text="",
+                    chapter=chapter,
+                    silence=silence_sec,
+                )
+            )
+            brief_lines.append(f"- [{shot_id}] {ch_tag}（静默 {silence_sec:.1f}s）{vc_suffix}".strip())
+        elif enable_multi_voice and speaker:
+            lines.append(
+                ScriptLineItem(
+                    id=shot_id,
+                    text=sentence,
+                    chapter=chapter,
+                    speaker=speaker,
+                    voice=speaker_voice_map[speaker],
+                )
+            )
+            brief_lines.append(f"- [{shot_id}] {ch_tag}{speaker}：{sentence}{vc_suffix}")
+        else:
+            # 单角色或未触发多角色模式：保留原文本（若有未触发多角色的冒号前缀则还原）
+            full_sentence = f"{speaker}：{sentence}" if (speaker and not enable_multi_voice) else sentence
+            lines.append(
+                ScriptLineItem(
+                    id=shot_id,
+                    text=full_sentence,
+                    chapter=chapter,
+                )
+            )
+            brief_lines.append(f"- [{shot_id}] {ch_tag}{full_sentence}{vc_suffix}")
+
+    normalized_bgm: str | bool = False if (bgm is False or str(bgm).strip().lower() in ("false", "none", "")) else str(bgm).strip()
+    normalized_rate = rate.strip() if re.match(r"^[+-]\d{1,2}%$", (rate or "").strip()) else "+0%"
 
     script_json: dict[str, Any] = {
-        "voice": voice.strip() or "zh-CN-XiaoxiaoNeural",
-        "rate": "+0%",
+        "voice": default_voice,
+        "rate": normalized_rate,
         "lead_in": 1.6,
         "gap": 0.35,
         "tail": 1.5,
-        "bgm": bgm,
+        "bgm": normalized_bgm,
         "lines": [item.to_bb_dict() for item in lines],
     }
     return "\n".join(brief_lines) + "\n", script_json

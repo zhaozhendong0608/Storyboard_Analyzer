@@ -80,6 +80,7 @@ class CodeVideoStore:
         *,
         title: str,
         style_id: str = "whiteboard",
+        workflow_mode: str = "explainer",
         lang: str = "zh-CN",
         source_type: ProjectSourceType = "blank",
         voice: str = "zh-CN-XiaoxiaoNeural",
@@ -97,10 +98,12 @@ class CodeVideoStore:
         (pdir / "assets" / "src").mkdir(parents=True, exist_ok=True)
 
         now = _now_iso()
+        clean_wf = "promo" if str(workflow_mode).strip().lower() == "promo" else "explainer"
         project = CodeVideoProject(
             project_id=pid,
             title=clean_title,
             style_id=style_id.strip() or "whiteboard",
+            workflow_mode=clean_wf,
             lang=lang.strip() or "zh-CN",
             source_type=source_type,
             voice=voice.strip() or "zh-CN-XiaoxiaoNeural",

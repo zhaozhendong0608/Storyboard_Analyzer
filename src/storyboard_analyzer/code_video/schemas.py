@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, model_validator
 
 AspectRatio = Literal["16:9", "9:16", "1:1"]
 ProjectSourceType = Literal["blank", "raw_copy", "script_studio", "drama_studio"]
+WorkflowMode = Literal["explainer", "promo"]
 LintLevel = Literal["error", "warning"]
 
 
@@ -140,6 +141,7 @@ class RenderTaskConfig(BaseModel):
     no_bgm: bool = Field(default=False, description="是否临时关闭背景音乐")
     offline: bool = Field(default=False, description="是否强制离线渲染")
     force: bool = Field(default=False, description="忽略自动检查错误并强制渲染成片（--force）")
+    motion_blur: int = Field(default=1, ge=1, le=6, description="快门运动模糊采样倍数（1=关闭，6=官方宣传片电影级丝滑模糊）")
 
 
 class CodeVideoProject(BaseModel):
@@ -148,6 +150,7 @@ class CodeVideoProject(BaseModel):
     project_id: str = Field(min_length=1, description="唯一项目 ID")
     title: str = Field(min_length=1, description="项目标题")
     style_id: str = Field(default="whiteboard", description="当前选用的 BB-Video 风格 ID")
+    workflow_mode: WorkflowMode = Field(default="explainer", description="制作模式：explainer（旁白解说）或 promo（无旁白 BPM 踩点宣传片）")
     lang: str = Field(default="zh-CN", description="视频主语言，如 zh-CN / en")
     source_type: ProjectSourceType = Field(default="blank", description="项目来源类型")
     voice: str = Field(default="zh-CN-XiaoxiaoNeural", description="默认旁白音色")
