@@ -9,11 +9,17 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import threading
+import time
+import uuid
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -81,13 +87,29 @@ def _run_cmd(
         )
 
 
+def _kill_process_tree(proc: subprocess.Popen[Any]) -> None:
+    """安全回收子进程及其整个进程组，防止超时或取消后残留孤儿进程。"""
+    try:
+        if os.name == "posix":
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        else:
+            proc.kill()
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
 def stream_cmd_lines(
     cmd: list[str],
     *,
     cwd: Path | None = None,
     timeout: float = 600.0,
+    cancel_event: threading.Event | None = None,
+    max_log_lines: int = 500,
 ) -> Iterator[tuple[str, Any]]:
-    """以流式子进程方式执行命令，逐行 yield ('line', line_text)，最后 yield ('result', RunnerResult)。"""
+    """以流式子进程方式执行命令，使用单调时钟覆盖全生命周期，支持无输出超时与主动取消。"""
     env = os.environ.copy()
     env["PYTHONUNBUFFERED"] = "1"
     collected: list[str] = []
@@ -100,19 +122,78 @@ def stream_cmd_lines(
             text=True,
             bufsize=1,
             env=env,
+            start_new_session=(os.name == "posix"),
         )
     except Exception as exc:
         yield ("result", RunnerResult(ok=False, returncode=-1, stdout="", stderr=f"命令启动失败：{exc}", command=cmd))
         return
 
     assert proc.stdout is not None
+    line_q: queue.Queue[str | None] = queue.Queue()
+
+    def _reader() -> None:
+        try:
+            assert proc.stdout is not None
+            for raw_line in proc.stdout:
+                line_q.put(raw_line.rstrip("\r\n"))
+        except Exception:
+            pass
+        finally:
+            line_q.put(None)
+
+    reader_t = threading.Thread(target=_reader, daemon=True)
+    reader_t.start()
+
+    deadline = time.monotonic() + max(0.05, float(timeout))
+    eof = False
     try:
-        for raw_line in proc.stdout:
-            line = raw_line.rstrip("\r\n")
-            if line:
-                collected.append(line)
-                yield ("line", line)
-        ret = proc.wait(timeout=timeout)
+        while not eof:
+            if cancel_event is not None and cancel_event.is_set():
+                _kill_process_tree(proc)
+                joined = "\n".join(collected)
+                yield (
+                    "result",
+                    RunnerResult(
+                        ok=False,
+                        returncode=-1,
+                        stdout=joined,
+                        stderr="渲染/执行任务已主动取消并回收进程",
+                        command=cmd,
+                    ),
+                )
+                return
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                _kill_process_tree(proc)
+                joined = "\n".join(collected)
+                yield (
+                    "result",
+                    RunnerResult(
+                        ok=False,
+                        returncode=-1,
+                        stdout=joined,
+                        stderr=f"命令执行超时（>{timeout}秒）：{' '.join(cmd)}",
+                        command=cmd,
+                    ),
+                )
+                return
+
+            try:
+                item = line_q.get(timeout=min(0.05, remaining))
+            except queue.Empty:
+                continue
+
+            if item is None:
+                eof = True
+            elif item:
+                if len(collected) >= max_log_lines:
+                    collected.pop(0)
+                collected.append(item)
+                yield ("line", item)
+
+        remaining = max(0.05, deadline - time.monotonic())
+        ret = proc.wait(timeout=remaining)
         joined = "\n".join(collected)
         yield (
             "result",
@@ -125,7 +206,7 @@ def stream_cmd_lines(
             ),
         )
     except subprocess.TimeoutExpired:
-        proc.kill()
+        _kill_process_tree(proc)
         joined = "\n".join(collected)
         yield (
             "result",
@@ -138,10 +219,7 @@ def stream_cmd_lines(
             ),
         )
     except Exception as exc:
-        try:
-            proc.kill()
-        except Exception:
-            pass
+        _kill_process_tree(proc)
         joined = "\n".join(collected)
         yield (
             "result",
@@ -528,8 +606,13 @@ def run_strip(
     return res, created
 
 
-def build_render_command(project_dir: Path, config: RenderTaskConfig) -> list[str]:
-    """根据 RenderTaskConfig 拼装 render.mjs 渲染命令行参数。"""
+def build_render_command(
+    project_dir: Path,
+    config: RenderTaskConfig,
+    *,
+    out_file: Path | None = None,
+) -> list[str]:
+    """根据 RenderTaskConfig 拼装 render.mjs 渲染命令行参数（支持隔离 --out 路径）。"""
     node_path = _ensure_node()
     bb_root = get_bb_video_root()
     render_script = bb_root / "core" / "scripts" / "render.mjs"
@@ -537,6 +620,8 @@ def build_render_command(project_dir: Path, config: RenderTaskConfig) -> list[st
         raise FileNotFoundError(f"找不到 BB-Video 渲染脚本：{render_script}")
 
     cmd = [node_path, str(render_script), str(project_dir.resolve()), "--aspect", config.aspect]
+    if out_file is not None:
+        cmd.extend(["--out", str(out_file.resolve())])
     if config.draft:
         cmd.append("--draft")
     if config.from_sec is not None:
@@ -556,33 +641,137 @@ def build_render_command(project_dir: Path, config: RenderTaskConfig) -> list[st
     return cmd
 
 
-def _collect_render_outputs(project_dir: Path, config: RenderTaskConfig) -> dict[str, str]:
-    """扫描项目 out/ 目录，返回本次渲染对应的视频、封面、知识大图与字幕相对路径。"""
-    out_dir = project_dir / "out"
-    if not out_dir.is_dir():
-        return {}
+def probe_and_verify_media(
+    video_path: Path,
+    *,
+    expected_aspect: AspectRatio | None = None,
+    require_audio: bool = True,
+    min_bytes: int = 1024,
+) -> dict[str, Any]:
+    """使用 ffprobe 校验渲染产物的可读性、分辨率画幅、时长与音轨完整性。"""
+    errors: list[str] = []
+    if not video_path.is_file():
+        return {"ok": False, "errors": [f"输出视频文件不存在：{video_path.name}"]}
+    size_bytes = video_path.stat().st_size
+    if size_bytes < min_bytes:
+        return {"ok": False, "size_bytes": size_bytes, "errors": [f"输出视频文件过小（{size_bytes} 字节），疑似损坏"]}
+
+    ffprobe_path = shutil.which("ffprobe")
+    if not ffprobe_path:
+        return {"ok": False, "size_bytes": size_bytes, "errors": ["未找到 ffprobe，无法校验视频流完整性"]}
+
+    proc = subprocess.run(
+        [
+            ffprobe_path,
+            "-v", "error",
+            "-print_format", "json",
+            "-show_format",
+            "-show_streams",
+            str(video_path),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return {
+            "ok": False,
+            "size_bytes": size_bytes,
+            "errors": [f"ffprobe 解码探测失败：{(proc.stderr or proc.stdout or '').strip()[:200]}"],
+        }
+
+    try:
+        info = json.loads(proc.stdout or "{}")
+    except json.JSONDecodeError:
+        return {"ok": False, "size_bytes": size_bytes, "errors": ["ffprobe 输出解析失败"]}
+
+    streams = info.get("streams") or []
+    vstream = next((s for s in streams if s.get("codec_type") == "video"), None)
+    astream = next((s for s in streams if s.get("codec_type") == "audio"), None)
+    if not vstream:
+        return {"ok": False, "size_bytes": size_bytes, "errors": ["成片中缺少视频流"]}
+
+    width = int(vstream.get("width") or 0)
+    height = int(vstream.get("height") or 0)
+    dur_raw = vstream.get("duration") or (info.get("format") or {}).get("duration") or 0
+    duration_sec = float(dur_raw)
+    fps_str = str(vstream.get("r_frame_rate") or "0/1")
+    fps = 0.0
+    if "/" in fps_str:
+        num, den = fps_str.split("/", 1)
+        if float(den or 0) > 0:
+            fps = round(float(num) / float(den), 3)
+
+    if width <= 0 or height <= 0 or duration_sec <= 0:
+        errors.append(f"视频流参数异常（{width}x{height}, {duration_sec:.2f}s）")
+
+    if require_audio and not astream:
+        errors.append("解说模式成片缺少音轨")
+
+    if expected_aspect and width > 0 and height > 0:
+        if expected_aspect == "16:9" and width <= height:
+            errors.append(f"画幅不符：期望 16:9 横屏，实际为 {width}x{height}")
+        elif expected_aspect == "9:16" and height <= width:
+            errors.append(f"画幅不符：期望 9:16 竖屏，实际为 {width}x{height}")
+        elif expected_aspect == "1:1" and abs(width - height) > max(4, int(width * 0.05)):
+            errors.append(f"画幅不符：期望 1:1 方形，实际为 {width}x{height}")
+
+    return {
+        "ok": len(errors) == 0,
+        "width": width,
+        "height": height,
+        "duration_sec": round(duration_sec, 3),
+        "fps": fps,
+        "has_audio": astream is not None,
+        "size_bytes": size_bytes,
+        "errors": errors,
+    }
+
+
+def _collect_render_outputs(
+    project_dir: Path,
+    config: RenderTaskConfig,
+    *,
+    expected_video: Path | None = None,
+) -> dict[str, str]:
+    """严格按本次渲染任务与画幅/类型收集产物，禁止终稿回退到旧 draft.mp4 或其他比例。"""
+    pdir = project_dir.resolve()
+    out_dir = pdir / "out"
     ratio_tag = config.aspect.replace(":", "x")
     outputs: dict[str, str] = {}
 
-    video_candidates = (
-        ["draft.mp4", f"draft-{ratio_tag}.mp4", f"video-{ratio_tag}.mp4", "video.mp4"]
-        if config.draft
-        else [f"video-{ratio_tag}.mp4", "video.mp4", "draft.mp4"]
-    )
-    for name in video_candidates:
-        if (out_dir / name).is_file():
-            outputs["video"] = f"out/{name}"
-            break
-
-    for key, names in (
-        ("cover", [f"cover-{ratio_tag}.png", "cover.png"]),
-        ("board", ["board.png"]),
-        ("captions", [f"captions-{ratio_tag}.srt", "captions.srt"]),
-    ):
-        for name in names:
+    if expected_video is not None:
+        if expected_video.is_file():
+            outputs["video"] = expected_video.resolve().relative_to(pdir).as_posix()
+    elif out_dir.is_dir():
+        if config.draft:
+            video_candidates = (
+                [f"draft-{ratio_tag}.mp4", "draft.mp4"]
+                if config.aspect == "16:9"
+                else [f"draft-{ratio_tag}.mp4"]
+            )
+        else:
+            video_candidates = (
+                [f"video-{ratio_tag}.mp4", "video.mp4"]
+                if config.aspect == "16:9"
+                else [f"video-{ratio_tag}.mp4"]
+            )
+        for name in video_candidates:
             if (out_dir / name).is_file():
-                outputs[key] = f"out/{name}"
+                outputs["video"] = f"out/{name}"
                 break
+
+    if out_dir.is_dir():
+        for key, names in (
+            ("cover", [f"cover-{ratio_tag}.png", "cover.png"] if config.aspect == "16:9" else [f"cover-{ratio_tag}.png"]),
+            ("board", ["board.png"]),
+            ("captions", [f"captions-{ratio_tag}.srt", "captions.srt"] if config.aspect == "16:9" else [f"captions-{ratio_tag}.srt"]),
+        ):
+            for name in names:
+                if (out_dir / name).is_file():
+                    outputs[key] = f"out/{name}"
+                    break
     return outputs
 
 
@@ -594,14 +783,83 @@ def run_render(
     config: RenderTaskConfig | None = None,
     *,
     timeout: float = 600.0,
+    render_id: str | None = None,
+    workflow_mode: str = "explainer",
+    revision: int = 0,
 ) -> tuple[RunnerResult, dict[str, str]]:
-    """执行视频渲染（支持草稿、局部片段、16:9 / 9:16 / 1:1 多画幅终版）。"""
+    """在独立输出目录执行视频渲染，完成后做 ffprobe 媒体校验并写入 delivery_manifest.json。"""
     cfg = config or RenderTaskConfig()
     bb_root = get_bb_video_root()
     pdir = project_dir.resolve()
-    cmd = build_render_command(pdir, cfg)
+    rid = render_id or f"rnd_{uuid.uuid4().hex[:10]}"
+    ratio_tag = cfg.aspect.replace(":", "x")
+    if cfg.from_sec is not None or cfg.to_sec is not None:
+        kind = "segment"
+    elif cfg.force:
+        kind = "preview_unverified"
+    elif cfg.draft:
+        kind = "draft"
+    else:
+        kind = "final"
+
+    render_dir = pdir / "out" / "renders" / rid
+    render_dir.mkdir(parents=True, exist_ok=True)
+    target_mp4 = render_dir / f"{kind}-{ratio_tag}.mp4"
+
+    cmd = build_render_command(pdir, cfg, out_file=target_mp4)
     res = _run_cmd(cmd, cwd=bb_root, timeout=timeout)
-    outputs = _collect_render_outputs(pdir, cfg) if res.ok else {}
+    if not res.ok:
+        return res, {}
+
+    if not target_mp4.is_file():
+        return (
+            RunnerResult(
+                ok=False,
+                returncode=1,
+                command=cmd,
+                stdout=res.stdout,
+                stderr=f"渲染进程返回成功但未生成目标文件：{target_mp4.name}（已拒绝回退到旧文件）",
+            ),
+            {},
+        )
+
+    require_audio = workflow_mode != "promo" and not cfg.no_bgm
+    probe = probe_and_verify_media(
+        target_mp4,
+        expected_aspect=cfg.aspect,
+        require_audio=require_audio,
+    )
+    if not probe["ok"]:
+        return (
+            RunnerResult(
+                ok=False,
+                returncode=1,
+                command=cmd,
+                stdout=res.stdout,
+                stderr=f"成片媒体校验未通过：{'；'.join(probe.get('errors') or [])}",
+            ),
+            {},
+        )
+
+    outputs = _collect_render_outputs(pdir, cfg, expected_video=target_mp4)
+    manifest = {
+        "schema_version": "1.0.0",
+        "render_id": rid,
+        "project_id": pdir.name,
+        "revision": revision,
+        "aspect": cfg.aspect,
+        "kind": kind,
+        "force": cfg.force,
+        "from_sec": cfg.from_sec,
+        "to_sec": cfg.to_sec,
+        "outputs": outputs,
+        "media_probe": probe,
+        "created_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+    (pdir / "delivery_manifest.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
     return res, outputs
 
 

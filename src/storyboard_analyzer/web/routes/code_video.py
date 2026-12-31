@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import sys
 import urllib.error
 import urllib.request
@@ -56,6 +57,15 @@ from ...code_video import (
     translate_raw_copy_to_code_video,
     translate_script_plan_to_code_video,
 )
+from ...code_video.env_check import PROJECT_ROOT
+from ...code_video.reference import resolve_reference_context
+from ...code_video.schemas import ReferenceContext
+from ...code_video.translator import (
+    translate_drama_episode_with_source_plan,
+    translate_raw_copy_with_source_plan,
+    translate_script_plan_with_source_plan,
+)
+from ...code_video.validator import validate_project_candidate
 
 router = APIRouter(prefix="/api/code-video", tags=["code-video"])
 
@@ -65,6 +75,11 @@ _store = CodeVideoStore()
 def get_code_video_store() -> CodeVideoStore:
     """获取代码视频项目存储实例。"""
     return _store
+
+
+def _get_reports_root() -> Path:
+    """获取授权的分镜报告根目录（默认 PROJECT_ROOT/output）。"""
+    return PROJECT_ROOT / "output"
 
 
 # ------------------------------------------------------------------
@@ -91,6 +106,13 @@ class ImportCopyRequest(BaseModel):
     rate: str = Field(default="+0%")
     bgm: str | bool = Field(default="bright")
     auto_tts: bool = Field(default=False)
+    reference_context: ReferenceContext | dict[str, Any] | None = None
+
+
+class ReferencePreviewRequest(BaseModel):
+    """参考来源独立预览请求（仅服务端解析与摘要预估，不调用收费模型）。"""
+
+    reference_context: ReferenceContext | dict[str, Any]
 
 
 class CopyCopilotMessage(BaseModel):
@@ -116,6 +138,7 @@ class ImportScriptRequest(BaseModel):
     style_fingerprint: dict[str, Any] | None = None
     voice: str = Field(default="zh-CN-XiaoxiaoNeural")
     bgm: str | bool = Field(default="bright")
+    reference_context: ReferenceContext | dict[str, Any] | None = None
 
 
 class ImportDramaRequest(BaseModel):
@@ -123,10 +146,16 @@ class ImportDramaRequest(BaseModel):
     characters: list[dict[str, Any]] | None = None
     style_id: str = Field(default="chat")
     bgm: str | bool = Field(default="calm")
+    reference_context: ReferenceContext | dict[str, Any] | None = None
 
 
 class SwitchStyleRequest(BaseModel):
     style_id: str = Field(min_length=1)
+    expected_revision: int | None = Field(default=None, ge=1)
+
+
+class RestoreSnapshotRequest(BaseModel):
+    expected_revision: int | None = Field(default=None, ge=1)
 
 
 class UpdateAssetRequest(BaseModel):
@@ -221,11 +250,119 @@ def _sanitize_starter_l1_placeholder(store: CodeVideoStore, project_id: str, fir
         store.write_project_file(project_id, "index.html", starter_html.replace("'l1'", f"'{first_id}'"))
 
 
+def _create_project_atomically(
+    store: CodeVideoStore,
+    *,
+    title: str,
+    style_id: str,
+    workflow_mode: str = "explainer",
+    lang: str = "zh-CN",
+    source_type: Literal["blank", "raw_copy", "script_studio", "drama_studio"] = "blank",
+    voice: str = "zh-CN-XiaoxiaoNeural",
+    bgm: str | bool = "bright",
+    brief_md: str | None = None,
+    script_json: dict[str, Any] | None = None,
+    source_plan: Any | None = None,
+    reference_profile: dict[str, Any] | None = None,
+    auto_tts: bool = False,
+    snapshot_note: str = "",
+) -> Any:
+    """在隔离临时目录完成 BB-Video 初始化、文件校验与可选 TTS，全部通过后再原子发布项目。"""
+    staging_dir = store.create_staging_dir()
+    try:
+        init_res = init_bb_project(
+            staging_dir,
+            style_id=style_id,
+            lang=lang,
+            workflow_mode=workflow_mode,
+        )
+        if not init_res.ok:
+            raise HTTPException(
+                status_code=500,
+                detail=f"初始化 BB-Video 工程失败：{init_res.stderr or init_res.stdout or '未知错误'}",
+            )
+        index_file = staging_dir / "index.html"
+        if not index_file.is_file():
+            raise HTTPException(
+                status_code=500,
+                detail="初始化 BB-Video 工程不完整：缺少核心文件 index.html，已自动清理临时目录",
+            )
+
+        if brief_md is not None:
+            (staging_dir / "brief.md").write_text(brief_md, encoding="utf-8")
+        if script_json is not None:
+            (staging_dir / "script.json").write_text(
+                json.dumps(script_json, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+            first_id = str((script_json.get("lines") or [{}])[0].get("id") or "")
+            if first_id and first_id != "l1":
+                starter_html = index_file.read_text(encoding="utf-8")
+                if "'l1'" in starter_html:
+                    index_file.write_text(starter_html.replace("'l1'", f"'{first_id}'"), encoding="utf-8")
+        if source_plan is not None:
+            sp_dump = source_plan.model_dump() if hasattr(source_plan, "model_dump") else dict(source_plan)
+            (staging_dir / "source_plan.json").write_text(
+                json.dumps(sp_dump, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+        if reference_profile is not None:
+            (staging_dir / "reference_profile.json").write_text(
+                json.dumps(reference_profile, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+
+        duration_sec = 0.0
+        if auto_tts and workflow_mode != "promo":
+            tts_res, tl = run_tts(staging_dir)
+            if not tts_res.ok:
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"自动配音失败，已回滚临时工程：{tts_res.stderr or tts_res.stdout or '未知错误'}",
+                )
+            if tl.get("duration"):
+                duration_sec = float(tl["duration"])
+
+        project = store.commit_staged_project(
+            staging_dir,
+            title=title,
+            style_id=style_id,
+            workflow_mode=workflow_mode,
+            lang=lang,
+            source_type=source_type,
+            voice=voice,
+            bgm=bgm,
+            duration_sec=duration_sec,
+        )
+        if snapshot_note:
+            store.create_snapshot(project.project_id, note=snapshot_note)
+        return project
+    except Exception:
+        # 删除前严格校验该目录确为本次任务创建的 .staging_ 临时目录
+        if (
+            staging_dir.exists()
+            and staging_dir.parent == store.root_dir
+            and staging_dir.name.startswith(".staging_")
+        ):
+            shutil.rmtree(staging_dir, ignore_errors=True)
+        raise
+
+
 def _build_shot_segments(store: CodeVideoStore, project_id: str) -> list[dict[str, Any]]:
-    """聚合 script.json、timeline.json、assets_meta.json 与 index.html 锚点生成镜头视图列表。"""
+    """聚合 script.json、source_plan.json、timeline.json、assets_meta.json 与 index.html 锚点生成镜头视图列表。"""
     pdir = store.project_dir(project_id)
     sj_raw = store.read_project_file(project_id, "script.json")
     sj_lines = (json.loads(sj_raw).get("lines") or []) if sj_raw.strip() else []
+    sp_raw = store.read_project_file(project_id, "source_plan.json")
+    sp_by_line: dict[str, dict[str, Any]] = {}
+    if sp_raw.strip():
+        try:
+            for item in json.loads(sp_raw).get("shots") or []:
+                lid = str(item.get("line_id") or "")
+                if lid:
+                    sp_by_line[lid] = item
+        except Exception:
+            pass
     tl = load_timeline(pdir)
     tl_by_id = {str(l.get("id")): l for l in (tl.get("lines") or [])}
     html_text = store.read_project_file(project_id, "index.html")
@@ -236,12 +373,19 @@ def _build_shot_segments(store: CodeVideoStore, project_id: str) -> list[dict[st
     for idx, line in enumerate(sj_lines, start=1):
         sid = str(line.get("id", f"shot_{idx:02d}"))
         tline = tl_by_id.get(sid, {})
+        sp_item = sp_by_line.get(sid, {})
         bound_ids = [a.asset_id for a in assets if sid in a.bound_shot_ids]
+        sil_val = line.get("silence")
+        if sil_val is None:
+            sil_val = sp_item.get("silence_sec")
         seg = ShotSegment(
             shot_id=sid,
             index=idx,
+            source_shot_id=sp_item.get("source_shot_id"),
             start_sec=float(tline.get("start", 0.0)),
             end_sec=float(tline.get("end", 0.0)),
+            estimated_duration_sec=sp_item.get("estimated_duration_sec"),
+            silence_sec=float(sil_val) if sil_val is not None else None,
             dialogue=str(line.get("text", "")),
             chapter=str(line.get("chapter", "")),
             speaker=str(line.get("speaker", "")),
@@ -284,9 +428,10 @@ def list_projects() -> dict[str, Any]:
 
 @router.post("/projects")
 def create_project(req: CreateProjectRequest) -> dict[str, Any]:
-    """创建空白代码视频项目并初始化 BB-Video 脚手架。"""
+    """创建空白代码视频项目并初始化 BB-Video 脚手架（临时目录原子发布）。"""
     store = get_code_video_store()
-    project = store.create_project(
+    project = _create_project_atomically(
+        store,
         title=req.title,
         style_id=req.style_id,
         workflow_mode=req.workflow_mode,
@@ -295,27 +440,56 @@ def create_project(req: CreateProjectRequest) -> dict[str, Any]:
         voice=req.voice,
         bgm=req.bgm,
     )
-    pdir = store.project_dir(project.project_id)
-    res = init_bb_project(pdir, style_id=project.style_id, lang=project.lang, workflow_mode=project.workflow_mode)
-    if not res.ok:
-        raise HTTPException(status_code=500, detail=f"初始化 BB-Video 工程失败：{res.stderr or res.stdout}")
     return {"ok": True, "project": project.model_dump()}
+
+
+@router.post("/reference/preview")
+def preview_reference_context(req: ReferencePreviewRequest) -> dict[str, Any]:
+    """服务端解析参考来源并返回摘要（仅解析与预估，不调用收费模型）。"""
+    try:
+        profile, summary = resolve_reference_context(
+            req.reference_context,
+            reports_root=_get_reports_root(),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "summary": summary.model_dump(),
+        "source_revision": profile.get("source_revision", ""),
+    }
 
 
 @router.get("/projects/{project_id}")
 def get_project_detail(project_id: str) -> dict[str, Any]:
-    """获取单个代码视频项目的完整状态（元信息、镜头列表、基础图片、快照）。"""
+    """获取单个代码视频项目的完整状态（元信息、镜头列表、基础图片、快照、参考摘要）。"""
     store = get_code_video_store()
     try:
         project = store.get_project(project_id)
     except (ValueError, FileNotFoundError) as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    pdir = store.project_dir(project_id)
+    ref_summary = None
+    ref_context = None
+    ref_path = pdir / "reference_profile.json"
+    if ref_path.is_file():
+        try:
+            ref_data = json.loads(ref_path.read_text(encoding="utf-8"))
+            ref_summary = ref_data.get("summary")
+            ref_context = ref_data.get("reference_context")
+        except Exception:
+            pass
+
     return {
         "project": project.model_dump(),
         "shots": _build_shot_segments(store, project_id),
         "assets": [a.model_dump() for a in store.list_assets(project_id)],
         "snapshots": [s.model_dump() for s in store.list_snapshots(project_id)],
+        "reference_summary": ref_summary,
+        "reference_context": ref_context,
         "preview_url": f"/api/code-video/projects/{project_id}/files/index.html",
     }
 
@@ -444,24 +618,36 @@ def stream_copy_copilot(req: CopyCopilotRequest) -> StreamingResponse:
 
 @router.post("/projects/import-copy")
 def import_raw_copy(req: ImportCopyRequest) -> dict[str, Any]:
-    """从纯文本 / Markdown 文案一键拆镜创建代码视频项目。"""
+    """从纯文本 / Markdown 文案一键拆镜创建代码视频项目（临时目录原子发布）。"""
     normalized_bgm: str | bool = (
         False if (req.bgm is False or str(req.bgm).strip().lower() in ("false", "none", "")) else str(req.bgm).strip()
     )
     try:
-        brief_md, script_json = translate_raw_copy_to_code_video(
+        brief_md, script_json, source_plan = translate_raw_copy_with_source_plan(
             req.raw_text,
             title=req.title,
             voice=req.voice,
             rate=req.rate,
             bgm=normalized_bgm,
+            style_id=req.style_id,
+            workflow_mode=req.workflow_mode,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    title = req.title.strip() or (brief_md.splitlines()[0].lstrip("# ").strip() if brief_md else "导入文案项目")
+    ref_profile: dict[str, Any] | None = None
+    if req.reference_context is not None:
+        try:
+            ref_profile, _ = resolve_reference_context(req.reference_context, reports_root=_get_reports_root())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    title = req.title.strip() or source_plan.title or "导入文案项目"
     store = get_code_video_store()
-    project = store.create_project(
+    project = _create_project_atomically(
+        store,
         title=title,
         style_id=req.style_id,
         workflow_mode=req.workflow_mode,
@@ -469,75 +655,93 @@ def import_raw_copy(req: ImportCopyRequest) -> dict[str, Any]:
         source_type="raw_copy",
         voice=req.voice,
         bgm=normalized_bgm,
+        brief_md=brief_md,
+        script_json=script_json,
+        source_plan=source_plan,
+        reference_profile=ref_profile,
+        auto_tts=req.auto_tts,
+        snapshot_note="导入纯文案并完成自动拆镜",
     )
-    pdir = store.project_dir(project.project_id)
-    init_res = init_bb_project(pdir, style_id=project.style_id, lang=project.lang, workflow_mode=project.workflow_mode)
-    if not init_res.ok:
-        raise HTTPException(status_code=500, detail=f"初始化风格脚手架失败：{init_res.stderr or init_res.stdout}")
-
-    store.write_project_file(project.project_id, "brief.md", brief_md)
-    store.write_project_file(project.project_id, "script.json", json.dumps(script_json, ensure_ascii=False, indent=2))
-    first_id = str((script_json.get("lines") or [{}])[0].get("id") or "")
-    _sanitize_starter_l1_placeholder(store, project.project_id, first_id)
-    store.create_snapshot(project.project_id, note="导入纯文案并完成自动拆镜")
-
-    if req.auto_tts:
-        tts_res, tl = run_tts(pdir)
-        if tts_res.ok and tl.get("duration"):
-            project = store.update_project(project.project_id, duration_sec=float(tl["duration"]))
-
     return {"ok": True, "project": project.model_dump(), "shots": _build_shot_segments(store, project.project_id)}
 
 
 @router.post("/projects/import-script")
 def import_from_script_studio(req: ImportScriptRequest) -> dict[str, Any]:
-    """从脚本创作工坊（Script Studio）一键导入创建代码视频项目。"""
-    brief_md, script_json = translate_script_plan_to_code_video(
-        req.plan,
-        voice=req.voice,
-        bgm=req.bgm,
-        style_fingerprint=req.style_fingerprint,
-    )
-    titles = req.plan.get("title_suggestions") or ["脚本导入视频"]
+    """从脚本创作工坊（Script Studio）一键导入创建代码视频项目（临时目录原子发布）。"""
+    try:
+        brief_md, script_json, source_plan = translate_script_plan_with_source_plan(
+            req.plan,
+            voice=req.voice,
+            bgm=req.bgm,
+            style_fingerprint=req.style_fingerprint,
+            style_id=req.style_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    ref_profile: dict[str, Any] | None = None
+    if req.reference_context is not None:
+        try:
+            ref_profile, _ = resolve_reference_context(req.reference_context, reports_root=_get_reports_root())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    titles = req.plan.get("title_suggestions") or [source_plan.title or "脚本导入视频"]
     store = get_code_video_store()
-    project = store.create_project(
+    project = _create_project_atomically(
+        store,
         title=str(titles[0]),
         style_id=req.style_id,
         source_type="script_studio",
         voice=req.voice,
         bgm=req.bgm,
+        brief_md=brief_md,
+        script_json=script_json,
+        source_plan=source_plan,
+        reference_profile=ref_profile,
+        snapshot_note="从脚本工坊导入",
     )
-    pdir = store.project_dir(project.project_id)
-    init_bb_project(pdir, style_id=project.style_id, lang=project.lang)
-    store.write_project_file(project.project_id, "brief.md", brief_md)
-    store.write_project_file(project.project_id, "script.json", json.dumps(script_json, ensure_ascii=False, indent=2))
-    _sanitize_starter_l1_placeholder(store, project.project_id, str((script_json.get("lines") or [{}])[0].get("id") or ""))
-    store.create_snapshot(project.project_id, note="从脚本工坊导入")
     return {"ok": True, "project": project.model_dump(), "shots": _build_shot_segments(store, project.project_id)}
 
 
 @router.post("/projects/import-drama")
 def import_from_drama_studio(req: ImportDramaRequest) -> dict[str, Any]:
-    """从剧情工坊（Drama Studio）一键导入多角色代码视频项目。"""
-    brief_md, script_json = translate_drama_episode_to_code_video(
-        req.episode,
-        characters=req.characters,
-        bgm=req.bgm,
-    )
-    title = str(req.episode.get("episode_title") or req.episode.get("title") or "剧情导入视频")
+    """从剧情工坊（Drama Studio）一键导入多角色代码视频项目（临时目录原子发布）。"""
+    try:
+        brief_md, script_json, source_plan = translate_drama_episode_with_source_plan(
+            req.episode,
+            characters=req.characters,
+            bgm=req.bgm,
+            style_id=req.style_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    ref_profile: dict[str, Any] | None = None
+    if req.reference_context is not None:
+        try:
+            ref_profile, _ = resolve_reference_context(req.reference_context, reports_root=_get_reports_root())
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    title = str(req.episode.get("episode_title") or req.episode.get("title") or source_plan.title or "剧情导入视频")
     store = get_code_video_store()
-    project = store.create_project(
+    project = _create_project_atomically(
+        store,
         title=title,
         style_id=req.style_id,
         source_type="drama_studio",
         bgm=req.bgm,
+        brief_md=brief_md,
+        script_json=script_json,
+        source_plan=source_plan,
+        reference_profile=ref_profile,
+        snapshot_note="从剧情工坊导入多角色剧本",
     )
-    pdir = store.project_dir(project.project_id)
-    init_bb_project(pdir, style_id=project.style_id, lang=project.lang)
-    store.write_project_file(project.project_id, "brief.md", brief_md)
-    store.write_project_file(project.project_id, "script.json", json.dumps(script_json, ensure_ascii=False, indent=2))
-    _sanitize_starter_l1_placeholder(store, project.project_id, str((script_json.get("lines") or [{}])[0].get("id") or ""))
-    store.create_snapshot(project.project_id, note="从剧情工坊导入多角色剧本")
     return {"ok": True, "project": project.model_dump(), "shots": _build_shot_segments(store, project.project_id)}
 
 
@@ -550,8 +754,22 @@ def switch_project_style(project_id: str, req: SwitchStyleRequest) -> dict[str, 
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    if req.expected_revision is not None and project.revision != req.expected_revision:
+        raise HTTPException(
+            status_code=409,
+            detail=f"版本冲突：期望修订号 {req.expected_revision}，当前为 {project.revision}",
+        )
+
     store.create_snapshot(project_id, note=f"切换风格前备份（{project.style_id} -> {req.style_id}）")
-    updated = store.update_project(project_id, style_id=req.style_id)
+    try:
+        updated = store.update_project(
+            project_id,
+            style_id=req.style_id,
+            expected_revision=req.expected_revision,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
     pdir = store.project_dir(project_id)
     sync_style_runtime_lib(pdir, req.style_id)
     # 同步刷新 index.html 的 <head> 依赖标签，从源头避免旧风格脚本残留导致 ReferenceError
@@ -560,6 +778,7 @@ def switch_project_style(project_id: str, req: SwitchStyleRequest) -> dict[str, 
         fixed_html = ensure_style_head_tags(current_html, req.style_id, project_dir=pdir)
         if fixed_html != current_html:
             store.write_project_file(project_id, "index.html", fixed_html)
+            updated = store.get_project(project_id)
     return {"ok": True, "project": updated.model_dump()}
 
 
@@ -672,21 +891,18 @@ def generate_initial_code(project_id: str, req: GenerateCodeRequest) -> dict[str
         )
         store.write_project_file(project_id, "index.html", html_code)
 
-        # 生成后自动跑一次 --check，若存在 JS 报错或明显文字重叠/出画，自动回喂 AI 自愈 1 次
-        chk_res, issues = run_check(pdir, offline=True)
-        err_text = f"{chk_res.stdout}\n{chk_res.stderr}"
-        has_runtime_err = (not chk_res.ok) and any(
-            k in err_text for k in ("TypeError", "ReferenceError", "SyntaxError", "页面出错")
+        # 使用统一质检服务校验候选版（含结构锚点 + 进程退出码 + 错误分类）
+        chk = validate_project_candidate(
+            pdir,
+            aspect=project.aspect_ratio,
+            offline=True,
+            workflow_mode=project.workflow_mode,
+            check_fn=run_check,
         )
-        layout_warns = [
-            f"{i.time_label} {i.message}"
-            for i in issues
-            if ("overlaps" in i.message or "outside the frame" in i.message or "重叠" in i.message)
-        ]
-        if has_runtime_err or layout_warns:
-            feedback = err_text[:1500] if has_runtime_err else "\n".join(f"- {w}" for w in layout_warns[:12])
+        if not chk.ok and chk.retry_category in ("code", "structure"):
+            feedback = "\n".join(f"- {r}" for r in chk.blocking_reasons[:12])
             fix_prompt = (
-                f"{usr_p}\n\n## 上一版代码质检发现以下运行时错误或排版重叠/出画问题（请全部修正并输出完整 HTML）：\n"
+                f"{usr_p}\n\n## 上一版代码质检发现以下运行时错误、锚点缺失或排版问题（请全部修正并输出完整 HTML）：\n"
                 f"```text\n{feedback}\n```"
             )
             raw_reply2 = _call_configured_llm(sys_p, fix_prompt)
@@ -696,10 +912,23 @@ def generate_initial_code(project_id: str, req: GenerateCodeRequest) -> dict[str
                 project_dir=pdir,
             )
             store.write_project_file(project_id, "index.html", html_code)
+            chk = validate_project_candidate(
+                pdir,
+                aspect=project.aspect_ratio,
+                offline=True,
+                workflow_mode=project.workflow_mode,
+                check_fn=run_check,
+            )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"AI 代码生成失败：{exc}") from exc
 
-    return {"ok": True, "mode": "api", "shots": _build_shot_segments(store, project_id)}
+    return {
+        "ok": chk.ok,
+        "status": chk.status,
+        "mode": "api",
+        "check_result": chk.model_dump(),
+        "shots": _build_shot_segments(store, project_id),
+    }
 
 
 @router.get("/projects/{project_id}/source")
@@ -720,7 +949,7 @@ def get_project_source(project_id: str) -> dict[str, Any]:
 
 @router.post("/projects/{project_id}/apply-html")
 def apply_external_html(project_id: str, req: ApplyHtmlRequest) -> dict[str, Any]:
-    """回填用户在外部 AI 或内置源码编辑器修改的 index.html 代码，并自动校验 <head> 依赖。"""
+    """回填用户在外部 AI 或内置源码编辑器修改的 index.html 代码，并执行统一结构与运行时校验。"""
     store = get_code_video_store()
     project = store.get_project(project_id)
     pdir = store.project_dir(project_id)
@@ -731,8 +960,18 @@ def apply_external_html(project_id: str, req: ApplyHtmlRequest) -> dict[str, Any
         html_code = req.html_content
     html_code = ensure_style_head_tags(html_code, project.style_id, project_dir=pdir)
     store.write_project_file(project_id, "index.html", html_code)
+    chk = validate_project_candidate(
+        pdir,
+        aspect=project.aspect_ratio,
+        offline=True,
+        workflow_mode=project.workflow_mode,
+        check_fn=run_check,
+        require_timeline=False,
+    )
     return {
-        "ok": True,
+        "ok": chk.ok,
+        "status": chk.status,
+        "check_result": chk.model_dump(),
         "shots": _build_shot_segments(store, project_id),
         "snapshots": [s.model_dump() for s in store.list_snapshots(project_id)],
     }
@@ -893,17 +1132,27 @@ def patch_video_segment(project_id: str, req: SegmentPatchRequest) -> dict[str, 
 
 @router.post("/projects/{project_id}/check")
 def check_project(project_id: str, req: CheckRequest) -> dict[str, Any]:
-    """运行 render.mjs --check 自动质检并返回结构化问题列表（含硬崩溃兜底）。"""
-    pdir = get_code_video_store().project_dir(project_id)
-    res, raw_issues = run_check(pdir, aspect=req.aspect, offline=req.offline)
-    issues, raw_detail = _normalize_check_issues(res, raw_issues)
-    error_count = sum(1 for i in issues if i.level == "error")
+    """运行统一质检服务并返回结构化 CheckResult 与问题列表。"""
+    store = get_code_video_store()
+    project = store.get_project(project_id)
+    pdir = store.project_dir(project_id)
+    chk = validate_project_candidate(
+        pdir,
+        aspect=req.aspect,
+        offline=req.offline,
+        workflow_mode=project.workflow_mode,
+        check_fn=run_check,
+        require_timeline=False,
+    )
+    all_issues = chk.errors + chk.warnings
     return {
-        "ok": bool(res.ok and error_count == 0),
-        "issues": [i.model_dump() for i in issues],
-        "error_count": error_count,
-        "warning_count": sum(1 for i in issues if i.level == "warning"),
-        "check_error_detail": "" if res.ok else raw_detail[:1200],
+        "ok": chk.ok,
+        "status": chk.status,
+        "check_result": chk.model_dump(),
+        "issues": [i.model_dump() for i in all_issues],
+        "error_count": len(chk.errors),
+        "warning_count": len(chk.warnings),
+        "check_error_detail": "" if chk.ok else chk.summary[:1200],
     }
 
 
@@ -915,15 +1164,24 @@ def list_project_snapshots(project_id: str) -> dict[str, Any]:
 
 
 @router.post("/projects/{project_id}/snapshots/{snapshot_id}/restore")
-def restore_project_snapshot(project_id: str, snapshot_id: str) -> dict[str, Any]:
+def restore_project_snapshot(
+    project_id: str,
+    snapshot_id: str,
+    req: RestoreSnapshotRequest | None = None,
+) -> dict[str, Any]:
     """一键无损回滚到指定历史快照。"""
     store = get_code_video_store()
+    expected_rev = req.expected_revision if req is not None else None
     try:
-        snap = store.restore_snapshot(project_id, snapshot_id)
+        snap = store.restore_snapshot(project_id, snapshot_id, expected_revision=expected_rev)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    project = store.get_project(project_id)
     return {
         "ok": True,
+        "project": project.model_dump(),
         "restored": snap.model_dump(),
         "shots": _build_shot_segments(store, project_id),
     }
@@ -971,7 +1229,11 @@ def render_project_segment_preview(project_id: str, req: SegmentPreviewRequest) 
 # ------------------------------------------------------------------
 
 
-_PREVIEW_ERROR_PROBE = """<script>
+_PREVIEW_ERROR_PROBE = """<style id="cv-preview-fit-style">
+html, body { margin: 0 !important; padding: 0 !important; width: 100% !important; height: 100% !important; overflow: hidden !important; background: #111 !important; }
+#stage { transform-origin: top left !important; }
+</style>
+<script>
 (function(){
   if (window.__cvProbeInstalled) return;
   window.__cvProbeInstalled = true;
@@ -997,6 +1259,45 @@ _PREVIEW_ERROR_PROBE = """<script>
     } catch(_) {}
     return origErr.apply(console, arguments);
   };
+  function fitStage(){
+    var st = document.getElementById('stage');
+    if (!st) return;
+    var sw = parseFloat(st.style.width) || (window.__composition && window.__composition.width) || st.offsetWidth || 1920;
+    var sh = parseFloat(st.style.height) || (window.__composition && window.__composition.height) || st.offsetHeight || 1080;
+    if (!sw || !sh) return;
+    var vw = window.innerWidth || 1;
+    var vh = Math.max(80, (window.innerHeight || 1) - 44);
+    var scale = Math.min(vw / sw, vh / sh);
+    var left = Math.max(0, (vw - sw * scale) / 2);
+    var top = Math.max(0, (vh - sh * scale) / 2);
+    st.style.position = 'fixed';
+    st.style.left = left + 'px';
+    st.style.top = top + 'px';
+    st.style.transform = 'scale(' + scale + ')';
+  }
+  window.addEventListener('message', function(e){
+    if (!e || !e.data || e.data.type !== 'cv_seek') return;
+    var t = Math.max(0, Number(e.data.time) || 0);
+    var slider = document.querySelector('input[type="range"]');
+    if (slider) {
+      slider.value = String(t);
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    var audio = document.querySelector('audio');
+    if (audio && isFinite(t)) {
+      try { audio.currentTime = t; } catch(_) {}
+    }
+    if (typeof window.renderFrame === 'function') {
+      try { window.renderFrame(t); } catch(_) {}
+    }
+  });
+  window.addEventListener('resize', fitStage);
+  window.addEventListener('DOMContentLoaded', function(){
+    fitStage();
+    setTimeout(fitStage, 150);
+    setTimeout(fitStage, 600);
+    if (window.__ready && window.__ready.then) window.__ready.then(fitStage).catch(function(){});
+  });
 })();
 </script>"""
 
@@ -1177,7 +1478,11 @@ def generate_initial_code_stream(project_id: str, req: GenerateCodeRequest) -> S
         last_shot_count = 0
         pct = 8
         try:
-            for kind, text in _stream_configured_llm(sys_p, usr_p, temperature=0.2, max_tokens=8192):
+            for item in _stream_configured_llm(sys_p, usr_p, temperature=0.2, max_tokens=8192):
+                if isinstance(item, tuple) and len(item) == 2:
+                    kind, text = item
+                else:
+                    kind, text = "delta", str(item)
                 if kind == "reasoning":
                     reasoning_chars += len(text)
                     if reasoning_chars % 120 < len(text):
@@ -1209,12 +1514,27 @@ def generate_initial_code_stream(project_id: str, req: GenerateCodeRequest) -> S
             )
             snap = store.create_snapshot(project_id, note="AI 初始代码生成前备份")
             store.write_project_file(project_id, "index.html", html)
-            yield _sse_pack("progress", {"percent": 100, "stage": "AI 初始代码生成完成！"})
+            chk = validate_project_candidate(
+                pdir,
+                aspect=project.aspect_ratio,
+                offline=True,
+                workflow_mode=project.workflow_mode,
+                check_fn=run_check,
+            )
+            yield _sse_pack(
+                "progress",
+                {
+                    "percent": 100,
+                    "stage": "AI 初始代码生成并通过质检！" if chk.ok else f"代码已生成但质检未通过：{chk.summary}",
+                },
+            )
             yield _sse_pack(
                 "done",
                 {
-                    "ok": True,
+                    "ok": chk.ok,
+                    "status": chk.status,
                     "mode": "api",
+                    "check_result": chk.model_dump(),
                     "snapshot_id": snap.snapshot_id,
                     "shots": _build_shot_segments(store, project_id),
                     "snapshots": [s.model_dump() for s in store.list_snapshots(project_id)],

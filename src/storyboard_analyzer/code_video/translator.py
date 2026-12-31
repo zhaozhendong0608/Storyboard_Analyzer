@@ -6,10 +6,39 @@
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Any
 
-from .schemas import ScriptLineItem
+from .schemas import ScriptLineItem, SourcePlan, SourcePlanShot
+
+MAX_SILENCE_SEC = 120.0
+DEFAULT_SILENCE_SEC = 2.0
+
+
+def _validate_duration_sec(
+    raw_val: Any,
+    *,
+    field_name: str = "静默时长",
+    default_sec: float = DEFAULT_SILENCE_SEC,
+    max_sec: float = MAX_SILENCE_SEC,
+) -> tuple[float, bool]:
+    """校验时长合法性：缺值返回 (default_sec, False)；零/负数/非有限/超限明确抛出 ValueError。"""
+    if raw_val is None or (isinstance(raw_val, str) and not raw_val.strip()):
+        return round(default_sec, 3), False
+    if isinstance(raw_val, bool):
+        raise ValueError(f"{field_name}非法：{raw_val!r}")
+    try:
+        val = float(raw_val)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{field_name}无法解析为数字：{raw_val!r}") from exc
+    if not math.isfinite(val):
+        raise ValueError(f"{field_name}必须为有限数值：{raw_val!r}")
+    if val <= 0:
+        raise ValueError(f"{field_name}必须大于 0 秒，当前为：{val}")
+    if val > max_sec:
+        raise ValueError(f"{field_name}超过上限（{max_sec:.0f}s），当前为：{val}s")
+    return round(val, 3), True
 
 
 def _is_silent_text(text: str) -> bool:
@@ -21,23 +50,114 @@ def _is_silent_text(text: str) -> bool:
     return clean in markers or (clean.startswith("（无") and clean.endswith("）"))
 
 
-def translate_script_plan_to_code_video(
+def normalize_script_plan_to_source_plan(
+    plan: Any,
+    *,
+    voice: str = "zh-CN-XiaoxiaoNeural",
+    style_id: str = "whiteboard",
+    workflow_mode: str = "explainer",
+) -> SourcePlan:
+    """将 Script Studio 的 GeneratedScriptPlan 标准化为版本化 SourcePlan。"""
+    data = plan.model_dump() if hasattr(plan, "model_dump") else dict(plan)
+    titles = data.get("title_suggestions") or ["未命名脚本视频"]
+    main_title = str(titles[0]).strip() or "未命名脚本视频"
+    hook_plan = data.get("hook_plan") or {}
+    shots = data.get("shots") or []
+    warnings: list[str] = []
+    norm_shots: list[SourcePlanShot] = []
+
+    opening_line = str(hook_plan.get("opening_line", "")).strip()
+    first_shot_spoken = str((shots[0] if shots else {}).get("spoken_or_vo", "")).strip()
+    if opening_line and not _is_silent_text(opening_line):
+        if first_shot_spoken and opening_line == first_shot_spoken:
+            warnings.append("opening_line 与首镜台词完全重复，已自动去重避免重复配音")
+        else:
+            norm_shots.append(
+                SourcePlanShot(
+                    source_shot_id="hook",
+                    line_id="shot_00_hook",
+                    order=1,
+                    chapter="开篇钩子",
+                    estimated_duration_sec=3.0,
+                    duration_known=False,
+                    spoken_or_vo=opening_line,
+                    voice=voice.strip() or "zh-CN-XiaoxiaoNeural",
+                    style_reference_note=str(hook_plan.get("hook_editing_note", "")).strip(),
+                )
+            )
+
+    last_location = ""
+    for idx, shot in enumerate(shots, start=1):
+        line_id = f"shot_{idx:02d}"
+        raw_sid = shot.get("shot_id")
+        source_sid: int | str = raw_sid if raw_sid is not None and str(raw_sid).strip() != "" else idx
+        loc_id = str(shot.get("location_id", "")).strip()
+        chapter = loc_id if (loc_id and loc_id != last_location and loc_id != "TRANSIT") else ""
+        if chapter:
+            last_location = chapter
+
+        spoken = str(shot.get("spoken_or_vo", "")).strip()
+        visual = str(shot.get("visual_action", "")).strip()
+        is_silent = _is_silent_text(spoken)
+        est_dur, dur_known = _validate_duration_sec(
+            shot.get("estimated_duration_sec"),
+            field_name=f"镜头 {source_sid} 时长",
+            default_sec=DEFAULT_SILENCE_SEC if is_silent else 3.0,
+        )
+
+        norm_shots.append(
+            SourcePlanShot(
+                source_shot_id=source_sid,
+                line_id=line_id,
+                order=len(norm_shots) + 1,
+                chapter=chapter,
+                estimated_duration_sec=est_dur,
+                silence_sec=est_dur if is_silent else None,
+                is_silent=is_silent,
+                duration_known=dur_known,
+                shot_size=str(shot.get("shot_size", "")).strip(),
+                camera_angle=str(shot.get("camera_angle", "")).strip(),
+                camera_movement=str(shot.get("camera_movement", "")).strip(),
+                composition_guide=str(shot.get("composition_guide", "")).strip(),
+                visual_action=visual,
+                spoken_or_vo="" if is_silent else spoken,
+                voice=voice.strip() or "zh-CN-XiaoxiaoNeural",
+                audio_and_sfx=str(shot.get("audio_and_sfx", "")).strip(),
+                transition_out=str(shot.get("transition_out", "")).strip(),
+                paired_transition_shot_id=shot.get("paired_transition_shot_id"),
+                style_reference_note=str(shot.get("style_reference_note", "")).strip(),
+                locked_fields=list(shot.get("locked_fields") or []),
+            )
+        )
+
+    target_dur = data.get("target_duration_sec")
+    return SourcePlan(
+        source_type="script_studio",
+        title=main_title,
+        target_duration_sec=float(target_dur) if target_dur is not None else None,
+        style_id=style_id.strip() or "whiteboard",
+        workflow_mode="promo" if workflow_mode == "promo" else "explainer",
+        warnings=warnings,
+        shots=norm_shots,
+    )
+
+
+def translate_script_plan_with_source_plan(
     plan: Any,
     *,
     voice: str = "zh-CN-XiaoxiaoNeural",
     bgm: str | bool = "bright",
     style_fingerprint: dict[str, Any] | None = None,
-) -> tuple[str, dict[str, Any]]:
-    """将 Script Studio 的 GeneratedScriptPlan 转译为 (brief_md, script_json_dict)。"""
+    style_id: str = "whiteboard",
+) -> tuple[str, dict[str, Any], SourcePlan]:
+    """将 Script Studio 的 GeneratedScriptPlan 转译为 (brief_md, script_json_dict, source_plan)。"""
     data = plan.model_dump() if hasattr(plan, "model_dump") else dict(plan)
     titles = data.get("title_suggestions") or ["未命名脚本视频"]
-    main_title = str(titles[0]).strip()
-    hook_plan = data.get("hook_plan") or {}
-    shots = data.get("shots") or []
+    source_plan = normalize_script_plan_to_source_plan(plan, voice=voice, style_id=style_id)
 
     lines: list[ScriptLineItem] = []
     brief_facts: list[str] = [
-        f"# {main_title}",
+        f"# {source_plan.title}",
         "",
         "## 事实与视觉要点（供 --check 事实核查溯源）",
         f"- 标题备选：{' / '.join(str(t) for t in titles)}",
@@ -46,58 +166,49 @@ def translate_script_plan_to_code_video(
     if style_fingerprint:
         avg_ms = style_fingerprint.get("avg_shot_duration_ms", 3000)
         hook_ms = style_fingerprint.get("hook_avg_shot_ms", 1800)
-        brief_facts.append(
-            f"- 目标节奏 DNA：前 30 秒均值 {hook_ms}ms/镜，主体均值 {avg_ms}ms/镜"
-        )
+        body_ms = style_fingerprint.get("body_avg_shot_ms", 0)
+        if body_ms and float(body_ms) > 0:
+            brief_facts.append(
+                f"- 目标节奏 DNA：前 30 秒均值 {hook_ms}ms/镜，主体均值 {body_ms}ms/镜，全片均值 {avg_ms}ms/镜"
+            )
+        else:
+            brief_facts.append(
+                f"- 目标节奏 DNA：前 30 秒均值 {hook_ms}ms/镜，全片均值 {avg_ms}ms/镜"
+            )
+    for w in source_plan.warnings:
+        brief_facts.append(f"- 提示：{w}")
 
     brief_copy: list[str] = ["", "## 文案与分镜逐镜对应"]
 
-    opening_line = str(hook_plan.get("opening_line", "")).strip()
-    if opening_line and not _is_silent_text(opening_line):
-        lines.append(
-            ScriptLineItem(
-                id="shot_00_hook",
-                text=opening_line,
-                chapter="开篇钩子",
-                pause_after=0.4,
-            )
-        )
-        brief_copy.append(f"- [shot_00_hook] {opening_line}")
-
-    last_location = ""
-    for idx, shot in enumerate(shots, start=1):
-        shot_id = f"shot_{idx:02d}"
-        loc_id = str(shot.get("location_id", "")).strip()
-        chapter = loc_id if (loc_id and loc_id != last_location and loc_id != "TRANSIT") else ""
-        if chapter:
-            last_location = chapter
-
-        spoken = str(shot.get("spoken_or_vo", "")).strip()
-        visual = str(shot.get("visual_action", "")).strip()
-        est_dur = float(shot.get("estimated_duration_sec", 3.0) or 3.0)
-
-        if _is_silent_text(spoken):
+    for shot in source_plan.shots:
+        if shot.is_silent:
+            sil = shot.silence_sec or DEFAULT_SILENCE_SEC
             lines.append(
                 ScriptLineItem(
-                    id=shot_id,
+                    id=shot.line_id,
                     text="",
-                    chapter=chapter,
-                    silence=round(max(0.8, min(est_dur, 4.0)), 2),
+                    chapter=shot.chapter,
+                    silence=sil,
                 )
             )
-            brief_copy.append(f"- [{shot_id}] （静默画面 {est_dur:.1f}s）{visual}")
+            brief_copy.append(f"- [{shot.line_id}] （静默画面 {sil:.1f}s）{shot.visual_action}")
         else:
+            pause_after = 0.4 if shot.line_id == "shot_00_hook" else 0.0
             lines.append(
                 ScriptLineItem(
-                    id=shot_id,
-                    text=spoken,
-                    chapter=chapter,
+                    id=shot.line_id,
+                    text=shot.spoken_or_vo,
+                    chapter=shot.chapter,
+                    pause_after=pause_after,
                 )
             )
-            brief_copy.append(f"- [{shot_id}] {spoken}｜画面：{visual}")
+            if shot.visual_action:
+                brief_copy.append(f"- [{shot.line_id}] {shot.spoken_or_vo}｜画面：{shot.visual_action}")
+            else:
+                brief_copy.append(f"- [{shot.line_id}] {shot.spoken_or_vo}")
 
     if not lines:
-        lines.append(ScriptLineItem(id="shot_01", text=main_title, chapter="开篇"))
+        lines.append(ScriptLineItem(id="shot_01", text=source_plan.title, chapter="开篇"))
 
     script_json: dict[str, Any] = {
         "voice": voice.strip() or "zh-CN-XiaoxiaoNeural",
@@ -109,6 +220,23 @@ def translate_script_plan_to_code_video(
         "lines": [item.to_bb_dict() for item in lines],
     }
     brief_md = "\n".join(brief_facts + brief_copy) + "\n"
+    return brief_md, script_json, source_plan
+
+
+def translate_script_plan_to_code_video(
+    plan: Any,
+    *,
+    voice: str = "zh-CN-XiaoxiaoNeural",
+    bgm: str | bool = "bright",
+    style_fingerprint: dict[str, Any] | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """将 Script Studio 的 GeneratedScriptPlan 转译为 (brief_md, script_json_dict)。"""
+    brief_md, script_json, _ = translate_script_plan_with_source_plan(
+        plan,
+        voice=voice,
+        bgm=bgm,
+        style_fingerprint=style_fingerprint,
+    )
     return brief_md, script_json
 
 
@@ -123,14 +251,14 @@ _DRAMA_VOICE_POOL = [
 ]
 
 
-def translate_drama_episode_to_code_video(
+def normalize_drama_episode_to_source_plan(
     episode: Any,
     *,
     characters: list[Any] | None = None,
     voice_map: dict[str, str] | None = None,
-    bgm: str | bool = "calm",
-) -> tuple[str, dict[str, Any]]:
-    """将 Drama Studio 的单集分镜与角色表转译为多音色 (brief_md, script_json_dict)。"""
+    style_id: str = "chat",
+) -> SourcePlan:
+    """将 Drama Studio 的单集分镜标准化为版本化 SourcePlan（完整保留剧情三字段与原镜号）。"""
     ep = episode.model_dump() if hasattr(episode, "model_dump") else dict(episode)
     title = str(ep.get("episode_title") or ep.get("title") or "未命名剧情短片").strip()
     shots = ep.get("shots") or []
@@ -148,23 +276,19 @@ def translate_drama_episode_to_code_video(
             pool_idx += 1
         return assigned_voices[sp]
 
-    brief_lines: list[str] = [f"# {title}", "", "## 出场人物与音色映射"]
     if characters:
         for ch in characters:
             cd = ch.model_dump() if hasattr(ch, "model_dump") else dict(ch)
             cname = str(cd.get("name", "")).strip()
             if cname:
-                v = _voice_for(cname)
-                role = cd.get("role", "配角")
-                style = cd.get("speaking_style", "")
-                brief_lines.append(f"- {cname}（{role}，音色：{v}）{f'：{style}' if style else ''}")
+                _voice_for(cname)
 
-    brief_lines.extend(["", "## 逐镜台词与表演调度"])
-
-    lines: list[ScriptLineItem] = []
+    norm_shots: list[SourcePlanShot] = []
     last_block = ""
     for idx, shot in enumerate(shots, start=1):
-        shot_id = f"shot_{idx:02d}"
+        line_id = f"shot_{idx:02d}"
+        raw_sid = shot.get("shot_id")
+        source_sid: int | str = raw_sid if raw_sid is not None and str(raw_sid).strip() != "" else idx
         block = str(shot.get("scene_block", "")).strip()
         chapter = block if (block and block != last_block) else ""
         if chapter:
@@ -172,36 +296,116 @@ def translate_drama_episode_to_code_video(
 
         speaker = str(shot.get("speaker", "")).strip()
         dialogue = str(shot.get("dialogue", "")).strip()
-        acting = str(shot.get("acting_cue") or shot.get("visual_and_acting") or "").strip()
-        est_dur = float(shot.get("estimated_duration_sec", 3.0) or 3.0)
+        cam_move = str(shot.get("camera_angle_and_movement", "")).strip()
+        vis_act = str(shot.get("visual_and_acting", "")).strip()
+        act_cue = str(shot.get("acting_cue", "")).strip()
+        is_silent = _is_silent_text(dialogue)
+        est_dur, dur_known = _validate_duration_sec(
+            shot.get("estimated_duration_sec"),
+            field_name=f"剧情镜头 {source_sid} 时长",
+            default_sec=DEFAULT_SILENCE_SEC if is_silent else 3.0,
+        )
 
-        if _is_silent_text(dialogue):
+        norm_shots.append(
+            SourcePlanShot(
+                source_shot_id=source_sid,
+                line_id=line_id,
+                order=idx,
+                chapter=chapter,
+                estimated_duration_sec=est_dur,
+                silence_sec=est_dur if is_silent else None,
+                is_silent=is_silent,
+                duration_known=dur_known,
+                shot_size=str(shot.get("shot_size", "")).strip(),
+                camera_angle=str(shot.get("camera_angle", "")).strip(),
+                camera_movement=str(shot.get("camera_movement", "")).strip(),
+                camera_angle_and_movement=cam_move,
+                visual_action=vis_act or act_cue,
+                visual_and_acting=vis_act,
+                acting_cue=act_cue,
+                spoken_or_vo="" if is_silent else dialogue,
+                speaker=speaker,
+                voice="" if is_silent else _voice_for(speaker),
+                audio_and_sfx=str(shot.get("audio_and_sfx", "")).strip(),
+                transition_out=str(shot.get("transition_out", "")).strip(),
+                paired_transition_shot_id=shot.get("paired_transition_shot_id"),
+                style_reference_note=str(shot.get("style_reference_note", "")).strip(),
+                locked_fields=list(shot.get("locked_fields") or []),
+            )
+        )
+
+    return SourcePlan(
+        source_type="drama_studio",
+        title=title,
+        style_id=style_id.strip() or "chat",
+        workflow_mode="explainer",
+        shots=norm_shots,
+    )
+
+
+def translate_drama_episode_with_source_plan(
+    episode: Any,
+    *,
+    characters: list[Any] | None = None,
+    voice_map: dict[str, str] | None = None,
+    bgm: str | bool = "calm",
+    style_id: str = "chat",
+) -> tuple[str, dict[str, Any], SourcePlan]:
+    """将 Drama Studio 的单集分镜与角色表转译为多音色 (brief_md, script_json_dict, source_plan)。"""
+    source_plan = normalize_drama_episode_to_source_plan(
+        episode,
+        characters=characters,
+        voice_map=voice_map,
+        style_id=style_id,
+    )
+
+    brief_lines: list[str] = [f"# {source_plan.title}", "", "## 出场人物与音色映射"]
+    seen_speakers: dict[str, str] = {}
+    for s in source_plan.shots:
+        if s.speaker and s.voice and s.speaker not in seen_speakers:
+            seen_speakers[s.speaker] = s.voice
+    if characters:
+        for ch in characters:
+            cd = ch.model_dump() if hasattr(ch, "model_dump") else dict(ch)
+            cname = str(cd.get("name", "")).strip()
+            if cname:
+                v = seen_speakers.get(cname, _DRAMA_VOICE_POOL[0])
+                role = cd.get("role", "配角")
+                style = cd.get("speaking_style", "")
+                brief_lines.append(f"- {cname}（{role}，音色：{v}）{f'：{style}' if style else ''}")
+
+    brief_lines.extend(["", "## 逐镜台词与表演调度"])
+
+    lines: list[ScriptLineItem] = []
+    for shot in source_plan.shots:
+        acting = shot.acting_cue or shot.visual_and_acting or shot.visual_action
+        if shot.is_silent:
+            sil = shot.silence_sec or DEFAULT_SILENCE_SEC
             lines.append(
                 ScriptLineItem(
-                    id=shot_id,
+                    id=shot.line_id,
                     text="",
-                    chapter=chapter,
-                    speaker=speaker,
-                    silence=round(max(0.8, min(est_dur, 4.0)), 2),
+                    chapter=shot.chapter,
+                    speaker=shot.speaker,
+                    silence=sil,
                 )
             )
-            brief_lines.append(f"- [{shot_id}] （静默 {est_dur:.1f}s）{acting}")
+            brief_lines.append(f"- [{shot.line_id}] （静默 {sil:.1f}s）{acting}")
         else:
-            v = _voice_for(speaker)
             lines.append(
                 ScriptLineItem(
-                    id=shot_id,
-                    text=dialogue,
-                    chapter=chapter,
-                    speaker=speaker,
-                    voice=v,
+                    id=shot.line_id,
+                    text=shot.spoken_or_vo,
+                    chapter=shot.chapter,
+                    speaker=shot.speaker,
+                    voice=shot.voice or _DRAMA_VOICE_POOL[0],
                 )
             )
-            prefix = f"{speaker}：" if speaker else ""
-            brief_lines.append(f"- [{shot_id}] {prefix}{dialogue}｜表演：{acting}")
+            prefix = f"{shot.speaker}：" if shot.speaker else ""
+            brief_lines.append(f"- [{shot.line_id}] {prefix}{shot.spoken_or_vo}｜表演：{acting}")
 
     if not lines:
-        lines.append(ScriptLineItem(id="shot_01", text=title, chapter="开场"))
+        lines.append(ScriptLineItem(id="shot_01", text=source_plan.title, chapter="开场"))
 
     script_json: dict[str, Any] = {
         "voice": _DRAMA_VOICE_POOL[0],
@@ -212,7 +416,24 @@ def translate_drama_episode_to_code_video(
         "bgm": bgm,
         "lines": [item.to_bb_dict() for item in lines],
     }
-    return "\n".join(brief_lines) + "\n", script_json
+    return "\n".join(brief_lines) + "\n", script_json, source_plan
+
+
+def translate_drama_episode_to_code_video(
+    episode: Any,
+    *,
+    characters: list[Any] | None = None,
+    voice_map: dict[str, str] | None = None,
+    bgm: str | bool = "calm",
+) -> tuple[str, dict[str, Any]]:
+    """将 Drama Studio 的单集分镜与角色表转译为多音色 (brief_md, script_json_dict)。"""
+    brief_md, script_json, _ = translate_drama_episode_with_source_plan(
+        episode,
+        characters=characters,
+        voice_map=voice_map,
+        bgm=bgm,
+    )
+    return brief_md, script_json
 
 
 _MD_HEADING_RE = re.compile(r"^(#{1,3})\s+(.+)$")
@@ -311,7 +532,7 @@ def translate_raw_copy_to_code_video(
         # 2. 检查是否为静默 / 定格 / 留白镜头
         sm = _SILENCE_MARKER_RE.match(spoken_part)
         if sm:
-            dur = round(max(0.5, min(float(sm.group(1)), 6.0)), 2)
+            dur, _ = _validate_duration_sec(sm.group(1), field_name="文案静默时长")
             parsed_items.append((pending_chapter, "", "", visual_cue, dur))
             pending_chapter = ""
             continue
@@ -430,3 +651,52 @@ def translate_raw_copy_to_code_video(
         "lines": [item.to_bb_dict() for item in lines],
     }
     return "\n".join(brief_lines) + "\n", script_json
+
+
+def translate_raw_copy_with_source_plan(
+    raw_text: str,
+    *,
+    title: str = "",
+    voice: str = "zh-CN-XiaoxiaoNeural",
+    rate: str = "+0%",
+    bgm: str | bool = "bright",
+    style_id: str = "whiteboard",
+    workflow_mode: str = "explainer",
+    max_chars_per_shot: int = 58,
+) -> tuple[str, dict[str, Any], SourcePlan]:
+    """将纯文本或 Markdown 文案转译为 (brief_md, script_json_dict, source_plan)。"""
+    brief_md, script_json = translate_raw_copy_to_code_video(
+        raw_text,
+        title=title,
+        voice=voice,
+        rate=rate,
+        bgm=bgm,
+        max_chars_per_shot=max_chars_per_shot,
+    )
+    final_title = title.strip() or (brief_md.splitlines()[0].lstrip("# ").strip() if brief_md else "导入文案项目")
+    shots: list[SourcePlanShot] = []
+    for idx, line in enumerate(script_json.get("lines") or [], start=1):
+        is_sil = "silence" in line and not str(line.get("text", "")).strip()
+        sil_val = float(line["silence"]) if is_sil else None
+        shots.append(
+            SourcePlanShot(
+                source_shot_id=idx,
+                line_id=str(line.get("id") or f"shot_{idx:02d}"),
+                order=idx,
+                chapter=str(line.get("chapter") or ""),
+                estimated_duration_sec=sil_val,
+                silence_sec=sil_val,
+                is_silent=is_sil,
+                duration_known=is_sil,
+                spoken_or_vo="" if is_sil else str(line.get("text") or ""),
+                voice=str(line.get("voice") or script_json.get("voice") or ""),
+            )
+        )
+    source_plan = SourcePlan(
+        source_type="raw_copy",
+        title=final_title,
+        style_id=style_id.strip() or "whiteboard",
+        workflow_mode="promo" if workflow_mode == "promo" else "explainer",
+        shots=shots,
+    )
+    return brief_md, script_json, source_plan

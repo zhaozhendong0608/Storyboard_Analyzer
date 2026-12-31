@@ -13,8 +13,9 @@ from typing import Any, Callable
 
 from .ai_coder import build_segment_patch_prompt, format_shot_anchor_block
 from .runner import load_timeline, run_check, run_tts
-from .schemas import LintIssue, SegmentPatchRequest
+from .schemas import CheckResult, LintIssue, SegmentPatchRequest
 from .store import CodeVideoStore
+from .validator import validate_project_candidate
 
 
 _ANCHOR_BLOCK_RE = re.compile(
@@ -51,21 +52,112 @@ def resolve_shot_ids_by_time(
     start_sec: float,
     end_sec: float | None = None,
 ) -> list[str]:
-    """根据时间点或时间区间 [start_sec, end_sec] 反查覆盖的镜头 ID 列表。"""
+    """根据时间点或时间区间反查覆盖的镜头 ID 列表（单点使用左闭右开 [start, end)，切点归后镜）。"""
     lines = timeline_data.get("lines") or []
     t_start = max(0.0, float(start_sec))
-    t_end = t_start if end_sec is None else max(t_start, float(end_sec))
+    is_point = end_sec is None or abs(float(end_sec) - t_start) < 1e-9
+    t_end = t_start if is_point else max(t_start, float(end_sec))
 
     matched: list[str] = []
-    for item in lines:
+    for idx, item in enumerate(lines):
         ls = float(item.get("start", 0.0))
         le = float(item.get("end", 0.0))
-        # 区间有交集即视为命中
-        if le >= t_start and ls <= t_end:
+        if is_point:
+            hit = (ls <= t_start < le) or (idx == len(lines) - 1 and abs(t_start - le) < 1e-9)
+        else:
+            hit = le > t_start and ls < t_end
+        if hit:
             sid = str(item.get("id", "")).strip()
             if sid and sid not in matched:
                 matched.append(sid)
     return matched
+
+
+def resolve_slot_ids_by_time(
+    edit_plan: Any,
+    start_sec: float,
+    end_sec: float | None = None,
+) -> list[str]:
+    """根据时间点或时间区间反查 EditPlan 命中的视觉槽 slot_id（使用整数毫秒左闭右开 [start_ms, end_ms)）。"""
+    slots = edit_plan.slots if hasattr(edit_plan, "slots") else (edit_plan.get("slots") or [])
+    t_start_ms = max(0, int(round(float(start_sec) * 1000)))
+    is_point = end_sec is None or abs(float(end_sec) - float(start_sec)) < 1e-9
+    t_end_ms = t_start_ms if is_point else max(t_start_ms, int(round(float(end_sec) * 1000)))
+
+    matched: list[str] = []
+    for idx, s in enumerate(slots):
+        st = int(s.start_ms if hasattr(s, "start_ms") else s["start_ms"])
+        ed = int(s.end_ms if hasattr(s, "end_ms") else s["end_ms"])
+        sid = str(s.slot_id if hasattr(s, "slot_id") else s["slot_id"])
+        if is_point:
+            hit = (st <= t_start_ms < ed) or (idx == len(slots) - 1 and t_start_ms == ed)
+        else:
+            hit = ed > t_start_ms and st < t_end_ms
+        if hit and sid not in matched:
+            matched.append(sid)
+    return matched
+
+
+def _check_locked_fields(store: CodeVideoStore, project_id: str, shot_id: str, req: SegmentPatchRequest) -> None:
+    """检查 source_plan.json 中该镜头的锁定字段，禁止越权修改已锁定内容。"""
+    sp_raw = store.read_project_file(project_id, "source_plan.json")
+    if not sp_raw.strip():
+        return
+    try:
+        sp = json.loads(sp_raw)
+    except Exception:
+        return
+    for item in sp.get("shots") or []:
+        if str(item.get("line_id") or "") == shot_id:
+            locked = {str(f).strip().lower() for f in (item.get("locked_fields") or [])}
+            if req.new_dialogue is not None and "dialogue" in locked:
+                raise ValueError(f"镜头 {shot_id} 的台词（dialogue）已被人工锁定，请先解锁后再修改")
+            if req.instruction.strip() and "visual" in locked:
+                raise ValueError(f"镜头 {shot_id} 的画面（visual）已被人工锁定，请先解锁后再修改")
+            if req.bound_asset_ids is not None and "asset" in locked:
+                raise ValueError(f"镜头 {shot_id} 的素材（asset）已被人工锁定，请先解锁后再修改")
+            break
+
+
+def patch_slot_asset_only(
+    store: CodeVideoStore,
+    project_id: str,
+    slot_id: str,
+    asset_id: str,
+) -> dict[str, Any]:
+    """仅替换单个视觉槽的图片绑定（不重跑 TTS、不改动其他视觉槽与音频文件）。"""
+    pdir = store.project_dir(project_id)
+    assets = store.list_assets(project_id)
+    target_asset = next((a for a in assets if a.asset_id == asset_id), None)
+    if target_asset is None:
+        raise FileNotFoundError(f"找不到素材：{asset_id}")
+
+    rd_path = pdir / "render_directives.json"
+    if not rd_path.is_file():
+        raise FileNotFoundError("项目缺少 render_directives.json，无法执行单槽换图")
+
+    snap = store.create_snapshot(project_id, note=f"单镜换图前备份（{slot_id} -> {asset_id}）")
+    rd = json.loads(rd_path.read_text(encoding="utf-8"))
+    found = False
+    for d in rd.get("directives") or []:
+        if str(d.get("slot_id") or "") == slot_id:
+            prev_prov = str(d.get("provenance") or "")
+            d["provenance"] = f"{prev_prov}|asset:{asset_id}" if prev_prov else f"asset:{asset_id}"
+            found = True
+            break
+    if not found:
+        raise KeyError(f"在 render_directives.json 中未找到视觉槽：{slot_id}")
+
+    rd_path.write_text(json.dumps(rd, ensure_ascii=False, indent=2), encoding="utf-8")
+    if slot_id not in target_asset.bound_shot_ids:
+        store.update_asset(project_id, asset_id, bound_shot_ids=[*target_asset.bound_shot_ids, slot_id])
+
+    return {
+        "ok": True,
+        "snapshot_id": snap.snapshot_id,
+        "affected_slots": [slot_id],
+        "asset_id": asset_id,
+    }
 
 
 def _strip_code_fence_and_anchors(raw_code: str, shot_id: str) -> str:
@@ -204,6 +296,10 @@ def execute_segment_patch_loop(
 ) -> dict[str, Any]:
     """执行“自动快照 → 台词联动 → AI 局部重写 → 自动 --check → 失败自愈”完整微循环。"""
     project = store.get_project(project_id)
+    if req.expected_revision is not None and project.revision != req.expected_revision:
+        raise ValueError(
+            f"版本冲突：期望修订号 {req.expected_revision}，当前项目修订号为 {project.revision}"
+        )
     pdir = store.project_dir(project_id)
     timeline = load_timeline(pdir)
 
@@ -212,9 +308,14 @@ def execute_segment_patch_loop(
         matched = resolve_shot_ids_by_time(timeline, req.start_sec, req.end_sec)
         if not matched:
             raise ValueError(f"在时间区间 {req.start_sec}s–{req.end_sec}s 内未找到对应镜头")
+        if len(matched) > 1:
+            raise ValueError(f"时间区间命中多个镜头（{', '.join(matched)}），请明确指定目标 shot_id 或缩小区间")
         shot_id = matched[0]
 
-    # 1. 修改前强制打快照，确保随时可无损回滚
+    _check_locked_fields(store, project_id, shot_id, req)
+
+    # 1. 修改前强制打快照并记录原始 index.html，确保失败时可保留上个可用版
+    original_html = store.read_project_file(project_id, "index.html")
     snap_note = f"修复 {shot_id}：{(req.instruction or '更新台词/素材')[:36]}"
     snapshot = store.create_snapshot(project_id, note=snap_note)
 
@@ -232,9 +333,9 @@ def execute_segment_patch_loop(
     else:
         shot_assets = [a for a in all_assets if (not a.bound_shot_ids or shot_id in a.bound_shot_ids)]
 
-    checker = check_fn or (lambda d: run_check(d))
     lint_errors: list[str] = []
-    last_issues: list[LintIssue] = []
+    last_check: CheckResult | None = None
+    last_failed_html: str = ""
     attempts = 0
     max_attempts = 1 + max(0, int(req.max_retries))
 
@@ -259,44 +360,69 @@ def execute_segment_patch_loop(
             lint_errors = [f"代码语法保护拦截：{exc}"]
             continue
 
+        last_failed_html = patched_html
         store.write_project_file(project_id, "index.html", patched_html)
 
         if not req.auto_check:
             return {
                 "ok": True,
+                "status": "draft",
                 "shot_id": shot_id,
                 "snapshot_id": snapshot.snapshot_id,
                 "attempts": attempts,
+                "aspect": req.aspect,
                 "lint_issues": [],
                 "remaining_errors": 0,
                 "timeline_duration": float(timeline.get("duration", 0.0)),
             }
 
-        _, issues = checker(pdir)
-        last_issues = issues
-        blocking = [
-            f"{i.time_label} {i.message}"
-            for i in issues
-            if i.level == "error" and (not i.shot_id or i.shot_id == shot_id)
-        ]
-        if not blocking:
+        chk = validate_project_candidate(
+            pdir,
+            aspect=req.aspect,
+            offline=req.offline,
+            workflow_mode=project.workflow_mode,
+            check_fn=check_fn,
+            require_timeline=False,
+        )
+        last_check = chk
+        if chk.ok:
+            all_issues = chk.errors + chk.warnings
             return {
                 "ok": True,
+                "status": chk.status,
                 "shot_id": shot_id,
                 "snapshot_id": snapshot.snapshot_id,
                 "attempts": attempts,
-                "lint_issues": [i.model_dump() for i in issues],
+                "aspect": chk.aspect,
+                "check_result": chk.model_dump(),
+                "lint_issues": [i.model_dump() for i in all_issues],
                 "remaining_errors": 0,
                 "timeline_duration": float(timeline.get("duration", 0.0)),
             }
-        lint_errors = blocking
 
+        lint_errors = list(chk.blocking_reasons)
+        # 环境故障禁止继续重试大模型
+        if chk.retry_category == "environment":
+            break
+
+    # 失败时保存诊断草稿并回滚主 index.html 到上个可用版
+    if last_failed_html:
+        diag_dir = pdir / ".diagnostics"
+        diag_dir.mkdir(parents=True, exist_ok=True)
+        (diag_dir / "last_failed_index.html").write_text(last_failed_html, encoding="utf-8")
+    if original_html:
+        store.write_project_file(project_id, "index.html", original_html)
+
+    all_last_issues = (last_check.errors + last_check.warnings) if last_check else []
     return {
         "ok": False,
+        "status": "failed",
         "shot_id": shot_id,
         "snapshot_id": snapshot.snapshot_id,
         "attempts": attempts,
-        "lint_issues": [i.model_dump() for i in last_issues],
+        "aspect": req.aspect,
+        "check_result": last_check.model_dump() if last_check else None,
+        "lint_issues": [i.model_dump() for i in all_last_issues],
         "remaining_errors": len(lint_errors),
         "errors": lint_errors,
         "timeline_duration": float(timeline.get("duration", 0.0)),

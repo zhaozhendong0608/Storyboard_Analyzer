@@ -541,6 +541,16 @@
     state.selectedShotId = shotId;
     cvRenderShots();
     cvRenderAssets();
+    const shot = (state.shots || []).find((s) => s.shot_id === shotId);
+    const iframe = document.getElementById("cvPreviewIframe");
+    if (shot && typeof shot.start_sec === "number" && iframe && iframe.contentWindow) {
+      try {
+        iframe.contentWindow.postMessage(
+          { type: "cv_seek", time: Number(shot.start_sec) || 0, shot_id: shotId },
+          window.location.origin
+        );
+      } catch (_) {}
+    }
   }
 
   function cvSetAspect(ratio) {

@@ -180,7 +180,10 @@ def build_initial_code_prompt(
             "```html\n" + official_example + "\n```",
         ])
     user_parts.extend([
-        "\n## 6. 当前项目起始模板（index.html）",
+        "\n## 6. 底部字幕安全区硬约束（防字幕与画面文字重叠）",
+        "- 画面底部 18% 区域（16:9 画布 y > 885px，9:16 画布 y > 1570px）为字幕专用安全区，禁止放置任何公式、正文文字、图例或卡片底边。",
+        "- 所有核心图形、推导步骤与标注文字请整体上移并居中排布在画面顶部 8%–80% 区域内。",
+        "\n## 7. 当前项目起始模板（index.html）",
         "请保留模板中的 `lib/*.js`、`importmap`、`timeline.js`（宣传片模式可不引入）以及有图片时的 `assets/manifest.js` 引入，仅完善/重写核心绘制逻辑，并严格使用 `// @shot:start id=<id>` 与 `// @shot:end id=<id>` 包裹每个镜头：",
         "```html\n" + starter_html.strip() + "\n```",
     ])
