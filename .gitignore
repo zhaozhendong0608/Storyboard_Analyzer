@@ -11,3 +11,4 @@ output/
 pack_out/
 .DS_Store
 .framemind_settings.json
+engines/bb-video/

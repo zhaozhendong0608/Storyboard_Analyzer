@@ -2552,6 +2552,7 @@ from .routes.quota import router as quota_router  # noqa: E402
 from .routes.auth import router as auth_router  # noqa: E402
 from .routes.cocreate import router as cocreate_router  # noqa: E402
 from .routes.ops_admin import router as ops_admin_router  # noqa: E402
+from .routes.code_video import router as code_video_router  # noqa: E402
 
 app.include_router(script_studio_router)
 app.include_router(drama_studio_router)
@@ -2559,3 +2560,4 @@ app.include_router(quota_router)
 app.include_router(auth_router)
 app.include_router(cocreate_router)
 app.include_router(ops_admin_router)
+app.include_router(code_video_router)

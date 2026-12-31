@@ -230,7 +230,11 @@ window.FMAuth = (function () {
         return `<a href="${href}" class="${activeKey === k ? "active" : ""}">${label}</a>`;
       })
       .join("")}</nav>`;
-    let rightHtml = `<button class="btn" onclick="FMAuth.openAuth('login','/workspace')">登录 / 注册</button>`;
+    const modeSwitchBtn =
+      activeKey === "workspace" && typeof window.switchToSimpleWorkspace === "function"
+        ? `<button type="button" class="btn" onclick="switchToSimpleWorkspace()" title="切换到创作者简约工作台" style="padding:5px 12px; font-size:12.5px; border-radius:999px; border:1px solid rgba(237,88,46,0.35); background:rgba(237,88,46,0.06); color:#ed582e; cursor:pointer;">✨ 简约模式</button>`
+        : "";
+    let rightHtml = `<div class="row" style="gap:10px; align-items:center;">${modeSwitchBtn}<button class="btn" onclick="FMAuth.openAuth('login','/workspace')">登录 / 注册</button></div>`;
     if (u) {
       const tierLabel = u.entitlement?.is_unlimited
         ? "无限额度"
@@ -240,7 +244,7 @@ window.FMAuth = (function () {
         ? "体验 VIP"
         : `免费 ${u.entitlement?.free_remaining ?? 0} 次`;
       const tierCls = u.entitlement?.is_unlimited ? "b" : u.entitlement?.is_vip ? "y" : "g";
-      rightHtml = `<a class="row small" href="/account"><span class="av">${esc((u.nickname || u.username).slice(0, 1))}</span><span>${esc(u.nickname)}</span><span class="chip ${tierCls}">${tierLabel}</span></a>`;
+      rightHtml = `<div class="row" style="gap:10px; align-items:center;">${modeSwitchBtn}<a class="row small" href="/account"><span class="av">${esc((u.nickname || u.username).slice(0, 1))}</span><span>${esc(u.nickname)}</span><span class="chip ${tierCls}">${tierLabel}</span></a></div>`;
     }
     el.innerHTML = logoSvg + navHtml + rightHtml;
   }
