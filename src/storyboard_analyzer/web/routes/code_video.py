@@ -27,6 +27,7 @@ from ...code_video import (
     RenderTaskConfig,
     SegmentPatchRequest,
     ShotSegment,
+    build_chat_edit_prompt,
     build_copy_copilot_system_prompt,
     build_global_fix_prompt,
     build_initial_code_prompt,
@@ -1102,6 +1103,118 @@ def fix_runtime_errors(project_id: str, req: GlobalFixRequest) -> dict[str, Any]
         "shots": _build_shot_segments(store, project_id),
         "snapshots": [s.model_dump() for s in store.list_snapshots(project_id)],
     }
+
+
+class ChatEditMessage(BaseModel):
+    role: Literal["user", "assistant"] = "user"
+    content: str = ""
+
+
+class ChatEditRequest(BaseModel):
+    messages: list[ChatEditMessage] = Field(default_factory=list)
+    shot_ids: list[str] = Field(default_factory=list)
+    aspect: AspectRatio = "16:9"
+    auto_check: bool = True
+    offline: bool = True
+
+
+@router.post("/projects/{project_id}/chat-edit/stream")
+def chat_edit_video_stream(project_id: str, req: ChatEditRequest) -> StreamingResponse:
+    """多镜头 / 全局 AI 对话式修改（流式输出 + 自动快照 + 可选 --check 质检）。"""
+    store = get_code_video_store()
+    try:
+        project = store.get_project(project_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    if not any(m.role == "user" and m.content.strip() for m in req.messages):
+        raise HTTPException(status_code=400, detail="请至少输入一条修改需求")
+
+    pdir = store.project_dir(project_id)
+    shot_ids = [s.strip() for s in req.shot_ids if s and s.strip()]
+    scope_label = f"{len(shot_ids)} 个镜头" if shot_ids else "全片全局"
+
+    def _gen():
+        snap = store.create_snapshot(project_id, note=f"AI 对话改片前备份（{scope_label}）")
+        yield _sse_pack(
+            "progress",
+            {"percent": 8, "stage": f"已备份快照 {snap.snapshot_id}，正在组装上下文（{scope_label}）..."},
+        )
+
+        sync_style_runtime_lib(pdir, project.style_id)
+        current_html = store.read_project_file(project_id, "index.html")
+        brief_md = store.read_project_file(project_id, "brief.md")
+        timeline_data = load_timeline(pdir)
+
+        sys_p, usr_p = build_chat_edit_prompt(
+            style_id=project.style_id,
+            current_html=current_html,
+            brief_md=brief_md,
+            timeline_data=timeline_data,
+            messages=[m.model_dump() for m in req.messages],
+            selected_shot_ids=shot_ids,
+            assets=store.list_assets(project_id),
+        )
+
+        yield _sse_pack("progress", {"percent": 18, "stage": f"正在流式调用 AI 修改（{scope_label}）..."})
+
+        buf = ""
+        last_emit = 0
+        try:
+            for kind, text in _stream_configured_llm(sys_p, usr_p, temperature=0.25, max_tokens=10240):
+                if kind == "delta":
+                    buf += text
+                    if len(buf) - last_emit >= 280:
+                        last_emit = len(buf)
+                        pct = min(82, 18 + int(min(1.0, len(buf) / 9000.0) * 64))
+                        yield _sse_pack(
+                            "progress",
+                            {"percent": pct, "stage": f"AI 正在重写代码（已生成 {len(buf)} 字符）..."},
+                        )
+        except Exception as exc:
+            yield _sse_pack("error", {"message": f"AI 对话修改失败：{exc}"})
+            return
+
+        new_html = extract_html_from_llm_response(buf)
+        if not new_html or "<html" not in new_html.lower():
+            yield _sse_pack("error", {"message": "AI 返回内容未包含完整 HTML 代码，请重试或换一种表述。"})
+            return
+
+        # 提取代码块之前的简短中文说明作为对话回复
+        reply_text = buf.split("```")[0].strip()
+        if not reply_text:
+            reply_text = f"已完成（{scope_label}）画面与代码调整，并自动刷新预览。"
+
+        new_html = ensure_style_head_tags(new_html, project.style_id, project_dir=pdir)
+        store.write_project_file(project_id, "index.html", new_html)
+
+        check_ok = True
+        post_issues: list[LintIssue] = []
+        remaining_errors = 0
+        if req.auto_check:
+            yield _sse_pack("progress", {"percent": 88, "stage": "代码已写入，正在运行 --check 自动质检..."})
+            post_res, raw_issues = run_check(pdir, aspect=req.aspect, offline=req.offline)
+            post_issues, _ = _normalize_check_issues(post_res, raw_issues)
+            remaining_errors = sum(1 for i in post_issues if i.level == "error")
+            check_ok = bool(post_res.ok and remaining_errors == 0)
+
+        yield _sse_pack("progress", {"percent": 100, "stage": "AI 对话修改完成！"})
+        yield _sse_pack(
+            "done",
+            {
+                "ok": check_ok,
+                "reply": reply_text,
+                "scope_label": scope_label,
+                "snapshot_id": snap.snapshot_id,
+                "remaining_errors": remaining_errors,
+                "warning_count": sum(1 for i in post_issues if i.level == "warning"),
+                "issues": [i.model_dump() for i in post_issues],
+                "shots": _build_shot_segments(store, project_id),
+                "snapshots": [s.model_dump() for s in store.list_snapshots(project_id)],
+            },
+        )
+
+    return StreamingResponse(_gen(), media_type="text/event-stream")
 
 
 @router.post("/projects/{project_id}/patch-segment")

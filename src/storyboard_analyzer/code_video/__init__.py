@@ -6,6 +6,7 @@
 
 from .ai_coder import (
     SHOT_ANCHOR_SPEC_MD,
+    build_chat_edit_prompt,
     build_global_fix_prompt,
     build_initial_code_prompt,
     build_segment_patch_prompt,

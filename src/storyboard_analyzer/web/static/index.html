@@ -3211,9 +3211,13 @@
             </div>
             <div id="cvAssetGrid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;"></div>
 
-            <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--ink-muted);font-weight:600;margin-top:4px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--ink-muted);font-weight:600;margin-top:4px;gap:6px;">
               <span>镜头与台词锚点（@shot）</span>
-              <span id="cvShotCount">0 镜</span>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <button type="button" class="ghost-btn" style="padding:1px 6px;font-size:11px;" onclick="cvSelectAllShots()" title="勾选全部镜头用于多镜对话修改">全选</button>
+                <button type="button" class="ghost-btn" style="padding:1px 6px;font-size:11px;" onclick="cvClearCheckedShots()" title="清空勾选（切回全片全局模式）">清空</button>
+                <span id="cvShotCount">0 镜</span>
+              </div>
             </div>
             <div id="cvShotList" style="display:flex;flex-direction:column;gap:6px;max-height:300px;overflow-y:auto;"></div>
           </div>
@@ -3262,20 +3266,38 @@
             <div id="cvOutputsBar" style="display:none;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 12px;border-radius:8px;border:1px solid var(--ok);background:rgba(87,171,90,0.10);font-size:12.5px;"></div>
           </div>
 
-          <!-- 右栏：AI 片段修复 / Lint 质检 / 版本回滚 -->
+          <!-- 右栏：AI 对话改片 / 单镜微创 / Lint 质检 / 版本回滚 -->
           <div style="border:1px solid var(--border);border-radius:12px;background:var(--surface);padding:12px;display:flex;flex-direction:column;gap:10px;">
             <div style="display:flex;gap:4px;border-bottom:1px solid var(--border);padding-bottom:8px;">
-              <button type="button" class="ghost-btn cv-rtab active" data-rtab="patch" onclick="cvSwitchRightTab('patch')" style="flex:1;padding:6px;font-size:12px;">AI 片段修复</button>
-              <button type="button" class="ghost-btn cv-rtab" data-rtab="lint" onclick="cvSwitchRightTab('lint')" style="flex:1;padding:6px;font-size:12px;">质检 Lint</button>
-              <button type="button" class="ghost-btn cv-rtab" data-rtab="snaps" onclick="cvSwitchRightTab('snaps')" style="flex:1;padding:6px;font-size:12px;">版本回滚</button>
+              <button type="button" class="ghost-btn cv-rtab active" data-rtab="chat" onclick="cvSwitchRightTab('chat')" style="flex:1;padding:6px 4px;font-size:11.5px;">✨ AI 对话改片</button>
+              <button type="button" class="ghost-btn cv-rtab" data-rtab="patch" onclick="cvSwitchRightTab('patch')" style="flex:1;padding:6px 4px;font-size:11.5px;">单镜微创</button>
+              <button type="button" class="ghost-btn cv-rtab" data-rtab="lint" onclick="cvSwitchRightTab('lint')" style="flex:1;padding:6px 4px;font-size:11.5px;">质检 Lint</button>
+              <button type="button" class="ghost-btn cv-rtab" data-rtab="snaps" onclick="cvSwitchRightTab('snaps')" style="flex:1;padding:6px 4px;font-size:11.5px;">版本回滚</button>
             </div>
-            <div id="cvRightPatchPane">
+            <!-- 多镜头 / 全局 AI 对话修改面板 -->
+            <div id="cvRightChatPane" style="display:flex;flex-direction:column;gap:8px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:7px 9px;border-radius:8px;border:1px solid var(--accent);background:rgba(200,169,126,0.08);font-size:11.5px;">
+                <span id="cvChatScopeBanner" style="color:var(--ink);font-weight:600;">🌐 修改范围：全片全局</span>
+                <button type="button" class="ghost-btn" style="padding:2px 7px;font-size:11px;" onclick="cvChatEditClear()" title="清空多轮对话记录">清空</button>
+              </div>
+              <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                <button type="button" class="ghost-btn" style="padding:3px 7px;font-size:11px;" onclick="cvChatEditQuickPrompt('全片人物都缩小一点（size 调到 0.62~0.68），并与文字/旁白框左右或上下错开，确保任何文字不遮挡人物头部')">👤 人物缩小防遮挡</button>
+                <button type="button" class="ghost-btn" style="padding:3px 7px;font-size:11px;" onclick="cvChatEditQuickPrompt('把漫画画面里的长旁白框精简为 2~6 字关键金句，避免和底部字幕重复，留出更多漫画留白')">✂️ 旁白精简为金句</button>
+                <button type="button" class="ghost-btn" style="padding:3px 7px;font-size:11px;" onclick="cvChatEditQuickPrompt('整体色调更温暖治愈，高潮镜增加卡点留白与冲击感')">🎨 暖调+卡点留白</button>
+              </div>
+              <div id="cvChatEditMessages" style="height:230px;overflow-y:auto;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg);display:flex;flex-direction:column;gap:8px;font-size:12px;line-height:1.55;">
+                <div style="color:var(--ink-muted);font-size:11.5px;">💬 直接说出你的全局或多镜头修改需求（左侧勾选镜头可限定范围，不勾选默认改全片）。每次修改都会自动保存快照，随时可一键回滚。</div>
+              </div>
+              <textarea id="cvChatEditInput" rows="3" onkeydown="cvChatEditKeydown(event)" placeholder="例如：把所有镜头的人物都调小，旁白框放右上角不要挡住人物头部…（Ctrl/Cmd + Enter 发送）" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:12.5px;"></textarea>
+              <button type="button" class="primary-btn" style="width:100%;padding:8px;font-size:13px;" onclick="cvSendChatEdit()">✨ 发送 AI 对话修改</button>
+            </div>
+            <div id="cvRightPatchPane" style="display:none;">
               <div id="cvLockedShotBanner" style="padding:8px 10px;border-radius:8px;border:1px solid var(--accent);font-size:12px;margin-bottom:8px;">请点击左侧任意镜头以锁定修复片段</div>
               <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">本段台词（修改自动增量重跑 TTS）</label>
               <textarea id="cvPatchDialogue" rows="3" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:12.5px;"></textarea>
               <label style="display:block;font-size:12px;font-weight:600;margin:8px 0 4px;">对 AI 说你想怎么改这一段</label>
               <textarea id="cvPatchInstruction" rows="3" placeholder="例如：把案例 A 换成案例 B；改为左右对比卡片并加推镜" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:12.5px;"></textarea>
-              <button type="button" class="primary-btn" style="width:100%;margin-top:8px;padding:8px;font-size:13px;" onclick="cvApplySegmentPatch()">⚡ 执行片段 AI 微创修复</button>
+              <button type="button" class="primary-btn" style="width:100%;margin-top:8px;padding:8px;font-size:13px;" onclick="cvApplySegmentPatch()">⚡ 执行单镜 AI 微创修复</button>
             </div>
             <div id="cvRightLintPane" style="display:none;max-height:420px;overflow-y:auto;"></div>
             <div id="cvRightSnapsPane" style="display:none;max-height:420px;overflow-y:auto;"></div>

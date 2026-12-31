@@ -17,6 +17,8 @@
     snapshots: [],
     lintIssues: [],
     selectedShotId: "",
+    selectedShotIds: [],
+    chatEditMessages: [],
     aspect: "16:9",
     lastRuntimeError: "",
     initialized: false,
@@ -504,14 +506,19 @@
     const cnt = document.getElementById("cvShotCount");
     if (cnt) cnt.textContent = `${state.shots.length} 镜`;
     if (!list) return;
+    const checkedSet = new Set(state.selectedShotIds || []);
     list.innerHTML = state.shots
       .map((s) => {
         const active = s.shot_id === state.selectedShotId;
+        const checked = checkedSet.has(s.shot_id);
         return `<div onclick="cvSelectShot('${s.shot_id}')" style="padding:8px 10px;border-radius:8px;border:1px solid ${
-          active ? "var(--accent)" : "var(--border)"
-        };background:${active ? "rgba(200,169,126,0.12)" : "var(--bg)"};cursor:pointer;">
-          <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--ink-muted);margin-bottom:3px;">
-            <span class="mono" style="color:var(--accent);font-weight:600;">${s.shot_id}</span>
+          active ? "var(--accent)" : checked ? "var(--ok)" : "var(--border)"
+        };background:${active ? "rgba(200,169,126,0.12)" : checked ? "rgba(87,171,90,0.08)" : "var(--bg)"};cursor:pointer;">
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--ink-muted);margin-bottom:3px;gap:6px;">
+            <label onclick="event.stopPropagation()" style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
+              <input type="checkbox" ${checked ? "checked" : ""} onchange="cvToggleShotCheck('${s.shot_id}')" style="margin:0;cursor:pointer;accent-color:var(--accent);" />
+              <span class="mono" style="color:var(--accent);font-weight:600;">${s.shot_id}</span>
+            </label>
             <span>${s.start_sec.toFixed(1)}s – ${s.end_sec.toFixed(1)}s</span>
           </div>
           <div style="font-size:12px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${
@@ -521,6 +528,37 @@
       })
       .join("");
     cvSyncLockedShotBanner();
+    cvSyncChatScopeBanner();
+  }
+
+  function cvToggleShotCheck(shotId) {
+    const idx = (state.selectedShotIds || []).indexOf(shotId);
+    if (idx >= 0) state.selectedShotIds.splice(idx, 1);
+    else state.selectedShotIds.push(shotId);
+    cvRenderShots();
+  }
+
+  function cvSelectAllShots() {
+    state.selectedShotIds = (state.shots || []).map((s) => s.shot_id);
+    cvRenderShots();
+  }
+
+  function cvClearCheckedShots() {
+    state.selectedShotIds = [];
+    cvRenderShots();
+  }
+
+  function cvSyncChatScopeBanner() {
+    const el = document.getElementById("cvChatScopeBanner");
+    if (!el) return;
+    const ids = state.selectedShotIds || [];
+    if (!ids.length) {
+      el.textContent = "🌐 修改范围：全片全局";
+    } else if (ids.length <= 3) {
+      el.textContent = `🎯 已选 ${ids.length} 镜：${ids.join(", ")}`;
+    } else {
+      el.textContent = `🎯 已选 ${ids.length} 镜：${ids.slice(0, 2).join(", ")} 等`;
+    }
   }
 
   function cvSyncLockedShotBanner() {
@@ -1262,8 +1300,116 @@
 
   function cvSwitchRightTab(tab) {
     document.getElementById("cvRightPatchPane").style.display = tab === "patch" ? "block" : "none";
+    const chatPane = document.getElementById("cvRightChatPane");
+    if (chatPane) chatPane.style.display = tab === "chat" ? "flex" : "none";
+    document.getElementById("cvRightPatchPane").style.display = tab === "patch" ? "block" : "none";
     document.getElementById("cvRightLintPane").style.display = tab === "lint" ? "block" : "none";
     document.getElementById("cvRightSnapsPane").style.display = tab === "snaps" ? "block" : "none";
+  }
+
+  function cvChatEditQuickPrompt(text) {
+    const inp = document.getElementById("cvChatEditInput");
+    if (inp) {
+      inp.value = text;
+      inp.focus();
+    }
+  }
+
+  function cvChatEditClear() {
+    state.chatEditMessages = [];
+    cvRenderChatEditMessages();
+  }
+
+  function cvChatEditKeydown(e) {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      e.preventDefault();
+      cvSendChatEdit();
+    }
+  }
+
+  function cvRenderChatEditMessages() {
+    const box = document.getElementById("cvChatEditMessages");
+    if (!box) return;
+    if (!state.chatEditMessages.length) {
+      box.innerHTML = `<div style="color:var(--ink-muted);font-size:11.5px;">💬 直接说出你的全局或多镜头修改需求（左侧勾选镜头可限定范围，不勾选默认改全片）。每次修改都会自动保存快照，随时可一键回滚。</div>`;
+      return;
+    }
+    box.innerHTML = state.chatEditMessages
+      .map((m) => {
+        const isUser = m.role === "user";
+        return `<div style="align-self:${isUser ? "flex-end" : "flex-start"};max-width:92%;padding:7px 10px;border-radius:9px;background:${
+          isUser ? "rgba(200,169,126,0.18)" : "var(--surface)"
+        };border:1px solid ${isUser ? "var(--accent)" : "var(--border)"};white-space:pre-wrap;word-break:break-word;">
+          <div style="font-size:10.5px;color:var(--ink-muted);margin-bottom:2px;">${isUser ? "你" : "✨ AI 导演"}${m.meta ? ` · ${_escapeHtml(m.meta)}` : ""}</div>
+          <div>${_escapeHtml(m.content)}</div>
+        </div>`;
+      })
+      .join("");
+    box.scrollTop = box.scrollHeight;
+  }
+
+  async function cvSendChatEdit() {
+    if (!state.currentProjectId) {
+      _setStatus("请先选择或创建一个代码视频项目");
+      return;
+    }
+    if (_taskProgress.running) return;
+    const inp = document.getElementById("cvChatEditInput");
+    const text = (inp?.value || "").trim();
+    if (!text) return;
+
+    const shotIds = [...(state.selectedShotIds || [])];
+    const scopeText = shotIds.length ? `已选 ${shotIds.length} 镜` : "全片全局";
+    state.chatEditMessages.push({ role: "user", content: text, meta: scopeText });
+    if (inp) inp.value = "";
+    cvRenderChatEditMessages();
+
+    _setStatus(`正在通过 AI 对话修改（${scopeText}）...`);
+    _cvTaskStart(`AI 对话改片（${scopeText}）`, "正在备份快照并流式重写画面代码...");
+
+    try {
+      const done = await _cvConsumeSse(
+        `/api/code-video/projects/${state.currentProjectId}/chat-edit/stream`,
+        {
+          messages: state.chatEditMessages.map((m) => ({ role: m.role, content: m.content })),
+          shot_ids: shotIds,
+          aspect: state.aspect,
+          auto_check: true,
+        },
+        (ev) => {
+          if (typeof ev.percent === "number") _cvTaskUpdate(ev.percent, ev.stage || "");
+        }
+      );
+
+      state.shots = done.shots || state.shots;
+      state.snapshots = done.snapshots || state.snapshots;
+      state.lintIssues = done.issues || [];
+      cvRenderShots();
+      cvRenderLint();
+      cvRenderSnapshots();
+      cvRefreshPreview();
+
+      const statusNote = done.ok
+        ? `✓ 质检通过 · 快照 ${done.snapshot_id}`
+        : `⚠ 仍有 ${done.remaining_errors} 个错误 · 快照 ${done.snapshot_id}`;
+      state.chatEditMessages.push({
+        role: "assistant",
+        content: done.reply || "已完成修改并刷新预览。",
+        meta: statusNote,
+      });
+      cvRenderChatEditMessages();
+      _cvTaskFinish(Boolean(done.ok), `AI 对话改片完成（${scopeText}）：${statusNote}`);
+      _setStatus(`AI 对话改片完成（${scopeText}）：${statusNote}`);
+    } catch (err) {
+      state.chatEditMessages.push({
+        role: "assistant",
+        content: `修改失败：${err.message}`,
+        meta: "错误",
+      });
+      cvRenderChatEditMessages();
+      _cvTaskFinish(false, err.message);
+      _setStatus(`AI 对话改片失败：${err.message}`);
+    }
   }
 
   async function cvApplySegmentPatch() {
@@ -1643,6 +1789,13 @@
     cvRenderStyles,
     cvSelectProject,
     cvSelectShot,
+    cvToggleShotCheck,
+    cvSelectAllShots,
+    cvClearCheckedShots,
+    cvChatEditQuickPrompt,
+    cvChatEditClear,
+    cvChatEditKeydown,
+    cvSendChatEdit,
     cvSetAspect,
     cvRefreshPreview,
     cvOpenCopyModal,

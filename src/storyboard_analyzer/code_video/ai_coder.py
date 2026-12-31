@@ -461,3 +461,87 @@ def build_global_fix_prompt(
         user_parts.append(f"\n## 7. 用户补充修复要求\n{extra_instruction.strip()}")
 
     return system_prompt, "\n".join(user_parts)
+
+
+def build_chat_edit_prompt(
+    *,
+    style_id: str,
+    current_html: str,
+    brief_md: str,
+    timeline_data: dict[str, Any],
+    messages: list[dict[str, str]],
+    selected_shot_ids: list[str] | None = None,
+    assets: list[BaseImageAsset] | list[dict[str, Any]] | None = None,
+) -> tuple[str, str]:
+    """组装多镜头 / 全局 AI 对话式修改 Prompt（支持多轮对话上下文与限定镜头范围）。"""
+    style = get_style(style_id) or {"id": style_id, "name_zh": style_id}
+    style_md = _load_style_md_excerpt(style_id, max_chars=18000)
+    official_example = _load_style_official_example_html(style_id, max_chars=3600)
+    shot_ids = [s.strip() for s in (selected_shot_ids or []) if s and s.strip()]
+
+    if shot_ids:
+        scope_rule = (
+            f"本次用户**仅选中了以下 {len(shot_ids)} 个镜头**：`{', '.join(shot_ids)}`。\n"
+            "你必须**只修改这些选中镜头对应的 `// @shot:start` ~ `// @shot:end` 区域**（以及与之直接相关的局部参数），"
+            "**严格保持其余未选中镜头的代码、时序与画面原封不动**。"
+        )
+    else:
+        scope_rule = (
+            "本次为**全片全局修改模式**，你可以按用户要求统筹调整全片布局、人物大小、文字位置、配色、留白、动效与多个镜头。"
+        )
+
+    system_prompt = (
+        "你是 FrameMind 代码视频工坊的首席视觉导演与 BB-Video 工程师。\n"
+        "用户正在预览画面，并通过多轮对话向你提出视觉布局、构图避让、节奏留白、文字精简、风格配色等多镜头或全局修改需求。\n"
+        f"{scope_rule}\n"
+        "硬性规范：\n"
+        "1. 必须严格保留所有 `// @shot:start id=<id>` 与 `// @shot:end id=<id>` 锚点，不得删减或重命名锚点 ID。\n"
+        "2. 严格遵守目标风格的真实 API 签名（例如 `manga.js` 中 `k.line(g, pts, widthPx, opts)`、`k.shape(g, k.ptsD(...), opts)` 的第一个参数必须是 SVG 容器 `g`，坐标必须用 `k.X(...)` / `k.Y(...)`）。\n"
+        "3. 避免文字/旁白框遮挡人物头部或主体，必要时缩小人物 `size`、错开 `x/y` 位置或精简文字。\n"
+        "4. 输出格式：先用 **1~3 句简洁中文** 总结你本次具体改了哪些位置，随后紧跟完整的最新 HTML 代码（必须包裹在 ```html ... ``` 中）。\n\n"
+        f"{SHOT_ANCHOR_SPEC_MD}"
+    )
+
+    compact_lines = [
+        {
+            "id": l.get("id"),
+            "start": l.get("start"),
+            "end": l.get("end"),
+            "text": l.get("text", ""),
+        }
+        for l in (timeline_data.get("lines") or [])
+    ]
+
+    history_lines: list[str] = []
+    for m in messages[-12:]:
+        role = "用户" if m.get("role") == "user" else "AI 导演"
+        content = (m.get("content") or "").strip()
+        if content:
+            history_lines.append(f"**{role}**：{content}")
+
+    user_parts = [
+        f"## 1. 目标视觉风格：{style.get('name_zh', style_id)} (`{style_id}`)",
+        style_md,
+        "\n## 2. 本次修改范围",
+        f"- 选中镜头：{', '.join(shot_ids)}" if shot_ids else "- 全片全局（所有镜头均可按需统筹修改）",
+        "\n## 3. 配音时间轴（timeline.json 精简版）",
+        "```json\n" + json.dumps(compact_lines, ensure_ascii=False, indent=2) + "\n```",
+    ]
+    assets_sec = _format_assets_section(assets)
+    if assets_sec:
+        user_parts.extend(["\n## 4. 已上传基础图片资产", assets_sec])
+    if official_example:
+        user_parts.extend([
+            f"\n## 5. 官方 `{style_id}` 风格调用范例（请严格遵循其 API 签名）",
+            "```html\n" + official_example + "\n```",
+        ])
+    user_parts.extend([
+        "\n## 6. 当前完整 index.html",
+        "```html\n" + current_html.strip() + "\n```",
+        "\n## 7. 多轮对话修改需求（请以最后一条用户消息为核心指令）",
+        "\n\n".join(history_lines) if history_lines else "（无）",
+    ])
+    if (brief_md or "").strip():
+        user_parts.append("\n## 8. 项目文案参考（brief.md）\n" + brief_md.strip()[:2000])
+
+    return system_prompt, "\n".join(user_parts)
