@@ -54,6 +54,10 @@ SHOT_ANCHOR_SPEC_MD = """## 代码视频工程硬性规范（必须严格遵守�
    - 凡是 `<head>` 中引入了 `lib/promo.js` 的风格（如 `chat`、`parable`、`pencil`、`dossier`、`manga`、`shadow`、`qinglu`、`swiss`、`launch`、`blueprint` 等），入口**必须**严格使用 `PROMO.compose({ bpm: 100, offset: 0, grain: false, tail: 1.5, theme: { bg, fg, ink, paper, accent, muted, fonts: { display, sans, serif, mono } }, build: async (F) => { ... } })`，并在 `build` 内通过 `const T = F.T` 获取旁白时间 `T.start('shot_01')` / `T.end('shot_01')`；
    - **严禁**对 `PROMO.*` 风格使用 `EV.composition(...)`（`EV.composition` 不会初始化 `F.theme.fonts`、`F.layer()` 与 `F.T`，必然导致 `Cannot read properties of undefined (reading 'fonts')` 崩溃）；
    - 以 `chat` 风格为例，`C.stage(L)` 的参数 `L` 必须是 `const L = F.layer('', 1);` 创建的图层节点（绝不能传数字 `0`），请严格对照下方官方范例骨架调用。
+
+8. **数值坐标与 `Board.overview` 防护铁律（严禁产生 `NaN`）**：
+   - 所有绘制 API（`b.text` / `b.rect` / `b.circle` / `b.arrow` / `b.box` / `b.sketch` 等）的 `x`、`y`、`w`、`h`、`size`、`at`、`dur` 必须为合法有限数字，**严禁**传入 `undefined`、`null` 或可能算出 `NaN` 的表达式（如未检查的 `obj.x + 100`）；
+   - `whiteboard` 风格调用 `b.overview(...)` 前，必须确保画板上已绘制至少一个合法元素，且传入的 `at` / `dur` / `pad` 均为有限数字；若不确定或容易触发 `best is not iterable`，可直接省略 `b.overview()` 或改用普通的镜头缩放/总结卡片收尾。
 """
 
 
@@ -200,6 +204,7 @@ def export_zero_api_prompt(system_prompt: str, user_prompt: str) -> str:
 
 _HTML_FENCE_RE = re.compile(r"```(?:html)?\s*(<!DOCTYPE\s+html[\s\S]*?</html>)\s*```", re.IGNORECASE)
 _RAW_HTML_RE = re.compile(r"(<!DOCTYPE\s+html[\s\S]*?</html>)", re.IGNORECASE)
+_FALLBACK_HTML_RE = re.compile(r"(<html\b[\s\S]*?</html>)", re.IGNORECASE)
 
 
 def extract_html_from_llm_response(raw_text: str) -> str:
@@ -211,6 +216,9 @@ def extract_html_from_llm_response(raw_text: str) -> str:
     m2 = _RAW_HTML_RE.search(text)
     if m2:
         return m2.group(1).strip() + "\n"
+    m3 = _FALLBACK_HTML_RE.search(text)
+    if m3:
+        return "<!DOCTYPE html>\n" + m3.group(1).strip() + "\n"
     raise ValueError("未能从模型返回内容中提取到完整的 <!DOCTYPE html> ... </html> 代码")
 
 
@@ -394,6 +402,44 @@ def ensure_style_head_tags(
     return html[: head_match.start()] + new_head_block + html[head_match.end() :]
 
 
+def _build_runtime_error_hints(error_message: str) -> str:
+    """将常见 BB-Video 底层引擎报错翻译为 AI 可直接执行的根因诊断与修复指令。"""
+    msg = (error_message or "").strip()
+    if not msg:
+        return ""
+    hints: list[str] = []
+    if "best is not iterable" in msg or "Board.overview" in msg:
+        hints.append(
+            "- **根因诊断（`best is not iterable` at `Board.overview`）**："
+            "`whiteboard.js` 在计算总览徽章位置时，因画板上某个绘制元素的坐标/尺寸（`x/y/w/h`）出现 `NaN`/`undefined`，或 `b.overview(...)` 传入了非法数值参数，导致避让评分全部为 `NaN`、`best` 为 `null` 进而解构报错。\n"
+            "  **必做修复**：(1) 全面检查所有绘制调用（`b.text`/`b.rect`/`b.box`/`b.circle`/`b.arrow`/`b.sketch`）的坐标与尺寸，杜绝 `undefined`/`NaN`；"
+            "(2) 检查 `b.overview(...)` 所在行，确保 `at`/`dur` 为有效有限数字，或直接移除有问题的 `b.overview(...)` 改用普通总结画面。"
+        )
+    if "reading 'fonts'" in msg or "EV.composition" in msg:
+        hints.append(
+            "- **根因诊断（`Cannot read properties of undefined (reading 'fonts')`）**："
+            "使用了 `lib/promo.js` 的风格却误用了 `EV.composition` 入口，请立刻改为 `PROMO.compose({ ..., build: async (F) => { ... } })`。"
+        )
+    if "parent.appendChild is not a function" in msg or ("manga.js" in msg and ("shape" in msg or "shaded" in msg or "line" in msg)):
+        hints.append(
+            "- **根因诊断（`parent.appendChild is not a function` at `manga.js`）**："
+            "在 `panel.draw((g, k) => { ... })` 中调用 `k.shape` 或 `k.line` 时漏传了第 1 个 SVG 容器参数 `g`，或传了非法对象 `{ ellipse: [...] }`。\n"
+            "  **真实签名与必做修复**：\n"
+            "  1) `k.shape(g, d, o)`：第 1 参必须是 `g`，第 2 参必须是 SVG path 字符串（如 `k.ellipseD(k.X(0.5), k.Y(0.5), k.w*0.2, k.h*0.2)` 或 `k.ptsD([[k.X(0.1), k.Y(0.1)], ...])`），绝不能传 `{ ellipse/rect }` 对象；\n"
+            "  2) `k.line(g, pts, w, o)`：第 1 参必须是 `g`，第 2 参是像素坐标数组 `[[k.X(x1), k.Y(y1)], [k.X(x2), k.Y(y2)]]`，第 3 参是像素线宽数字（如 `4`）；\n"
+            "  3) `k.sv('rect', { x: k.X(0.1), y: k.Y(0.1), width: k.w*0.2, height: k.h*0.2, fill: k.paper, stroke: k.ink, 'stroke-width': 3 }, g)` 也可直接绘制基础几何图形。\n"
+            "  请全面检查整份 `index.html` 中所有 `.draw((g, k) => ...)` 回调，把所有 `k.shape` / `k.line` / `k.sparkle` 全部修正为真实签名！"
+        )
+    if "is not a function" in msg:
+        hints.append(
+            "- **根因诊断（`is not a function`）**："
+            "调用了当前风格引擎不存在的方法名或传错了参数类型（例如回调而非数据对象），请严格对照 `STYLE.md` 与下方官方范例替换。"
+        )
+    if not hints:
+        return ""
+    return "### 引擎底层报错精准诊断（请优先按以下根因定位修复）\n" + "\n".join(hints)
+
+
 def build_global_fix_prompt(
     *,
     style_id: str,
@@ -430,11 +476,20 @@ def build_global_fix_prompt(
     diag_blocks: list[str] = []
     if (error_message or "").strip():
         diag_blocks.append("### 浏览器/渲染运行时报错\n```text\n" + error_message.strip()[:3000] + "\n```")
+        runtime_hints = _build_runtime_error_hints(error_message)
+        if runtime_hints:
+            diag_blocks.append(runtime_hints)
     if lint_issues:
         diag_blocks.append(
             "### render.mjs --check 自动质检问题列表\n"
             + "\n".join(f"- {item}" for item in lint_issues[:30])
         )
+        if any("@shot:start" in str(item) or "锚点" in str(item) for item in lint_issues):
+            diag_blocks.append(
+                "### 锚点补齐强制指令\n"
+                "- 当前 `index.html` 缺少成对的 `// @shot:start id=shot_XX` 与 `// @shot:end id=shot_XX` 注释标记。\n"
+                "- 请严格对照下方 `timeline.json` 中的每一个 `id`（如 `shot_01`、`shot_02`…），在 `build` 函数内把对应镜头的代码段完整包裹在 `// @shot:start id=<id>` 和 `// @shot:end id=<id>` 之间，一个都不能漏。"
+            )
     if not diag_blocks:
         diag_blocks.append("（未提供具体报错堆栈，请全面检查语法、API 签名、T.word 参数、排版重叠与画面安全区。）")
 

@@ -12,7 +12,7 @@ a{text-decoration:none;color:inherit}
 button:focus-visible,a:focus-visible{outline:3px solid #f4a68a;outline-offset:4px}
 button:active{transform:scale(.975)}
 svg{vertical-align:middle;flex-shrink:0}
-.wrap{width:min(1200px,89%);margin:auto}
+.wrap{width:min(1216px,calc(100% - 64px));margin:auto}
 header{position:sticky;top:0;z-index:30;background:#faf9f6ed;backdrop-filter:blur(18px);border-bottom:1px solid #e8e6df}
 .bar{height:78px;display:flex;align-items:center;justify-content:space-between;gap:36px}
 .logo{display:inline-flex;align-items:center;gap:10px;white-space:nowrap;font-size:25px;font-weight:800;letter-spacing:-1.2px}

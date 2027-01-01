@@ -369,10 +369,11 @@
     .form-grid-3-1 { grid-template-columns: 3fr 1fr; }
     .form-grid-ep { grid-template-columns: 90px 2fr 120px; }
 
-    /* Step 1: Ingestion */
+    /* Step 1: Ingestion（与其他工作台步骤保持等宽对齐） */
     .ingest-shell {
-      max-width: 760px;
-      margin: 0 auto;
+      width: 100%;
+      max-width: 100%;
+      margin: 0;
     }
 
     /* 统一导入卡片：拖拽区 + 链接输入融为一体 */
@@ -388,7 +389,7 @@
       border: none;
       background: transparent;
       border-radius: 0;
-      padding: 28px 24px 24px;
+      padding: 40px 28px 34px;
       text-align: center;
       cursor: pointer;
       transition: background-color 0.15s ease;
@@ -1929,8 +1930,9 @@
       border-bottom: 1px solid var(--border);
     }
     .fm-global-inner {
-      max-width: 1160px;
-      width: 92%;
+      max-width: 1280px;
+      width: 100%;
+      padding: 0 32px;
       margin: 0 auto;
       min-height: 64px;
       display: flex;
@@ -2014,9 +2016,765 @@
       border: 0;
       cursor: pointer;
     }
+    /* =========================================================================
+       左侧悬浮工作台导航栏（Floating Left Dock，桌面端悬浮，移动端自动切回顶部）
+       ========================================================================= */
+    :root {
+      --ws-dock-w: 164px;
+    }
+
+    body.ws-dock-collapsed {
+      --ws-dock-w: 58px;
+    }
+
     .topbar.sub-topbar {
-      height: 50px;
-      padding: 0 28px;
+      position: fixed;
+      /* 紧贴主内容区左侧 20px 处悬浮，窄屏时自动兜底贴边 16px */
+      left: max(16px, calc(50% - 608px - var(--ws-dock-w) - 20px));
+      top: clamp(88px, 12vh, 132px);
+      transform: none;
+      z-index: 45;
+      width: var(--ws-dock-w);
+      height: auto;
+      max-height: calc(100dvh - 116px);
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 6px;
+      padding: 10px 8px;
+      border-radius: 16px;
+      border: 1px solid var(--border);
+      background: color-mix(in srgb, var(--surface) 88%, transparent);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      box-shadow: 0 10px 32px rgba(0, 0, 0, 0.08), 0 1px 3px rgba(0, 0, 0, 0.04);
+      overflow-y: auto;
+      overflow-x: hidden;
+      scrollbar-width: none;
+      transition: left 0.2s ease, width 0.2s cubic-bezier(0.4, 0, 0.2, 1), padding 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    /* 代码视频宽屏模式下紧贴左缘，与内容区左侧安全距精准咬合 */
+    body.cv-studio-active .topbar.sub-topbar {
+      left: max(14px, calc(50% - 980px + 14px));
+    }
+
+    .topbar.sub-topbar::-webkit-scrollbar {
+      display: none;
+    }
+
+    .ws-dock-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 2px 6px 4px;
+      gap: 4px;
+    }
+
+    .ws-dock-title {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: var(--ink-muted);
+      text-transform: uppercase;
+      white-space: nowrap;
+      overflow: hidden;
+    }
+
+    .ws-dock-toggle {
+      width: 24px;
+      height: 24px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--ink-muted);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: background 0.15s ease, color 0.15s ease, transform 0.2s ease;
+    }
+
+    .ws-dock-toggle:hover {
+      background: var(--bg);
+      color: var(--ink);
+      border-color: var(--border);
+    }
+
+    .topbar.sub-topbar .steps-nav {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      justify-content: flex-start;
+      gap: 2px;
+      overflow: visible;
+    }
+
+    .ws-dock-group-label {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--ink-muted);
+      opacity: 0.78;
+      padding: 6px 8px 2px;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+    }
+
+    .topbar.sub-topbar .nav-divider {
+      width: auto;
+      height: 1px;
+      margin: 6px 6px;
+      background: var(--border);
+    }
+
+    .topbar.sub-topbar .step-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 8px 9px;
+      border-radius: 10px;
+      font-size: 13px;
+      text-align: left;
+      color: var(--ink-muted);
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+
+    .topbar.sub-topbar .step-btn svg {
+      width: 16px;
+      height: 16px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+      opacity: 0.85;
+    }
+
+    .topbar.sub-topbar .step-btn:hover {
+      background: var(--bg);
+      color: var(--ink);
+    }
+
+    .topbar.sub-topbar .step-btn.active {
+      background: rgba(200, 169, 126, 0.16);
+      color: var(--ink);
+      font-weight: 600;
+    }
+
+    .topbar.sub-topbar .step-btn.active svg {
+      color: var(--accent);
+      opacity: 1;
+    }
+
+    .topbar.sub-topbar .step-btn.active::after {
+      left: 0;
+      right: auto;
+      top: 7px;
+      bottom: 7px;
+      width: 3px;
+      height: auto;
+      border-radius: 0 3px 3px 0;
+      background: var(--accent);
+    }
+
+    .topbar.sub-topbar .topbar-actions {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 6px;
+      padding-top: 8px;
+      margin-top: 4px;
+      border-top: 1px solid var(--border);
+    }
+
+    .ws-dock-history-btn {
+      width: 100%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: flex-start;
+      gap: 8px;
+      padding: 7px 9px !important;
+      border-radius: 9px !important;
+      font-size: 12.5px !important;
+    }
+
+    .ws-dock-icon-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+    }
+
+    .ws-dock-icon-row .icon-btn {
+      flex: 1;
+      height: 30px;
+      border-radius: 8px;
+    }
+
+    /* 折叠为极简图标 Rail 状态 */
+    body.ws-dock-collapsed .topbar.sub-topbar {
+      padding: 10px 6px;
+    }
+
+    body.ws-dock-collapsed .ws-dock-title,
+    body.ws-dock-collapsed .ws-dock-group-label,
+    body.ws-dock-collapsed .step-btn .ws-dock-label,
+    body.ws-dock-collapsed .ws-dock-history-btn .ws-dock-label,
+    body.ws-dock-collapsed #userQuotaBadge {
+      display: none !important;
+    }
+
+    body.ws-dock-collapsed .ws-dock-head {
+      justify-content: center;
+      padding: 2px 0 4px;
+    }
+
+    body.ws-dock-collapsed .ws-dock-toggle svg {
+      transform: rotate(180deg);
+    }
+
+    body.ws-dock-collapsed .topbar.sub-topbar .step-btn,
+    body.ws-dock-collapsed .ws-dock-history-btn {
+      justify-content: center;
+      padding: 8px 0 !important;
+    }
+
+    body.ws-dock-collapsed .ws-dock-icon-row {
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    body.ws-dock-collapsed .ws-dock-icon-row .icon-btn {
+      width: 100%;
+      flex: none;
+    }
+
+    /* 为主内容区在中等桌面与宽屏工坊模式下预留左侧悬浮安全距，防止遮挡 */
+    @media (min-width: 961px) and (max-width: 1620px) {
+      .container {
+        padding-left: calc(var(--ws-dock-w) + 32px);
+      }
+    }
+
+    /* 小屏平板/手机自动恢复为顶部横向粘性导航栏 */
+    @media (max-width: 960px) {
+      .topbar.sub-topbar {
+        position: sticky;
+        left: auto;
+        top: 0;
+        transform: none;
+        width: 100%;
+        max-height: none;
+        flex-direction: row;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0 12px;
+        height: 48px;
+        border-radius: 0;
+        border-left: none;
+        border-right: none;
+        border-top: none;
+        box-shadow: none;
+        overflow: visible;
+      }
+
+      .ws-dock-head,
+      .ws-dock-group-label {
+        display: none !important;
+      }
+
+      .topbar.sub-topbar .steps-nav {
+        flex-direction: row;
+        align-items: center;
+        gap: 10px;
+        overflow-x: auto;
+        flex: 1;
+        min-width: 0;
+      }
+
+      .topbar.sub-topbar .nav-divider {
+        width: 1px;
+        height: 16px;
+        margin: 0 2px;
+      }
+
+      .topbar.sub-topbar .step-btn {
+        width: auto;
+        padding: 12px 6px;
+        border-radius: 0;
+      }
+
+      .topbar.sub-topbar .step-btn svg {
+        display: none;
+      }
+
+      .topbar.sub-topbar .step-btn.active {
+        background: transparent;
+      }
+
+      .topbar.sub-topbar .step-btn.active::after {
+        left: 0;
+        right: 0;
+        top: auto;
+        bottom: 0;
+        width: auto;
+        height: 2px;
+        border-radius: 2px;
+      }
+
+      .topbar.sub-topbar .topbar-actions {
+        flex-direction: row;
+        align-items: center;
+        border-top: none;
+        padding-top: 0;
+        margin-top: 0;
+        flex-shrink: 0;
+      }
+
+      .ws-dock-history-btn {
+        width: auto;
+        padding: 5px 9px !important;
+      }
+
+      .ws-dock-icon-row {
+        gap: 4px;
+      }
+
+      .ws-dock-icon-row .icon-btn {
+        flex: none;
+        width: 30px;
+      }
+    }
+
+    /* =========================================================================
+       STEP 7: 代码视频工坊（响应式全屏自适应三栏工作台）
+       ========================================================================= */
+    /* 进入代码视频工坊时扩展外层容器宽度，充分利用宽屏空间，不影响步骤 1~6 */
+    body.cv-studio-active .container {
+      max-width: min(1960px, 100%);
+      padding: 14px clamp(14px, 1.8vw, 28px) 18px calc(var(--ws-dock-w) + 30px);
+    }
+
+    @media (max-width: 960px) {
+      body.cv-studio-active .container {
+        padding: 14px 14px 18px;
+      }
+    }
+
+    body.cv-studio-active .fm-global-inner {
+      max-width: min(1960px, 100%);
+      width: 100%;
+      padding: 0 clamp(14px, 1.8vw, 28px);
+    }
+
+    .cv-shell {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* 顶部工具条：项目区 / 流水线操作区 / 输出区 */
+    .cv-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px 14px;
+      padding: 10px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+    }
+
+    .cv-tb-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      min-width: 0;
+    }
+
+    .cv-tb-title {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      margin-right: 2px;
+    }
+
+    .cv-project-select {
+      width: clamp(180px, 18vw, 280px);
+      max-width: 100%;
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg);
+      color: var(--ink);
+      font-size: 13px;
+    }
+
+    .cv-tb-pipeline {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      padding: 3px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+    }
+
+    .cv-tb-btn {
+      padding: 6px 11px !important;
+      font-size: 12.5px !important;
+      line-height: 1.25;
+      white-space: nowrap;
+    }
+
+    .cv-tb-pipeline .ghost-btn {
+      border-color: transparent;
+      background: transparent;
+    }
+
+    .cv-tb-pipeline .ghost-btn:hover {
+      background: var(--surface);
+      border-color: var(--border);
+    }
+
+    .cv-env-badge {
+      font-size: 11.5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--ink-muted);
+      white-space: nowrap;
+    }
+
+    .cv-blur-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      color: var(--ink-muted);
+      cursor: pointer;
+      padding: 5px 9px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      white-space: nowrap;
+      user-select: none;
+    }
+
+    /* 三栏主体：桌面端视口等高自适应布局 */
+    .cv-workbench {
+      display: grid;
+      grid-template-columns: clamp(270px, 20vw, 350px) minmax(0, 1fr) clamp(320px, 22.5vw, 420px);
+      gap: clamp(12px, 1.1vw, 16px);
+      align-items: stretch;
+      height: calc(100dvh - 156px);
+      min-height: 580px;
+      max-height: 1120px;
+    }
+
+    .cv-panel {
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    /* 通用分段导航栏（左栏 & 右栏 & 画幅切换） */
+    .cv-seg-tabs {
+      display: flex;
+      gap: 4px;
+      padding: 3px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      flex-shrink: 0;
+    }
+
+    .cv-seg-btn {
+      flex: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      padding: 6px 6px !important;
+      font-size: 12px !important;
+      border-radius: 6px !important;
+      border: 1px solid transparent !important;
+      background: transparent !important;
+      color: var(--ink-muted) !important;
+      white-space: nowrap;
+      transition: all 0.15s ease;
+    }
+
+    .cv-seg-btn:hover {
+      color: var(--ink) !important;
+    }
+
+    .cv-seg-btn.active {
+      background: var(--surface) !important;
+      color: var(--ink) !important;
+      border-color: var(--border-strong) !important;
+      font-weight: 600;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    }
+
+    .cv-seg-count {
+      font-size: 10.5px;
+      padding: 0 5px;
+      border-radius: 999px;
+      background: var(--bg);
+      color: var(--ink-muted);
+      font-weight: 500;
+    }
+
+    .cv-seg-btn.active .cv-seg-count {
+      background: rgba(200, 169, 126, 0.18);
+      color: var(--accent);
+    }
+
+    /* 左栏：当前风格快捷栏 + 独立滚动子面板 */
+    .cv-active-style-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      font-size: 11.5px;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: border-color 0.15s ease;
+    }
+
+    .cv-active-style-bar:hover {
+      border-color: var(--accent);
+    }
+
+    .cv-left-pane {
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    .cv-left-pane.active {
+      display: flex;
+    }
+
+    .cv-pane-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--ink-muted);
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+
+    .cv-scroll-list {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+
+    #cvStyleGrid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 6px;
+      align-content: start;
+    }
+
+    #cvAssetGrid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      align-content: start;
+    }
+
+    #cvShotList {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    /* 中栏：核心视频预览舞台 */
+    .cv-stage-topbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .cv-stage-topbar .cv-seg-tabs {
+      flex: 0 0 auto;
+    }
+
+    .cv-stage-topbar .cv-seg-btn {
+      flex: 0 0 auto;
+      padding: 4px 10px !important;
+    }
+
+    .cv-stage-viewport {
+      flex: 1;
+      min-height: 320px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background:
+        radial-gradient(circle at 50% 45%, rgba(200, 169, 126, 0.06), transparent 72%),
+        var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: clamp(10px, 1.2vw, 20px);
+      overflow: hidden;
+      position: relative;
+    }
+
+    #cvPreviewIframe {
+      border: none;
+      border-radius: 10px;
+      background: #0a0a0c;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22);
+      display: block;
+      max-width: 100%;
+      max-height: 100%;
+    }
+
+    #cvPreviewIframe.cv-aspect-16-9 {
+      width: 100%;
+      height: auto;
+      aspect-ratio: 16 / 9;
+    }
+
+    #cvPreviewIframe.cv-aspect-9-16 {
+      height: 100%;
+      width: auto;
+      aspect-ratio: 9 / 16;
+    }
+
+    #cvPreviewIframe.cv-aspect-1-1 {
+      height: 100%;
+      width: auto;
+      aspect-ratio: 1 / 1;
+    }
+
+    .cv-stage-footer {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    /* 右栏：AI 改片 / 微创 / Lint / 回滚 */
+    #cvRightChatPane {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    #cvChatEditMessages {
+      flex: 1;
+      min-height: 140px;
+      overflow-y: auto;
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 12.5px;
+      line-height: 1.58;
+    }
+
+    #cvRightPatchPane,
+    #cvRightLintPane,
+    #cvRightSnapsPane {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding-right: 2px;
+    }
+
+    /* 响应式多断点适配 */
+    @media (min-width: 1680px) {
+      #cvAssetGrid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 1360px) {
+      .cv-workbench {
+        grid-template-columns: 256px minmax(0, 1fr) 308px;
+      }
+    }
+
+    @media (max-width: 1080px) {
+      .cv-workbench {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        height: auto;
+        min-height: 0;
+        max-height: none;
+      }
+
+      .cv-panel-stage {
+        grid-column: 1 / -1;
+        order: -1;
+      }
+
+      .cv-stage-viewport {
+        min-height: min(56vh, 480px);
+      }
+
+      .cv-panel-left,
+      .cv-panel-right {
+        height: 540px;
+      }
+    }
+
+    @media (max-width: 720px) {
+      .cv-workbench {
+        grid-template-columns: 1fr;
+      }
+
+      .cv-panel-left,
+      .cv-panel-right {
+        height: 460px;
+      }
+
+      .cv-project-select {
+        width: 100%;
+      }
+
+      .cv-stage-viewport {
+        min-height: 260px;
+      }
     }
   </style>
 </head>
@@ -2026,35 +2784,68 @@
     <div class="fm-global-inner" id="wsGlobalHeader"></div>
   </div>
 
-  <header class="topbar sub-topbar">
+  <header class="topbar sub-topbar" aria-label="工作台悬浮导航">
+    <div class="ws-dock-head">
+      <span class="ws-dock-title">工作台导航</span>
+      <button type="button" class="ws-dock-toggle" onclick="toggleWorkspaceDock()" title="收起 / 展开导航栏" aria-label="收起或展开导航栏">
+        <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+      </button>
+    </div>
+
     <nav class="steps-nav" aria-label="工作流步骤">
-      <button class="step-btn active" data-step="1" onclick="switchStep(1)">1. 导入素材</button>
-      <button class="step-btn" data-step="2" onclick="switchStep(2)">2. 协作打包</button>
-      <button class="step-btn" data-step="3" onclick="switchStep(3)">3. 分镜报告</button>
-      <button class="step-btn" data-step="4" onclick="switchStep(4)">4. 深度蒸馏</button>
+      <div class="ws-dock-group-label">拉片拆解</div>
+      <button class="step-btn active" data-step="1" onclick="switchStep(1)" title="1. 导入素材">
+        <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+        <span class="ws-dock-label">1. 导入素材</span>
+      </button>
+      <button class="step-btn" data-step="2" onclick="switchStep(2)" title="2. 协作打包">
+        <svg viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
+        <span class="ws-dock-label">2. 协作打包</span>
+      </button>
+      <button class="step-btn" data-step="3" onclick="switchStep(3)" title="3. 分镜报告">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="9" y1="21" x2="9" y2="9"></line></svg>
+        <span class="ws-dock-label">3. 分镜报告</span>
+      </button>
+      <button class="step-btn" data-step="4" onclick="switchStep(4)" title="4. 深度蒸馏">
+        <svg viewBox="0 0 24 24"><path d="M12 2l2.4 7.2L22 12l-7.6 2.8L12 22l-2.4-7.2L2 12l7.6-2.8z"></path></svg>
+        <span class="ws-dock-label">4. 深度蒸馏</span>
+      </button>
+
       <span class="nav-divider" aria-hidden="true"></span>
-      <button class="step-btn" data-step="5" onclick="switchStep(5)">脚本创作</button>
-      <button class="step-btn" data-step="6" onclick="switchStep(6)">剧情工坊</button>
-      <button class="step-btn" data-step="7" onclick="switchStep(7)">代码视频</button>
+      <div class="ws-dock-group-label">AI 创作工坊</div>
+      <button class="step-btn" data-step="5" onclick="switchStep(5)" title="脚本创作">
+        <svg viewBox="0 0 24 24"><path d="M12 20h9"></path><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>
+        <span class="ws-dock-label">脚本创作</span>
+      </button>
+      <button class="step-btn" data-step="6" onclick="switchStep(6)" title="剧情工坊">
+        <svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"></rect><line x1="2" y1="9" x2="22" y2="9"></line><line x1="7" y1="4" x2="10" y2="9"></line><line x1="14" y1="4" x2="17" y2="9"></line></svg>
+        <span class="ws-dock-label">剧情工坊</span>
+      </button>
+      <button class="step-btn" data-step="7" onclick="switchStep(7)" title="代码视频">
+        <svg viewBox="0 0 24 24"><polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2"></rect></svg>
+        <span class="ws-dock-label">代码视频</span>
+      </button>
     </nav>
 
     <div class="topbar-actions">
       <span id="userQuotaBadge" class="mono"
-        style="display:none; font-size:12px; padding:4px 10px; border-radius:999px; border:1px solid var(--border); color:var(--accent);"
+        style="display:none; font-size:11.5px; padding:4px 8px; border-radius:8px; border:1px solid var(--border); color:var(--accent); text-align:center;"
         title="当前体验码剩余额度"></span>
-      <a class="icon-btn" href="/guide" title="帮助手册" aria-label="帮助手册">
-        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="M9.5 9.5a2.5 2.5 0 0 1 4.8.8c0 1.7-2.3 2.1-2.3 3.4"></path><line x1="12" y1="17.2" x2="12.01" y2="17.2"></line></svg>
-      </a>
-      <button class="icon-btn" onclick="openSettingsModal()" title="设置" aria-label="设置">
-        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+      <button class="ghost-btn ws-dock-history-btn" onclick="openDrawer()" title="历史记录">
+        <svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15.5 14"></polyline></svg>
+        <span class="ws-dock-label">历史记录</span>
       </button>
-      <button class="icon-btn" id="themeToggle" onclick="toggleTheme()" title="切换主题" aria-label="切换主题">
-        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>
-      </button>
-      <button class="ghost-btn" onclick="openDrawer()" style="display:inline-flex; align-items:center; gap:6px;">
-        <svg viewBox="0 0 24 24" width="14" height="14" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15.5 14"></polyline></svg>
-        <span>历史记录</span>
-      </button>
+      <div class="ws-dock-icon-row">
+        <a class="icon-btn" href="/guide" title="帮助手册" aria-label="帮助手册">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"></circle><path d="M9.5 9.5a2.5 2.5 0 0 1 4.8.8c0 1.7-2.3 2.1-2.3 3.4"></path><line x1="12" y1="17.2" x2="12.01" y2="17.2"></line></svg>
+        </a>
+        <button class="icon-btn" onclick="openSettingsModal()" title="设置" aria-label="设置">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+        </button>
+        <button class="icon-btn" id="themeToggle" onclick="toggleTheme()" title="切换主题" aria-label="切换主题">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>
+        </button>
+      </div>
     </div>
   </header>
 
@@ -3146,27 +3937,31 @@
     </section>
     <!-- STEP 7: CODE VIDEO STUDIO -->
     <section class="view" id="view-7">
-      <div class="cv-shell" style="display:flex;flex-direction:column;gap:14px;">
-        <!-- 顶部工具条 -->
-        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:12px 16px;border-radius:12px;border:1px solid var(--border);background:var(--surface);">
-          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-            <strong style="font-size:15px;">代码视频工坊</strong>
-            <select id="cvProjectSelect" onchange="cvSelectProject(this.value)" style="min-width:220px;padding:6px 10px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:13px;">
+      <div class="cv-shell">
+        <!-- 顶部工具条：项目区 / 创作流水线 / 引擎与导出 -->
+        <div class="cv-toolbar">
+          <div class="cv-tb-group">
+            <strong class="cv-tb-title">代码视频工坊</strong>
+            <select id="cvProjectSelect" class="cv-project-select" onchange="cvSelectProject(this.value)">
               <option value="">请选择或新建项目...</option>
             </select>
-            <button type="button" class="primary-btn" style="padding:6px 12px;font-size:12.5px;" onclick="cvOpenCopyModal()">+ 导入文案</button>
-            <button type="button" class="ghost-btn" data-cv-busy-lock="1" style="padding:6px 12px;font-size:12.5px;" onclick="cvRunTts()">合成配音 TTS</button>
-            <button type="button" class="ghost-btn" data-cv-busy-lock="1" style="padding:6px 12px;font-size:12.5px;" onclick="cvGenerateCode('api')">AI 生成代码</button>
-            <button type="button" class="ghost-btn" style="padding:6px 12px;font-size:12.5px;" onclick="cvGenerateCode('export_prompt')">导出零API Prompt</button>
+            <button type="button" class="primary-btn cv-tb-btn" onclick="cvOpenCopyModal()">+ 导入文案</button>
           </div>
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <span id="cvEnvBadge" class="mono" style="font-size:12px;padding:4px 10px;border-radius:999px;border:1px solid var(--border);color:var(--ink-muted);">检测引擎中...</span>
-            <button type="button" class="ghost-btn" style="padding:6px 12px;font-size:12.5px;" onclick="cvOpenGuideModal()">? 操作手册</button>
-            <label title="开启 BB-Video 官方宣传片同款 6 倍快门运动模糊（--blur 6），画面更丝滑，渲染耗时略增" style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--ink-muted);cursor:pointer;padding:4px 8px;border-radius:8px;border:1px solid var(--border);background:var(--bg);">
+
+          <div class="cv-tb-pipeline" aria-label="创作流水线">
+            <button type="button" class="ghost-btn cv-tb-btn" data-cv-busy-lock="1" onclick="cvRunTts()">1. 合成配音 TTS</button>
+            <button type="button" class="ghost-btn cv-tb-btn" data-cv-busy-lock="1" onclick="cvGenerateCode('api')">2. AI 生成代码</button>
+            <button type="button" class="ghost-btn cv-tb-btn" onclick="cvGenerateCode('export_prompt')">零API Prompt</button>
+          </div>
+
+          <div class="cv-tb-group">
+            <span id="cvEnvBadge" class="mono cv-env-badge">检测引擎中...</span>
+            <label class="cv-blur-toggle" title="开启 BB-Video 官方宣传片同款 6 倍快门运动模糊（--blur 6），画面更丝滑，渲染耗时略增">
               <input id="cvMotionBlurToggle" type="checkbox" style="margin:0;" />
               <span>运动模糊 6x</span>
             </label>
-            <button type="button" class="primary-btn" data-cv-busy-lock="1" style="padding:6px 12px;font-size:12.5px;" onclick="cvRenderVideo(false)">导出 MP4</button>
+            <button type="button" class="ghost-btn cv-tb-btn" onclick="cvOpenGuideModal()" title="查看快速操作手册">? 手册</button>
+            <button type="button" class="primary-btn cv-tb-btn" data-cv-busy-lock="1" onclick="cvRenderVideo(false)">导出 MP4</button>
           </div>
         </div>
 
@@ -3191,55 +3986,81 @@
           <pre id="cvProgressLogBox" style="display:none;margin:0;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--ink-muted);font-size:11px;line-height:1.5;max-height:130px;overflow-y:auto;white-space:pre-wrap;word-break:break-word;"></pre>
         </div>
 
-        <!-- 三栏主体 -->
-        <div style="display:grid;grid-template-columns:290px 1fr 340px;gap:14px;align-items:start;">
-          <!-- 左栏：全量风格 + 基础图片素材库 + 镜头锚点 -->
-          <div style="border:1px solid var(--border);border-radius:12px;background:var(--surface);padding:12px;display:flex;flex-direction:column;gap:10px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--ink-muted);font-weight:600;">
-              <span>全部视觉风格（Git 全量）</span>
-              <span id="cvStyleCount">0 套</span>
+        <!-- 三栏自适应工作台主体 -->
+        <div class="cv-workbench">
+          <!-- 左栏：镜头锚点 / 49套风格 / 图片素材库（分段切换，独立滚动不互挤） -->
+          <div class="cv-panel cv-panel-left">
+            <div class="cv-seg-tabs" role="tablist" aria-label="左侧素材与镜头导航">
+              <button type="button" class="ghost-btn cv-seg-btn cv-ltab active" data-ltab="shots" onclick="cvSwitchLeftTab('shots')">
+                <span>镜头</span><span id="cvShotCount" class="cv-seg-count">0</span>
+              </button>
+              <button type="button" class="ghost-btn cv-seg-btn cv-ltab" data-ltab="styles" onclick="cvSwitchLeftTab('styles')">
+                <span>风格</span><span id="cvStyleCount" class="cv-seg-count">0</span>
+              </button>
+              <button type="button" class="ghost-btn cv-seg-btn cv-ltab" data-ltab="assets" onclick="cvSwitchLeftTab('assets')">
+                <span>素材</span><span id="cvAssetCount" class="cv-seg-count">0</span>
+              </button>
             </div>
-            <input id="cvStyleSearch" type="text" placeholder="搜索风格：水墨 / 剪报 / 像素 / blueprint..." oninput="cvRenderStyles()" style="width:100%;padding:6px 9px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:12px;" />
-            <div id="cvStyleGrid" style="display:grid;grid-template-columns:1fr 1fr;gap:6px;max-height:150px;overflow-y:auto;"></div>
 
-            <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--ink-muted);font-weight:600;margin-top:4px;">
-              <span>基础图片素材库（点图绑定当前镜）</span>
-              <label style="color:var(--accent);cursor:pointer;">
-                + 上传图片
-                <input id="cvAssetUpload" type="file" accept="image/*" multiple style="display:none;" onchange="cvUploadAssets(this)" />
-              </label>
+            <!-- 常驻当前风格快捷提示条（点击直达风格库） -->
+            <div class="cv-active-style-bar" onclick="cvSwitchLeftTab('styles')" title="点击切换全部 49 套视觉风格">
+              <span style="color:var(--ink-muted);white-space:nowrap;">当前风格</span>
+              <strong id="cvActiveStyleLabel" style="color:var(--ink);flex:1;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">未选择</strong>
+              <span style="color:var(--accent);font-size:11px;white-space:nowrap;">切换 ›</span>
             </div>
-            <div id="cvAssetGrid" style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;"></div>
 
-            <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--ink-muted);font-weight:600;margin-top:4px;gap:6px;">
-              <span>镜头与台词锚点（@shot）</span>
-              <div style="display:flex;align-items:center;gap:6px;">
-                <button type="button" class="ghost-btn" style="padding:1px 6px;font-size:11px;" onclick="cvSelectAllShots()" title="勾选全部镜头用于多镜对话修改">全选</button>
-                <button type="button" class="ghost-btn" style="padding:1px 6px;font-size:11px;" onclick="cvClearCheckedShots()" title="清空勾选（切回全片全局模式）">清空</button>
-                <span id="cvShotCount">0 镜</span>
+            <!-- 左栏面板 1：镜头与台词锚点（默认高频激活） -->
+            <div id="cvLeftShotsPane" class="cv-left-pane active">
+              <div class="cv-pane-header">
+                <span>镜头与台词锚点（@shot）</span>
+                <div style="display:flex;align-items:center;gap:5px;">
+                  <button type="button" class="ghost-btn" style="padding:2px 7px;font-size:11px;" onclick="cvSelectAllShots()" title="勾选全部镜头用于多镜对话修改">全选</button>
+                  <button type="button" class="ghost-btn" style="padding:2px 7px;font-size:11px;" onclick="cvClearCheckedShots()" title="清空勾选（切回全片全局模式）">清空</button>
+                </div>
               </div>
+              <div id="cvShotList" class="cv-scroll-list"></div>
             </div>
-            <div id="cvShotList" style="display:flex;flex-direction:column;gap:6px;max-height:300px;overflow-y:auto;"></div>
+
+            <!-- 左栏面板 2：全量视觉风格 -->
+            <div id="cvLeftStylesPane" class="cv-left-pane">
+              <div class="cv-pane-header">
+                <span>全部视觉风格（Git 全量）</span>
+              </div>
+              <input id="cvStyleSearch" type="text" placeholder="搜索风格：水墨 / 剪报 / 像素 / blueprint..." oninput="cvRenderStyles()" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:12px;flex-shrink:0;" />
+              <div id="cvStyleGrid" class="cv-scroll-list"></div>
+            </div>
+
+            <!-- 左栏面板 3：基础图片素材库 -->
+            <div id="cvLeftAssetsPane" class="cv-left-pane">
+              <div class="cv-pane-header">
+                <span>基础图片（点图绑定当前镜）</span>
+                <label style="color:var(--accent);cursor:pointer;font-weight:600;">
+                  + 上传图片
+                  <input id="cvAssetUpload" type="file" accept="image/*" multiple style="display:none;" onchange="cvUploadAssets(this)" />
+                </label>
+              </div>
+              <div id="cvAssetGrid" class="cv-scroll-list"></div>
+            </div>
           </div>
 
-          <!-- 中栏：实时 iframe 预览舞台 -->
-          <div style="border:1px solid var(--border);border-radius:12px;background:var(--surface);padding:12px;display:flex;flex-direction:column;gap:10px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-              <div style="display:inline-flex;gap:4px;padding:3px;border-radius:8px;border:1px solid var(--border);background:var(--bg);">
-                <button type="button" class="ghost-btn cv-ratio-btn" data-ratio="16:9" onclick="cvSetAspect('16:9')" style="padding:4px 10px;font-size:12px;">16:9 横屏</button>
-                <button type="button" class="ghost-btn cv-ratio-btn" data-ratio="9:16" onclick="cvSetAspect('9:16')" style="padding:4px 10px;font-size:12px;">9:16 竖屏</button>
-                <button type="button" class="ghost-btn cv-ratio-btn" data-ratio="1:1" onclick="cvSetAspect('1:1')" style="padding:4px 10px;font-size:12px;">1:1 方形</button>
+          <!-- 中栏：实时 iframe 预览舞台（C 位视觉重心） -->
+          <div class="cv-panel cv-panel-stage">
+            <div class="cv-stage-topbar">
+              <div class="cv-seg-tabs" role="group" aria-label="画幅比例切换">
+                <button type="button" class="ghost-btn cv-seg-btn cv-ratio-btn active" data-ratio="16:9" onclick="cvSetAspect('16:9')">16:9 横屏</button>
+                <button type="button" class="ghost-btn cv-seg-btn cv-ratio-btn" data-ratio="9:16" onclick="cvSetAspect('9:16')">9:16 竖屏</button>
+                <button type="button" class="ghost-btn cv-seg-btn cv-ratio-btn" data-ratio="1:1" onclick="cvSetAspect('1:1')">1:1 方形</button>
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                <button type="button" class="ghost-btn" style="padding:4px 10px;font-size:12px;" onclick="cvRefreshPreview()">刷新画布</button>
-                <button type="button" class="ghost-btn" style="padding:4px 10px;font-size:12px;" onclick="cvRenderSegmentPreview()">试看本段</button>
-                <button type="button" class="ghost-btn" style="padding:4px 10px;font-size:12px;" onclick="cvRunCheck()">运行 --check</button>
-                <button type="button" class="ghost-btn" style="padding:4px 10px;font-size:12px;" onclick="cvOpenSourceModal()">📝 源码</button>
+                <button type="button" class="ghost-btn" style="padding:5px 10px;font-size:12px;" onclick="cvRefreshPreview()">刷新画布</button>
+                <button type="button" class="ghost-btn" style="padding:5px 10px;font-size:12px;" onclick="cvRenderSegmentPreview()">试看本段</button>
+                <button type="button" class="ghost-btn" style="padding:5px 10px;font-size:12px;" onclick="cvRunCheck()">运行 --check</button>
+                <button type="button" class="ghost-btn" style="padding:5px 10px;font-size:12px;" onclick="cvOpenSourceModal()">📝 源码</button>
               </div>
             </div>
 
             <!-- 预览区自动抓错横幅（同源 iframe 捕获 JS 运行时异常） -->
-            <div id="cvRuntimeErrorBanner" style="display:none;flex-direction:column;gap:8px;padding:10px 12px;border-radius:8px;border:1px solid var(--danger);background:rgba(229,83,75,0.10);font-size:12px;">
+            <div id="cvRuntimeErrorBanner" style="display:none;flex-direction:column;gap:8px;padding:10px 12px;border-radius:8px;border:1px solid var(--danger);background:rgba(229,83,75,0.10);font-size:12px;flex-shrink:0;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
                 <strong style="color:var(--danger);">⚠ 预览画布检测到运行时报错</strong>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -3251,56 +4072,59 @@
               <pre id="cvRuntimeErrorText" class="mono" style="margin:0;white-space:pre-wrap;word-break:break-word;color:var(--ink);font-size:11.5px;max-height:110px;overflow-y:auto;"></pre>
             </div>
 
-            <div style="display:flex;align-items:center;justify-content:center;background:var(--bg);border:1px solid var(--border);border-radius:10px;min-height:420px;padding:12px;overflow:hidden;">
-              <iframe id="cvPreviewIframe" title="代码视频实时预览" style="width:100%;aspect-ratio:16/9;border:none;border-radius:8px;background:#0a0a0c;"></iframe>
+            <div class="cv-stage-viewport">
+              <iframe id="cvPreviewIframe" class="cv-aspect-16-9" title="代码视频实时预览"></iframe>
             </div>
-            <div id="cvStatusLine" style="font-size:12px;color:var(--ink-muted);">请先在左上角「+ 导入文案」或选择已有项目开始创作。</div>
-            <!-- 自动检查拦截渲染时的快捷处理条 -->
-            <div id="cvRenderForceBar" style="display:none;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:9px 12px;border-radius:8px;border:1px solid #d29922;background:rgba(210,153,34,0.12);font-size:12px;">
-              <span style="color:var(--ink);">⚠ 渲染因自动检查（--check）未通过而停止：可让 AI 一键修复全部错误，或忽略检查强制导出。</span>
-              <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                <button type="button" class="primary-btn" style="padding:4px 10px;font-size:12px;" onclick="cvFixRuntimeError('check')">✨ 一键 AI 修复质检错误</button>
-                <button type="button" class="ghost-btn" style="padding:4px 10px;font-size:12px;" onclick="cvRenderVideo(false, true)">强制导出 (--force)</button>
+
+            <div class="cv-stage-footer">
+              <div id="cvStatusLine" style="font-size:12px;color:var(--ink-muted);">请先在左上角「+ 导入文案」或选择已有项目开始创作。</div>
+              <!-- 自动检查拦截渲染时的快捷处理条 -->
+              <div id="cvRenderForceBar" style="display:none;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:9px 12px;border-radius:8px;border:1px solid #d29922;background:rgba(210,153,34,0.12);font-size:12px;">
+                <span style="color:var(--ink);">⚠ 渲染因自动检查（--check）未通过而停止：可让 AI 一键修复全部错误，或忽略检查强制导出。</span>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                  <button type="button" class="primary-btn" style="padding:4px 10px;font-size:12px;" onclick="cvFixRuntimeError('check')">✨ 一键 AI 修复质检错误</button>
+                  <button type="button" class="ghost-btn" style="padding:4px 10px;font-size:12px;" onclick="cvRenderVideo(false, true)">强制导出 (--force)</button>
+                </div>
               </div>
+              <div id="cvOutputsBar" style="display:none;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 12px;border-radius:8px;border:1px solid var(--ok);background:rgba(87,171,90,0.10);font-size:12.5px;"></div>
             </div>
-            <div id="cvOutputsBar" style="display:none;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 12px;border-radius:8px;border:1px solid var(--ok);background:rgba(87,171,90,0.10);font-size:12.5px;"></div>
           </div>
 
           <!-- 右栏：AI 对话改片 / 单镜微创 / Lint 质检 / 版本回滚 -->
-          <div style="border:1px solid var(--border);border-radius:12px;background:var(--surface);padding:12px;display:flex;flex-direction:column;gap:10px;">
-            <div style="display:flex;gap:4px;border-bottom:1px solid var(--border);padding-bottom:8px;">
-              <button type="button" class="ghost-btn cv-rtab active" data-rtab="chat" onclick="cvSwitchRightTab('chat')" style="flex:1;padding:6px 4px;font-size:11.5px;">✨ AI 对话改片</button>
-              <button type="button" class="ghost-btn cv-rtab" data-rtab="patch" onclick="cvSwitchRightTab('patch')" style="flex:1;padding:6px 4px;font-size:11.5px;">单镜微创</button>
-              <button type="button" class="ghost-btn cv-rtab" data-rtab="lint" onclick="cvSwitchRightTab('lint')" style="flex:1;padding:6px 4px;font-size:11.5px;">质检 Lint</button>
-              <button type="button" class="ghost-btn cv-rtab" data-rtab="snaps" onclick="cvSwitchRightTab('snaps')" style="flex:1;padding:6px 4px;font-size:11.5px;">版本回滚</button>
+          <div class="cv-panel cv-panel-right">
+            <div class="cv-seg-tabs" role="tablist" aria-label="右侧 AI 编辑与工具导航">
+              <button type="button" class="ghost-btn cv-seg-btn cv-rtab active" data-rtab="chat" onclick="cvSwitchRightTab('chat')">✨ 对话改片</button>
+              <button type="button" class="ghost-btn cv-seg-btn cv-rtab" data-rtab="patch" onclick="cvSwitchRightTab('patch')">单镜微创</button>
+              <button type="button" class="ghost-btn cv-seg-btn cv-rtab" data-rtab="lint" onclick="cvSwitchRightTab('lint')">质检</button>
+              <button type="button" class="ghost-btn cv-seg-btn cv-rtab" data-rtab="snaps" onclick="cvSwitchRightTab('snaps')">回滚</button>
             </div>
             <!-- 多镜头 / 全局 AI 对话修改面板 -->
-            <div id="cvRightChatPane" style="display:flex;flex-direction:column;gap:8px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:7px 9px;border-radius:8px;border:1px solid var(--accent);background:rgba(200,169,126,0.08);font-size:11.5px;">
-                <span id="cvChatScopeBanner" style="color:var(--ink);font-weight:600;">🌐 修改范围：全片全局</span>
-                <button type="button" class="ghost-btn" style="padding:2px 7px;font-size:11px;" onclick="cvChatEditClear()" title="清空多轮对话记录">清空</button>
+            <div id="cvRightChatPane">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;padding:7px 9px;border-radius:8px;border:1px solid var(--accent);background:rgba(200,169,126,0.08);font-size:11.5px;flex-shrink:0;">
+                <span id="cvChatScopeBanner" style="color:var(--ink);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">🌐 修改范围：全片全局</span>
+                <button type="button" class="ghost-btn" style="padding:2px 7px;font-size:11px;flex-shrink:0;" onclick="cvChatEditClear()" title="清空多轮对话记录">清空</button>
               </div>
-              <div style="display:flex;gap:5px;flex-wrap:wrap;">
+              <div style="display:flex;gap:5px;flex-wrap:wrap;flex-shrink:0;">
                 <button type="button" class="ghost-btn" style="padding:3px 7px;font-size:11px;" onclick="cvChatEditQuickPrompt('全片人物都缩小一点（size 调到 0.62~0.68），并与文字/旁白框左右或上下错开，确保任何文字不遮挡人物头部')">👤 人物缩小防遮挡</button>
                 <button type="button" class="ghost-btn" style="padding:3px 7px;font-size:11px;" onclick="cvChatEditQuickPrompt('把漫画画面里的长旁白框精简为 2~6 字关键金句，避免和底部字幕重复，留出更多漫画留白')">✂️ 旁白精简为金句</button>
                 <button type="button" class="ghost-btn" style="padding:3px 7px;font-size:11px;" onclick="cvChatEditQuickPrompt('整体色调更温暖治愈，高潮镜增加卡点留白与冲击感')">🎨 暖调+卡点留白</button>
               </div>
-              <div id="cvChatEditMessages" style="height:230px;overflow-y:auto;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg);display:flex;flex-direction:column;gap:8px;font-size:12px;line-height:1.55;">
+              <div id="cvChatEditMessages">
                 <div style="color:var(--ink-muted);font-size:11.5px;">💬 直接说出你的全局或多镜头修改需求（左侧勾选镜头可限定范围，不勾选默认改全片）。每次修改都会自动保存快照，随时可一键回滚。</div>
               </div>
-              <textarea id="cvChatEditInput" rows="3" onkeydown="cvChatEditKeydown(event)" placeholder="例如：把所有镜头的人物都调小，旁白框放右上角不要挡住人物头部…（Ctrl/Cmd + Enter 发送）" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:12.5px;"></textarea>
-              <button type="button" class="primary-btn" style="width:100%;padding:8px;font-size:13px;" onclick="cvSendChatEdit()">✨ 发送 AI 对话修改</button>
+              <textarea id="cvChatEditInput" rows="3" onkeydown="cvChatEditKeydown(event)" placeholder="例如：把所有镜头的人物都调小，旁白框放右上角不要挡住人物头部…（Ctrl/Cmd + Enter 发送）" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:12.5px;resize:none;flex-shrink:0;"></textarea>
+              <button type="button" class="primary-btn" style="width:100%;padding:8px;font-size:13px;flex-shrink:0;" onclick="cvSendChatEdit()">✨ 发送 AI 对话修改</button>
             </div>
             <div id="cvRightPatchPane" style="display:none;">
               <div id="cvLockedShotBanner" style="padding:8px 10px;border-radius:8px;border:1px solid var(--accent);font-size:12px;margin-bottom:8px;">请点击左侧任意镜头以锁定修复片段</div>
               <label style="display:block;font-size:12px;font-weight:600;margin-bottom:4px;">本段台词（修改自动增量重跑 TTS）</label>
               <textarea id="cvPatchDialogue" rows="3" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:12.5px;"></textarea>
               <label style="display:block;font-size:12px;font-weight:600;margin:8px 0 4px;">对 AI 说你想怎么改这一段</label>
-              <textarea id="cvPatchInstruction" rows="3" placeholder="例如：把案例 A 换成案例 B；改为左右对比卡片并加推镜" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:12.5px;"></textarea>
+              <textarea id="cvPatchInstruction" rows="4" placeholder="例如：把案例 A 换成案例 B；改为左右对比卡片并加推镜" style="width:100%;padding:8px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:12.5px;"></textarea>
               <button type="button" class="primary-btn" style="width:100%;margin-top:8px;padding:8px;font-size:13px;" onclick="cvApplySegmentPatch()">⚡ 执行单镜 AI 微创修复</button>
             </div>
-            <div id="cvRightLintPane" style="display:none;max-height:420px;overflow-y:auto;"></div>
-            <div id="cvRightSnapsPane" style="display:none;max-height:420px;overflow-y:auto;"></div>
+            <div id="cvRightLintPane" style="display:none;"></div>
+            <div id="cvRightSnapsPane" style="display:none;"></div>
           </div>
         </div>
       </div>

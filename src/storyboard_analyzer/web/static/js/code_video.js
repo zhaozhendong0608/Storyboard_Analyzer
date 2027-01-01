@@ -409,8 +409,16 @@
         )
       : state.styles;
 
-    if (countEl) countEl.textContent = `${list.length} / ${state.styles.length} 套`;
+    if (countEl) countEl.textContent = `${list.length}`;
     const activeStyle = state.currentProject?.style_id || "whiteboard";
+    // 同步左栏顶部常驻「当前风格」提示条
+    const activeStyleObj = (state.styles || []).find((s) => s.id === activeStyle);
+    const activeLabelEl = document.getElementById("cvActiveStyleLabel");
+    if (activeLabelEl) {
+      activeLabelEl.textContent = activeStyleObj
+        ? `${activeStyleObj.name_zh} (${activeStyleObj.id})`
+        : activeStyle;
+    }
     grid.innerHTML = list
       .map((s) => {
         const active = s.id === activeStyle;
@@ -478,6 +486,8 @@
 
   function cvRenderAssets() {
     const grid = document.getElementById("cvAssetGrid");
+    const cntEl = document.getElementById("cvAssetCount");
+    if (cntEl) cntEl.textContent = `${(state.assets || []).length}`;
     if (!grid) return;
     if (!state.assets.length) {
       grid.innerHTML = `<div style="grid-column:1/-1;font-size:11.5px;color:var(--ink-muted);padding:6px 0;">暂无基础图片，点击右上角「+ 上传图片」导入。</div>`;
@@ -504,7 +514,7 @@
   function cvRenderShots() {
     const list = document.getElementById("cvShotList");
     const cnt = document.getElementById("cvShotCount");
-    if (cnt) cnt.textContent = `${state.shots.length} 镜`;
+    if (cnt) cnt.textContent = `${state.shots.length}`;
     if (!list) return;
     const checkedSet = new Set(state.selectedShotIds || []);
     list.innerHTML = state.shots
@@ -595,18 +605,40 @@
     state.aspect = ratio;
     const iframe = document.getElementById("cvPreviewIframe");
     if (iframe) {
+      // 清除历史内联尺寸，交由响应式 CSS 类按舞台视口自动最大化适配
+      iframe.style.width = "";
+      iframe.style.height = "";
+      iframe.style.aspectRatio = "";
+      iframe.classList.remove("cv-aspect-16-9", "cv-aspect-9-16", "cv-aspect-1-1");
       if (ratio === "9:16") {
-        iframe.style.width = "260px";
-        iframe.style.aspectRatio = "9 / 16";
+        iframe.classList.add("cv-aspect-9-16");
       } else if (ratio === "1:1") {
-        iframe.style.width = "400px";
-        iframe.style.aspectRatio = "1 / 1";
+        iframe.classList.add("cv-aspect-1-1");
       } else {
-        iframe.style.width = "100%";
-        iframe.style.aspectRatio = "16 / 9";
+        iframe.classList.add("cv-aspect-16-9");
       }
     }
+    // 同步画幅分段按钮激活态
+    document.querySelectorAll(".cv-ratio-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.ratio === ratio);
+    });
     cvRefreshPreview();
+  }
+
+  // 切换左栏「镜头 / 风格 / 素材」分段面板
+  function cvSwitchLeftTab(tab) {
+    const map = {
+      shots: "cvLeftShotsPane",
+      styles: "cvLeftStylesPane",
+      assets: "cvLeftAssetsPane",
+    };
+    Object.entries(map).forEach(([key, id]) => {
+      const el = document.getElementById(id);
+      if (el) el.classList.toggle("active", key === tab);
+    });
+    document.querySelectorAll(".cv-ltab").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.ltab === tab);
+    });
   }
 
   function cvRefreshPreview() {
@@ -1299,12 +1331,18 @@
   }
 
   function cvSwitchRightTab(tab) {
-    document.getElementById("cvRightPatchPane").style.display = tab === "patch" ? "block" : "none";
     const chatPane = document.getElementById("cvRightChatPane");
+    const patchPane = document.getElementById("cvRightPatchPane");
+    const lintPane = document.getElementById("cvRightLintPane");
+    const snapsPane = document.getElementById("cvRightSnapsPane");
     if (chatPane) chatPane.style.display = tab === "chat" ? "flex" : "none";
-    document.getElementById("cvRightPatchPane").style.display = tab === "patch" ? "block" : "none";
-    document.getElementById("cvRightLintPane").style.display = tab === "lint" ? "block" : "none";
-    document.getElementById("cvRightSnapsPane").style.display = tab === "snaps" ? "block" : "none";
+    if (patchPane) patchPane.style.display = tab === "patch" ? "block" : "none";
+    if (lintPane) lintPane.style.display = tab === "lint" ? "block" : "none";
+    if (snapsPane) snapsPane.style.display = tab === "snaps" ? "block" : "none";
+    // 同步右栏分段按钮激活态
+    document.querySelectorAll(".cv-rtab").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.rtab === tab);
+    });
   }
 
   function cvChatEditQuickPrompt(text) {
@@ -1814,6 +1852,7 @@
     cvToggleAssetBind,
     cvRunTts,
     cvGenerateCode,
+    cvSwitchLeftTab,
     cvSwitchRightTab,
     cvApplySegmentPatch,
     cvRunCheck,
@@ -1836,6 +1875,9 @@
     if (btn) cvInit();
   });
   if (window.location.hash === "#step-7") {
-    window.addEventListener("DOMContentLoaded", cvInit);
+    window.addEventListener("DOMContentLoaded", () => {
+      document.body.classList.add("cv-studio-active");
+      cvInit();
+    });
   }
 })();

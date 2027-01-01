@@ -1161,7 +1161,7 @@ def chat_edit_video_stream(project_id: str, req: ChatEditRequest) -> StreamingRe
         buf = ""
         last_emit = 0
         try:
-            for kind, text in _stream_configured_llm(sys_p, usr_p, temperature=0.25, max_tokens=10240):
+            for kind, text in _stream_configured_llm(sys_p, usr_p, temperature=0.25, max_tokens=16384):
                 if kind == "delta":
                     buf += text
                     if len(buf) - last_emit >= 280:
@@ -1591,7 +1591,7 @@ def generate_initial_code_stream(project_id: str, req: GenerateCodeRequest) -> S
         last_shot_count = 0
         pct = 8
         try:
-            for item in _stream_configured_llm(sys_p, usr_p, temperature=0.2, max_tokens=8192):
+            for item in _stream_configured_llm(sys_p, usr_p, temperature=0.2, max_tokens=16384):
                 if isinstance(item, tuple) and len(item) == 2:
                     kind, text = item
                 else:
@@ -1618,6 +1618,27 @@ def generate_initial_code_stream(project_id: str, req: GenerateCodeRequest) -> S
                         yield _sse_pack("progress", {"percent": pct, "stage": stage})
                 elif kind == "done":
                     buf = text
+
+            # 若长视频代码被模型输出上限截断（有开头无 </html>），自动发起 1 次无缝接力续写
+            if ("<!doctype html" in buf.lower() or "<html" in buf.lower()) and "</html>" not in buf.lower():
+                yield _sse_pack("progress", {"percent": 91, "stage": "检测到长代码输出截断，正在自动接力续写剩余部分..."})
+                tail_ctx = buf[-1500:]
+                cont_usr = (
+                    "你刚才生成的 HTML 代码在以下位置被截断了，请**紧接着最后一个字符无缝继续输出剩余代码**，"
+                    "补全剩余镜头与闭合标签直到 `</html>` 为止。严禁重复前面已写的代码，不要输出额外解释：\n\n"
+                    f"```html\n{tail_ctx}\n```"
+                )
+                cont_buf = ""
+                for item in _stream_configured_llm(sys_p, cont_usr, temperature=0.15, max_tokens=8192):
+                    kind, text = item if (isinstance(item, tuple) and len(item) == 2) else ("delta", str(item))
+                    if kind == "delta":
+                        cont_buf += text
+                    elif kind == "done":
+                        cont_buf = text
+                # 清理续写可能自带的 ```html 代码块围栏
+                cont_clean = re.sub(r"^```(?:html)?\s*", "", cont_buf.strip(), flags=re.IGNORECASE)
+                cont_clean = re.sub(r"\s*```$", "", cont_clean)
+                buf = buf.rstrip() + "\n" + cont_clean
 
             yield _sse_pack("progress", {"percent": 94, "stage": "正在校验 HTML、补齐风格依赖与保存快照..."})
             html = ensure_style_head_tags(
@@ -1747,7 +1768,7 @@ def fix_runtime_errors_stream(project_id: str, req: GlobalFixRequest) -> Streami
 
                 buf = ""
                 last_emit = 0
-                for kind, text in _stream_configured_llm(sys_p, usr_p, temperature=0.2, max_tokens=8192):
+                for kind, text in _stream_configured_llm(sys_p, usr_p, temperature=0.2, max_tokens=16384):
                     if kind == "delta":
                         buf += text
                         if len(buf) - last_emit >= 320:

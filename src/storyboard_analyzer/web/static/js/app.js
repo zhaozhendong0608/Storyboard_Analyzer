@@ -119,6 +119,23 @@
 
     let lastActiveStep = 1;
 
+    // 切换左侧悬浮工作台导航栏的展开 / 收起状态，并持久化到本地存储
+    function toggleWorkspaceDock() {
+      const collapsed = document.body.classList.toggle("ws-dock-collapsed");
+      try {
+        localStorage.setItem("fm_ws_dock_collapsed", collapsed ? "1" : "0");
+      } catch (_) {}
+    }
+
+    // 启动时恢复左侧悬浮导航栏的折叠偏好
+    (function initWorkspaceDockState() {
+      try {
+        if (localStorage.getItem("fm_ws_dock_collapsed") === "1") {
+          document.body.classList.add("ws-dock-collapsed");
+        }
+      } catch (_) {}
+    })();
+
     // 切换主工作台步骤，并同步更新 URL Hash 以便刷新保持当前页面
     function switchStep(step, options = {}) {
       const stepNum = Number(step);
@@ -131,6 +148,8 @@
       document.querySelectorAll(".step-btn").forEach(b => b.classList.remove("active"));
       targetView.classList.add("active");
       targetBtn.classList.add("active");
+      // 进入「代码视频工坊」时启用宽屏自适应工作台布局，退出时恢复默认居中容器
+      document.body.classList.toggle("cv-studio-active", stepNum === 7);
 
       if (options.updateHash !== false) {
         const nextHash = `#step-${stepNum}`;
@@ -142,6 +161,7 @@
       if (stepNum === 4) { loadDistillReportList(); loadDistillHistory(); }
       if (stepNum === 5) initScriptStudioView();
       if (stepNum === 6 && typeof initDramaStudioView === "function") initDramaStudioView();
+      if (stepNum === 7 && typeof cvInit === "function") cvInit();
       if (!options.skipScroll) {
         window.scrollTo({ top: 0, behavior: "smooth" });
       }
@@ -155,7 +175,7 @@
         return;
       }
       const [baseHash, queryStr] = hash.split("?");
-      const m = baseHash.match(/^#step-([1-6])$/);
+      const m = baseHash.match(/^#step-([1-7])$/);
       if (m) {
         const stepNum = Number(m[1]);
         const params = new URLSearchParams(queryStr || "");

@@ -34,7 +34,7 @@ b,strong{font-weight:700}
 .mb{margin-bottom:18px}
 .fill{width:100%}
 svg{flex:none;vertical-align:middle}
-.frame{width:min(1160px,90%);margin:auto}
+.frame{width:min(1216px,calc(100% - 64px));margin:auto}
 header{border-bottom:1px solid var(--border);background:#faf9f6ed;backdrop-filter:blur(16px);position:sticky;top:0;z-index:20}
 .navline{min-height:73px;gap:18px}
 .logo{font-size:23px;letter-spacing:-1px;gap:9px;font-weight:820}
