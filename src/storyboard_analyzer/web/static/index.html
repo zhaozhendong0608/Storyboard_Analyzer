@@ -6,54 +6,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>FrameMind — 镜头语言与分镜拆解工作台</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  <link rel="stylesheet" href="/static/css/tokens.css" />
+  <link rel="stylesheet" href="/static/css/base.css" />
   <style>
-    :root,
-    [data-theme="dark"] {
-      --bg: #000000;
-      --surface: #111113;
-      --surface-hover: #19191c;
-      --border: #262629;
-      --border-strong: #3a3a40;
-      --ink: #f5f5f7;
-      --ink-muted: #86868b;
-      --ink-faint: #55555a;
-      --accent: #c8a97e;
-      --accent-ink: #0a0a0b;
-      --danger: #e5534b;
-      --ok: #57ab5a;
-      --overlay: rgba(0, 0, 0, 0.88);
-    }
-
-    [data-theme="light"] {
-      --bg: #ffffff;
-      --surface: #f7f7f8;
-      --surface-hover: #efeff1;
-      --border: #e5e5ea;
-      --border-strong: #c7c7cc;
-      --ink: #1d1d1f;
-      --ink-muted: #6e6e73;
-      --ink-faint: #aeaeb2;
-      --accent: #9a7b4f;
-      --accent-ink: #ffffff;
-      --danger: #d1242f;
-      --ok: #1a7f37;
-      --overlay: rgba(255, 255, 255, 0.92);
-    }
-
-    * {
-      box-sizing: border-box;
-    }
-
     html,
     body {
       margin: 0;
       padding: 0;
       background: var(--bg);
       color: var(--ink);
-      font-family: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Hiragino Sans GB", sans-serif;
+      font-family: var(--fm-font-sans);
       font-size: 15px;
       line-height: 1.6;
-      -webkit-font-smoothing: antialiased;
       transition: background-color 0.2s ease, color 0.2s ease;
     }
 
@@ -4699,6 +4663,8 @@
 
   <div class="toast" id="toast"></div>
 
+  <script src="/static/js/core/http.js"></script>
+  <script src="/static/js/api/code_video_api.js"></script>
   <script src="/static/js/auth_modal.js"></script>
   <script src="/static/js/app.js"></script>
   <script src="/static/js/distill.js"></script>

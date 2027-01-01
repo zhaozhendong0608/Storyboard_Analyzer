@@ -1,0 +1,62 @@
+/* ============================================================================
+ * FrameMind 全站公共设计变量（Design Tokens）
+ * 职责边界：
+ * - 全站唯一的颜色、字体、圆角、过渡与双主题变量来源；
+ * - 所有 HTML 页面均须优先引入本文件，再引入 base.css 与页面专属样式。
+ * ============================================================================ */
+
+:root {
+  /* 字体体系 */
+  --fm-font-sans: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --fm-font-serif: "Noto Serif SC", "Songti SC", "STSong", Georgia, serif;
+  --fm-font-mono: "SF Mono", "JetBrains Mono", ui-monospace, Menlo, monospace;
+
+  /* 圆角与动效 */
+  --fm-radius-xs: 5px;
+  --fm-radius-sm: 8px;
+  --fm-radius-md: 12px;
+  --fm-radius-lg: 16px;
+  --fm-transition: 0.2s ease;
+
+  /* 暖白品牌色系（首页 / 社区 / 极简工作台复用） */
+  --fm-brand-orange: #ed582e;
+  --fm-brand-orange-hover: #cf4320;
+  --fm-brand-pine: #21483e;
+  --fm-paper-bg: #faf9f6;
+  --fm-paper-border: #e5e4dc;
+}
+
+/* 工作台深色 OLED 主题（默认） */
+:root,
+[data-theme="dark"] {
+  --bg: #000000;
+  --surface: #111113;
+  --surface-hover: #19191c;
+  --border: #262629;
+  --border-strong: #3a3a40;
+  --ink: #f5f5f7;
+  --ink-muted: #86868b;
+  --ink-faint: #55555a;
+  --accent: #c8a97e;
+  --accent-ink: #0a0a0b;
+  --danger: #e5534b;
+  --ok: #57ab5a;
+  --overlay: rgba(0, 0, 0, 0.88);
+}
+
+/* 工作台浅色画廊主题 */
+[data-theme="light"] {
+  --bg: #ffffff;
+  --surface: #f7f7f8;
+  --surface-hover: #efeff1;
+  --border: #e5e5ea;
+  --border-strong: #c7c7cc;
+  --ink: #1d1d1f;
+  --ink-muted: #6e6e73;
+  --ink-faint: #aeaeb2;
+  --accent: #9a7b4f;
+  --accent-ink: #ffffff;
+  --danger: #d1242f;
+  --ok: #1a7f37;
+  --overlay: rgba(255, 255, 255, 0.92);
+}

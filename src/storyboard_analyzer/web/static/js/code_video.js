@@ -28,6 +28,9 @@
   };
 
   function _escapeHtml(str) {
+    if (window.FrameMindHttp && typeof window.FrameMindHttp.escapeHtml === "function") {
+      return window.FrameMindHttp.escapeHtml(str);
+    }
     return String(str || "")
       .replace(/&/g, "&amp;")
       .replace(/</g, "&lt;")

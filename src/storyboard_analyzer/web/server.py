@@ -67,46 +67,43 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 OUTPUT_ROOT = DEFAULT_OUTPUT_DIR.resolve()
 TEMP_ROOT = DEFAULT_TEMP_DIR.resolve()
 UPLOADS_DIR = TEMP_ROOT / "uploads"
+from ..core.settings import (
+    ENV_LLM_API_KEY_NAMES as _ENV_API_KEY_NAMES,
+    get_deploy_mode as _core_get_deploy_mode,
+    is_public_mode as _core_is_public_mode,
+    load_settings as _core_load_settings,
+    mask_api_key as _core_mask_api_key,
+    resolve_llm_api_key as _core_resolve_llm_api_key,
+    resolve_pexels_api_key as _core_resolve_pexels_api_key,
+    resolve_pixabay_api_key as _core_resolve_pixabay_api_key,
+    resolve_qwen_video_api_key as _core_resolve_qwen_video_api_key,
+    resolve_vision_api_key as _core_resolve_vision_api_key,
+    save_settings as _core_save_settings,
+)
+from ..core.tasks import TaskManager
+
 SETTINGS_FILE = Path("./.framemind_settings.json").resolve()
 
 
 def _load_settings() -> dict[str, Any]:
-    if SETTINGS_FILE.exists():
-        try:
-            return json.loads(SETTINGS_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            return {}
-    return {}
+    """薄转发至 core.settings.load_settings（保留 SETTINGS_FILE 可测试覆盖能力）。"""
+    return _core_load_settings(SETTINGS_FILE)
 
 
 def _save_settings(data: dict[str, Any]) -> None:
-    SETTINGS_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-
-
-_ENV_API_KEY_NAMES = ("FRAMEMIND_LLM_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY")
+    """薄转发至 core.settings.save_settings。"""
+    _core_save_settings(data, SETTINGS_FILE)
 
 
 def _resolve_llm_api_key(settings: dict[str, Any] | None = None) -> tuple[str, str]:
-    """Return (raw_api_key, source) where source is 'settings', 'env', or ''."""
+    """薄转发至 core.settings.resolve_llm_api_key。"""
     s = settings if settings is not None else _load_settings()
-    saved = str(s.get("llm_api_key", "") or "").strip()
-    if saved:
-        return saved, "settings"
-    for env_name in _ENV_API_KEY_NAMES:
-        val = os.environ.get(env_name, "").strip()
-        if val:
-            return val, "env"
-    return "", ""
+    return _core_resolve_llm_api_key(s)
 
 
 def _mask_api_key(key: str) -> str:
-    """Mask an API key for safe display, e.g. 'sk-****1234'."""
-    key = key.strip()
-    if not key:
-        return ""
-    if len(key) <= 8:
-        return "*" * len(key)
-    return f"{key[:3]}****{key[-4:]}"
+    """薄转发至 core.settings.mask_api_key。"""
+    return _core_mask_api_key(key)
 
 
 def _format_bytes(num_bytes: int) -> str:
@@ -166,22 +163,13 @@ _ACCESS_COOKIE_NAME = "framemind_access_token"
 
 
 def get_deploy_mode() -> str:
-    """获取当前部署模式：'public' 或 'local'。"""
-    explicit = os.environ.get("FRAMEMIND_DEPLOY_MODE", "").strip().lower()
-    if explicit in ("public", "local"):
-        return explicit
-    if (
-        os.environ.get("RENDER", "").strip()
-        or os.environ.get("FRAMEMIND_PUBLIC_MODE", "").strip().lower() in ("1", "true", "yes")
-        or os.environ.get("FRAMEMIND_ACCESS_ANSWER", "").strip()
-    ):
-        return "public"
-    return "local"
+    """获取当前部署模式（薄转发至 core.settings.get_deploy_mode）。"""
+    return _core_get_deploy_mode()
 
 
 def is_public_mode() -> bool:
-    """是否为公网部署模式。"""
-    return get_deploy_mode() == "public"
+    """是否为公网部署模式（薄转发至 core.settings.is_public_mode）。"""
+    return _core_is_public_mode()
 
 
 def _get_access_gate_config() -> tuple[str, str]:
@@ -282,12 +270,6 @@ def verify_access_answer(req: AccessVerifyRequest, request: Request) -> JSONResp
     return JSONResponse({"ok": True, "unlocked": True, "mode": "local"})
 
 # Persistent background task registry (backed by TEMP_ROOT / "tasks.json")
-_TASKS: dict[str, dict[str, Any]] = {}
-_TASK_CANCEL_EVENTS: dict[str, threading.Event] = {}
-_TASKS_LOCK = threading.Lock()
-_MAX_PERSISTED_TASKS = 50
-
-
 def _tasks_file() -> Path:
     return TEMP_ROOT / "tasks.json"
 
@@ -296,50 +278,21 @@ def _now_iso() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
+_MAX_PERSISTED_TASKS = 50
+_TASK_MANAGER = TaskManager(_tasks_file, max_persisted=_MAX_PERSISTED_TASKS, max_workers=3)
+_TASKS: dict[str, dict[str, Any]] = _TASK_MANAGER.tasks
+_TASK_CANCEL_EVENTS: dict[str, threading.Event] = _TASK_MANAGER.cancel_events
+_TASKS_LOCK = _TASK_MANAGER.lock
+
+
 def _save_persisted_tasks_locked() -> None:
-    """Persist _TASKS to disk atomically. Caller must hold _TASKS_LOCK."""
-    try:
-        tf = _tasks_file()
-        tf.parent.mkdir(parents=True, exist_ok=True)
-        # Keep only the most recent _MAX_PERSISTED_TASKS
-        items = sorted(
-            _TASKS.items(),
-            key=lambda kv: str(kv[1].get("updated_at") or kv[1].get("created_at") or ""),
-            reverse=True,
-        )[:_MAX_PERSISTED_TASKS]
-        trimmed = dict(items)
-        tmp = tf.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(trimmed, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(tf)
-    except OSError:
-        pass
+    """原子持久化任务表（薄转发至 core.tasks.TaskManager）。"""
+    _TASK_MANAGER.save_locked()
 
 
 def _load_persisted_tasks() -> None:
-    """Load persisted tasks on startup and mark unfinished tasks as interrupted."""
-    tf = _tasks_file()
-    if not tf.is_file():
-        return
-    try:
-        raw = json.loads(tf.read_text(encoding="utf-8"))
-        if not isinstance(raw, dict):
-            return
-    except Exception:
-        return
-    changed = False
-    with _TASKS_LOCK:
-        _TASKS.clear()
-        for tid, data in raw.items():
-            if not isinstance(data, dict):
-                continue
-            if data.get("status") in ("queued", "running"):
-                data["status"] = "interrupted"
-                data["message"] = "服务重启导致任务中断，可点击重试"
-                data["updated_at"] = _now_iso()
-                changed = True
-            _TASKS[str(tid)] = data
-        if changed:
-            _save_persisted_tasks_locked()
+    """启动加载磁盘任务并标记中断任务（薄转发至 core.tasks.TaskManager）。"""
+    _TASK_MANAGER.load_persisted()
 
 
 def _create_task(
@@ -347,38 +300,15 @@ def _create_task(
     message: str,
     params: dict[str, Any],
 ) -> dict[str, Any]:
-    now = _now_iso()
-    record: dict[str, Any] = {
-        "task_id": task_id,
-        "status": "queued",
-        "step": 0,
-        "message": message,
-        "created_at": now,
-        "updated_at": now,
-        "params": params,
-    }
-    with _TASKS_LOCK:
-        _TASKS[task_id] = record
-        _TASK_CANCEL_EVENTS[task_id] = threading.Event()
-        _save_persisted_tasks_locked()
-    return dict(record)
+    return _TASK_MANAGER.create_task(task_id, message, params)
 
 
 def _is_task_cancelled(task_id: str) -> bool:
-    ev = _TASK_CANCEL_EVENTS.get(task_id)
-    if ev is not None and ev.is_set():
-        return True
-    with _TASKS_LOCK:
-        t = _TASKS.get(task_id)
-        return bool(t and t.get("status") == "cancelled")
+    return _TASK_MANAGER.is_cancelled(task_id)
 
 
 def _update_task(task_id: str, **kwargs: Any) -> None:
-    with _TASKS_LOCK:
-        if task_id in _TASKS:
-            _TASKS[task_id].update(kwargs)
-            _TASKS[task_id]["updated_at"] = _now_iso()
-            _save_persisted_tasks_locked()
+    _TASK_MANAGER.update_task(task_id, **kwargs)
 
 
 _load_persisted_tasks()
@@ -1518,50 +1448,22 @@ def get_report(filename: str) -> dict[str, Any]:
 
 def _resolve_pexels_api_key(settings: dict[str, Any] | None = None) -> tuple[str, str]:
     s = settings if settings is not None else _load_settings()
-    stored = str(s.get("pexels_api_key") or "").strip()
-    if stored:
-        return stored, "settings"
-    env_val = os.environ.get("PEXELS_API_KEY", "").strip()
-    if env_val:
-        return env_val, "env:PEXELS_API_KEY"
-    return "", "none"
+    return _core_resolve_pexels_api_key(s)
 
 
 def _resolve_pixabay_api_key(settings: dict[str, Any] | None = None) -> tuple[str, str]:
     s = settings if settings is not None else _load_settings()
-    stored = str(s.get("pixabay_api_key") or "").strip()
-    if stored:
-        return stored, "settings"
-    env_val = os.environ.get("PIXABAY_API_KEY", "").strip()
-    if env_val:
-        return env_val, "env:PIXABAY_API_KEY"
-    return "", "none"
+    return _core_resolve_pixabay_api_key(s)
 
 
 def _resolve_vision_api_key(settings: dict[str, Any] | None = None) -> tuple[str, str]:
-    """解析多模态视觉模型 API Key（优先本地设置，其次环境变量）。"""
     s = settings if settings is not None else _load_settings()
-    saved = str(s.get("vision_api_key", "") or "").strip()
-    if saved and "****" not in saved:
-        return saved, "settings"
-    for env_name in ("FRAMEMIND_VISION_API_KEY", "ZHIPU_API_KEY", "DASHSCOPE_API_KEY"):
-        val = os.environ.get(env_name, "").strip()
-        if val:
-            return val, f"env:{env_name}"
-    return "", "none"
+    return _core_resolve_vision_api_key(s)
 
 
 def _resolve_qwen_video_api_key(settings: dict[str, Any] | None = None) -> tuple[str, str]:
-    """解析通义千问原生视频模型 API Key（阿里云百炼 DashScope）。"""
     s = settings if settings is not None else _load_settings()
-    saved = str(s.get("qwen_video_api_key", "") or "").strip()
-    if saved and "****" not in saved:
-        return saved, "settings"
-    for env_name in ("FRAMEMIND_QWEN_VIDEO_API_KEY", "DASHSCOPE_API_KEY"):
-        val = os.environ.get(env_name, "").strip()
-        if val:
-            return val, f"env:{env_name}"
-    return "", "none"
+    return _core_resolve_qwen_video_api_key(s)
 
 
 @app.get("/api/settings")

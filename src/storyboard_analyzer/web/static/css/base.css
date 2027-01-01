@@ -1,0 +1,109 @@
+/* ============================================================================
+ * FrameMind 全站公共基础样式（Base & Shared Components）
+ * 职责边界：
+ * - 统一盒模型、平滑滚动、字体渲染与滚动条样式；
+ * - 提供标准化的 `.fm-*` 公共组件类（按钮、卡片、标签、输入框），供各页面复用；
+ * - 不强制覆盖历史页面专属类名，确保渐进式平滑迁移。
+ * ============================================================================ */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* 通用排版辅助类 */
+.serif {
+  font-family: var(--fm-font-serif);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.mono {
+  font-family: var(--fm-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 统一细滚动条（WebKit） */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong, rgba(128, 128, 128, 0.35));
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-muted, rgba(128, 128, 128, 0.55));
+}
+
+/* 标准化公共组件前缀：.fm-*（新功能与重构页面优先使用） */
+.fm-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--fm-radius-md);
+  padding: 16px 18px;
+  transition: border-color var(--fm-transition), background-color var(--fm-transition);
+}
+
+.fm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: var(--fm-radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--fm-transition);
+  white-space: nowrap;
+}
+
+.fm-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--border-strong);
+}
+
+.fm-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.fm-btn-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.fm-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.fm-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
