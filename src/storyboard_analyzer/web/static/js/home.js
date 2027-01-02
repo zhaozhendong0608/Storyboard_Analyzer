@@ -472,12 +472,16 @@ function canvasCopy(i, w = 340) {
 }
 
 function draw() {
-  const movie = projects[current],
-    duration = movie.shots.length * 4;
-  const index = Math.min(movie.shots.length - 1, Math.floor(pos / 4)),
+  const movie = projects[current];
+  if (!movie || !Array.isArray(movie.shots) || movie.shots.length === 0) return;
+  const duration = movie.shots.length * 4;
+  // 防御性钳制播放进度，避免首帧时间戳倒挂或异常值导致索引越界
+  const safePos = Math.max(0, Math.min(duration, Number.isFinite(pos) ? pos : 0));
+  pos = safePos;
+  const index = Math.max(0, Math.min(movie.shots.length - 1, Math.floor(safePos / 4))),
     shot = movie.shots[index],
     img = images[shot[0]];
-  const zoom = 1 + (pos - index * 4) * 0.009;
+  const zoom = 1 + (safePos - index * 4) * 0.009;
   const w = main.width * zoom,
     h = main.height * zoom;
   ctx.drawImage(img, (main.width - w) / 2, (main.height - h) / 2, w, h);
@@ -485,9 +489,9 @@ function draw() {
     String(index + 1).padStart(2, "0") + " / " + String(movie.shots.length).padStart(2, "0");
   $("filmName").textContent = movie.name;
   $("shotName").textContent = shot[1] + "　" + shot[2];
-  $("clock").textContent = fmt(pos) + " / " + fmt(duration);
-  range.value = pos;
-  range.style.setProperty("--progress", (pos / duration) * 100 + "%");
+  $("clock").textContent = fmt(safePos) + " / " + fmt(duration);
+  range.value = safePos;
+  range.style.setProperty("--progress", (safePos / duration) * 100 + "%");
   [...$("timeline").children].forEach((e, i) => e.classList.toggle("selected", i === index));
 }
 
@@ -499,7 +503,9 @@ function pause() {
 
 function tick(now) {
   if (!playing) return;
-  pos += Math.min(0.1, (now - previous) / 1000);
+  // rAF 传入的帧时间戳可能略早于 togglePlay 中的 performance.now()，需保证步长非负
+  const dt = Math.max(0, Math.min(0.1, (now - previous) / 1000));
+  pos += dt;
   previous = now;
   if (pos >= range.max * 1) {
     pos = range.max * 1;

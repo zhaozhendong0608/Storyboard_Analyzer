@@ -131,20 +131,45 @@ def ingest_source(
         "quiet": True,
         "no_warnings": True,
     }
+    # 新版 yt-dlp 解算 YouTube 格式需要 JS Runtime + EJS 组件：
+    # 1) 若本机未装 deno 但有 node，显式注册 node 为 JS Runtime
+    # 2) 开启 remote_components=["ejs:github"]，在未安装 yt-dlp-ejs 包时自动拉取官方解算组件
+    if not shutil.which("deno"):
+        node_bin = shutil.which("node")
+        if node_bin:
+            base_opts["js_runtimes"] = {"node": {"path": node_bin}}
+    base_opts["remote_components"] = ["ejs:github"]
     if cookies_from_browser:
         base_opts["cookiesfrombrowser"] = (cookies_from_browser,)
     if cookies_file:
         base_opts["cookiefile"] = str(cookies_file)
 
     # Step 1: Download video stream cleanly (never fail because of subtitle HTTP 429)
+    # 兼容仅有 webm/opus 分离流或无单文件合流的 YouTube 视频，由 ffmpeg 统一封装为 mp4
     video_opts = {
         **base_opts,
-        "format": f"bestvideo[height<={max_height}][ext=mp4]+bestaudio[ext=m4a]/best[height<={max_height}]/best",
+        "format": (
+            f"bestvideo[height<={max_height}][ext=mp4]+bestaudio[ext=m4a]/"
+            f"bestvideo[height<={max_height}]+bestaudio/"
+            f"best[height<={max_height}]/"
+            f"bestvideo+bestaudio/best"
+        ),
         "merge_output_format": "mp4",
     }
-    with yt_dlp.YoutubeDL(video_opts) as ydl:
-        info = ydl.extract_info(source, download=True)
-        title = sanitize_filename(info.get("title") or "online_video")
+    try:
+        with yt_dlp.YoutubeDL(video_opts) as ydl:
+            info = ydl.extract_info(source, download=True)
+            title = sanitize_filename(info.get("title") or "online_video")
+    except Exception as exc:
+        # 清洗 yt-dlp 错误信息中的 ANSI 颜色转义码，并对常见登录态校验给出中文引导
+        clean_err = re.sub(r"\x1b\[[0-9;]*m", "", str(exc)).strip()
+        lower_err = clean_err.lower()
+        if "sign in to confirm" in lower_err or "not a bot" in lower_err:
+            raise RuntimeError(
+                "YouTube 要求登录态认证：请在当前页面下方展开「归档标签与高级选项」→「在线视频登录态」，"
+                "选择本机已登录 YouTube 的浏览器（如 Chrome / Safari），或先将视频下载到本地 MP4 后再上传。"
+            ) from exc
+        raise RuntimeError(f"在线视频拉取失败：{clean_err}") from exc
 
     # Step 2: Best-effort subtitle download (ignore 429 / missing subtitle errors)
     sub_opts = {

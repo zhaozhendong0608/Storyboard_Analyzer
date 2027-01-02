@@ -2909,6 +2909,17 @@
                   <option value="fine">精细（抓口播跳切）</option>
                 </select>
               </label>
+              <label class="checkbox-label" style="gap: 8px;" title="导入 YouTube / B站 等需要登录态的在线视频时，可复用本机已登录浏览器的 Cookies">
+                <span>在线视频登录态</span>
+                <select id="cookiesBrowser"
+                  style="padding: 5px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--ink); font-size: 13px;">
+                  <option value="" selected>不使用（默认）</option>
+                  <option value="chrome">Chrome（本机已登录）</option>
+                  <option value="safari">Safari（本机已登录）</option>
+                  <option value="edge">Edge（本机已登录）</option>
+                  <option value="firefox">Firefox（本机已登录）</option>
+                </select>
+              </label>
               <label class="checkbox-label">
                 <input type="checkbox" id="skipWhisper" />
                 跳过本地语音转文字（直接用压缩音频让 Gemini 听）
@@ -2972,7 +2983,17 @@
           </div>
 
           <div>
-            <div class="rail-section-title">按步骤协作：拖入 Google AI Studio</div>
+            <div class="rail-section-title">方式一：百炼大模型一键直出（推荐）</div>
+            <div class="rail-actions">
+              <button type="button" class="primary-btn" id="btnAnalyzePackQwen" data-require-pack="1" disabled
+                onclick="analyzePackByQwen()">✨ 一键调用百炼大模型分析（图文+音频）</button>
+              <div id="packQwenStatus"
+                style="display:none; font-size:12px; color:var(--ink-muted); line-height:1.6; padding:8px 10px; border-radius:8px; background:var(--bg); border:1px solid var(--border);"></div>
+            </div>
+          </div>
+
+          <div>
+            <div class="rail-section-title">方式二：手动拖入 Google AI Studio</div>
             <div class="rail-actions">
               <button class="ghost-btn" id="btnOpenPackFolder" data-require-pack="1" disabled
                 onclick="openPackFolder()">① 在访达中打开素材文件夹</button>
@@ -2980,7 +3001,7 @@
                 onclick="copyPackPrompt('system_prompt', this, '已复制 System Prompt')">② 复制 System Prompt</button>
               <button class="ghost-btn" id="btnCopyUserPrompt" data-require-pack="1" disabled
                 onclick="copyPackPrompt('user_prompt', this, '已复制 User Prompt')">③ 复制 User Prompt</button>
-              <a class="primary-btn" href="https://aistudio.google.com" target="_blank" rel="noopener">④ 打开 Google AI
+              <a class="ghost-btn" href="https://aistudio.google.com" target="_blank" rel="noopener">④ 打开 Google AI
                 Studio ↗</a>
             </div>
           </div>

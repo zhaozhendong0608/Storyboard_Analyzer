@@ -352,6 +352,7 @@
         const packCreator = (document.getElementById("packCreatorInput")?.value || "").trim();
         const packTagsRaw = (document.getElementById("packTagsInput")?.value || "").trim();
         const packTagsList = packTagsRaw ? packTagsRaw.replace(/，/g, ",").split(",").map(s => s.trim().replace(/^#/, "")).filter(Boolean) : [];
+        const cookiesFromBrowser = (document.getElementById("cookiesBrowser")?.value || "").trim() || null;
         let res;
         if (selectedFile && !sourceText) {
           const fd = new FormData();
@@ -371,6 +372,7 @@
               style_focus: selectedStyle,
               skip_whisper: skipWhisper,
               scene_sensitivity: sceneSensitivity,
+              cookies_from_browser: cookiesFromBrowser,
               creator: packCreator,
               tags: packTagsList,
             }),
@@ -678,6 +680,7 @@
         let buf = "";
         let finalRawText = "";
         let usedModel = "";
+        let usageInfo = null;
 
         while (true) {
           const { value, done } = await reader.read();
@@ -703,6 +706,7 @@
             } else if (evt === "done") {
               finalRawText = obj.raw_text || "";
               usedModel = obj.model || "";
+              usageInfo = obj.usage || null;
             }
           }
         }
@@ -712,10 +716,16 @@
         }
         const jsonInput = document.getElementById("jsonInput");
         if (jsonInput) jsonInput.value = finalRawText;
-        if (statusBox) {
-          statusBox.textContent = `✅ 已完成百炼分析（${usedModel}），正在自动跳转并渲染分镜报告...`;
+        let costSummary = "";
+        if (usageInfo && usageInfo.total_tokens > 0) {
+          costSummary = `｜输入 ${usageInfo.prompt_tokens.toLocaleString()} · 输出 ${usageInfo.completion_tokens.toLocaleString()} · 共 ${usageInfo.total_tokens.toLocaleString()} tokens · 约 ¥${Number(usageInfo.estimated_cost_cny || 0).toFixed(4)}（${usageInfo.elapsed_sec || 0}s）`;
+        } else if (usageInfo && usageInfo.elapsed_sec) {
+          costSummary = `（耗时 ${usageInfo.elapsed_sec}s）`;
         }
-        showToast(`百炼大模型（${usedModel}）分析完成，正在渲染分镜报告`);
+        if (statusBox) {
+          statusBox.textContent = `✅ 已完成百炼分析（${usedModel}）${costSummary}`;
+        }
+        showToast(`百炼分析完成${costSummary}`);
         switchStep(3);
         await renderReport();
       } catch (err) {

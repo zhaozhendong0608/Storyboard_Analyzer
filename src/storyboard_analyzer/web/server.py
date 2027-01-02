@@ -931,6 +931,7 @@ def analyze_pack_by_qwen_stream(req: PackActionRequest) -> StreamingResponse:
     """读取专业模式协作包中的提示词、3x3 拼图与音频，SSE 流式调用百炼多模态大模型（默认 qwen3.5-omni-flash）直接产出分镜 JSON。"""
     import base64
     import io
+    import time
     import urllib.error
     import urllib.request
 
@@ -1026,6 +1027,7 @@ def analyze_pack_by_qwen_stream(req: PackActionRequest) -> StreamingResponse:
             payload: dict[str, Any] = {
                 "model": model,
                 "stream": True,
+                "stream_options": {"include_usage": True},
                 "modalities": ["text"],
                 "temperature": 0.2,
                 "messages": [
@@ -1046,6 +1048,8 @@ def analyze_pack_by_qwen_stream(req: PackActionRequest) -> StreamingResponse:
             )
             full_chunks: list[str] = []
             char_count = 0
+            usage_raw: dict[str, Any] = {}
+            t_start = time.monotonic()
             with urllib.request.urlopen(http_req, timeout=300) as resp:
                 for raw_line in resp:
                     line = raw_line.decode("utf-8", errors="replace").strip()
@@ -1058,6 +1062,9 @@ def analyze_pack_by_qwen_stream(req: PackActionRequest) -> StreamingResponse:
                         chunk = json.loads(data_str)
                     except Exception:
                         continue
+                    # 最后一个汇总分片往往 choices 为空但包含真实 usage，需先提取
+                    if isinstance(chunk.get("usage"), dict) and chunk["usage"]:
+                        usage_raw = chunk["usage"]
                     choices = chunk.get("choices") or []
                     if not choices:
                         continue
@@ -1067,10 +1074,38 @@ def analyze_pack_by_qwen_stream(req: PackActionRequest) -> StreamingResponse:
                         char_count += len(delta_text)
                         yield _sse("delta", {"text": delta_text, "chars": char_count})
 
+            elapsed_sec = round(time.monotonic() - t_start, 1)
             full_text = "".join(full_chunks).strip()
             if not full_text:
                 yield _sse("error", {"detail": f"百炼模型 {model} 返回内容为空，请稍后重试"})
                 return
+
+            # 统计真实 Token 与参考费用（元/百万 tokens，实际结算以百炼官方账单为准）
+            prompt_tokens = int(usage_raw.get("prompt_tokens") or 0)
+            completion_tokens = int(usage_raw.get("completion_tokens") or 0)
+            total_tokens = int(usage_raw.get("total_tokens") or (prompt_tokens + completion_tokens))
+            m_lower = model.lower()
+            if "flash" in m_lower or "turbo" in m_lower:
+                in_price, out_price = 1.5, 4.5
+            elif "plus" in m_lower:
+                in_price, out_price = 3.0, 9.0
+            else:
+                in_price, out_price = 8.0, 24.0
+            estimated_cost_cny = round(
+                (prompt_tokens * in_price + completion_tokens * out_price) / 1_000_000,
+                4,
+            )
+            usage_summary = {
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "total_tokens": total_tokens,
+                "estimated_cost_cny": estimated_cost_cny,
+                "elapsed_sec": elapsed_sec,
+            }
+            print(
+                f"[百炼分镜统计] 模型={model} | 输入={prompt_tokens} tokens | 输出={completion_tokens} tokens | "
+                f"总计={total_tokens} tokens | 参考费用=¥{estimated_cost_cny:.4f} | 耗时={elapsed_sec}s"
+            )
 
             # 同步备份 raw_result.json 至素材包目录
             raw_save_path = pack_dir / "raw_result.json"
@@ -1087,6 +1122,7 @@ def analyze_pack_by_qwen_stream(req: PackActionRequest) -> StreamingResponse:
                     "raw_result_path": str(raw_save_path),
                     "grid_count": len(grid_files),
                     "has_audio": has_audio,
+                    "usage": usage_summary,
                 },
             )
         except urllib.error.HTTPError as e:

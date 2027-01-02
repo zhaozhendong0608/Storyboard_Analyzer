@@ -32,6 +32,8 @@ from ...code_video import (
     run_check,
     stream_cmd_lines,
 )
+from ...code_video.runner import sync_style_runtime_lib
+from ...code_video.validator import validate_project_candidate
 from ...code_video.service import (
     build_shot_segments as _build_shot_segments,
     format_lint_messages as _format_lint_messages,
@@ -43,6 +45,7 @@ from .code_video import (
     GenerateCodeRequest,
     GlobalFixRequest,
     SegmentPreviewRequest,
+    _PREVIEW_ERROR_PROBE,
 )
 
 router = APIRouter()
@@ -280,8 +283,15 @@ def fix_runtime_errors_stream(project_id: str, req: GlobalFixRequest) -> Streami
         post_res, raw_issues = run_check(pdir, aspect=req.aspect, offline=req.offline)
         post_issues, raw_detail = _normalize_check_issues(post_res, raw_issues)
         remaining_errors = sum(1 for i in post_issues if i.level == "error")
+        remaining_warnings = sum(1 for i in post_issues if i.level == "warning")
 
-        if post_res.ok and remaining_errors == 0 and not req.extra_instruction.strip():
+        # 只有同时满足无错误、无视觉/重叠警告且无用户额外指令时，才允许零 Token 短路返回
+        if (
+            post_res.ok
+            and remaining_errors == 0
+            and remaining_warnings == 0
+            and not req.extra_instruction.strip()
+        ):
             yield _sse_pack("progress", {"percent": 100, "stage": "确定性预修复已直接通过质检（零 Token）！"})
             yield _sse_pack(
                 "done",
@@ -292,7 +302,7 @@ def fix_runtime_errors_stream(project_id: str, req: GlobalFixRequest) -> Streami
                     "fixed_by": "deterministic",
                     "snapshot_id": snap.snapshot_id,
                     "remaining_errors": 0,
-                    "warning_count": sum(1 for i in post_issues if i.level == "warning"),
+                    "warning_count": 0,
                     "issues": [i.model_dump() for i in post_issues],
                     "check_error_detail": "",
                     "shots": _build_shot_segments(store, project_id),
@@ -328,6 +338,23 @@ def fix_runtime_errors_stream(project_id: str, req: GlobalFixRequest) -> Streami
                 if not post_res.ok and raw_detail:
                     combined_err_parts.append(f"【第 {round_idx - 1} 轮 --check 硬崩溃输出】\n{raw_detail}")
 
+                # 若存在画面重叠/布局警告，自动追加明确的跨镜清场硬要求，防止前后镜头内容叠在一起
+                effective_instruction = req.extra_instruction.strip()
+                has_overlap_warn = any(
+                    "overlap" in (getattr(i, "message", "") or "").lower() or "重叠" in (getattr(i, "message", "") or "")
+                    for i in post_issues
+                )
+                if has_overlap_warn:
+                    overlap_rule = (
+                        "【关键修复要求：消除跨镜头重叠】当前存在大量画面文字/图形重叠警告。"
+                        "请确保每个镜头的内容严格独占自己的时间窗 [start, end]：进入新镜头前必须彻底隐藏/清除上一镜头的所有 DOM/SVG/Canvas 元素，"
+                        "严禁多个镜头的板书、卡片或文字同时叠加显示！"
+                        "特别注意：whiteboard（白板手绘）风格不支持 opts.until 参数，必须将本镜元素收集后调用 b.erase(items, t1 - 0.3, 0.3) 擦除清场，或用 b.camera(...) 移动画布区域！"
+                    )
+                    effective_instruction = (
+                        f"{effective_instruction}\n\n{overlap_rule}" if effective_instruction else overlap_rule
+                    )
+
                 sys_p, usr_p = build_global_fix_prompt(
                     style_id=project.style_id,
                     current_html=current_html,
@@ -335,7 +362,7 @@ def fix_runtime_errors_stream(project_id: str, req: GlobalFixRequest) -> Streami
                     timeline_data=timeline_data,
                     error_message="\n\n".join(combined_err_parts),
                     lint_issues=lint_messages,
-                    extra_instruction=req.extra_instruction,
+                    extra_instruction=effective_instruction,
                 )
 
                 buf = ""

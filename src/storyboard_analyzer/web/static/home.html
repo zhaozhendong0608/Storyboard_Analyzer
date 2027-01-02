@@ -1,14 +1,16 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
+
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>FrameMind — 从故事到镜头</title>
-<link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-<link rel="stylesheet" href="/static/css/tokens.css">
-<link rel="stylesheet" href="/static/css/base.css">
-<link rel="stylesheet" href="/static/css/home.css">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FrameMind — 从故事到镜头</title>
+    <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+    <link rel="stylesheet" href="/static/css/tokens.css">
+    <link rel="stylesheet" href="/static/css/base.css">
+    <link rel="stylesheet" href="/static/css/home.css">
 </head>
+
 <body>
 <svg width="0" height="0" style="position:absolute" xmlns="http://www.w3.org/2000/svg">
 <defs>
@@ -34,9 +36,9 @@
 <main class="wrap">
 <section class="hero" id="home">
 <div class="copy">
-<div class="eyebrow"><svg><use href="#spark"/></svg>AI 分镜与拍摄助手</div>
+<div class="eyebrow"><svg><use href="#spark"/></svg>AI 视频创作与分镜助手</div>
 <h1>有了故事，<br>就知道<span class="accent">怎么拍<svg class="underline" viewBox="0 0 230 18" preserveAspectRatio="none"><path d="M3 12Q92 -3 225 8Q231 9 224 11Q97 5 5 16Z" fill="#f06b3c"/><path d="M48 16Q143 8 220 14" fill="none" stroke="#f06b3c" stroke-width="1.4" stroke-linecap="round"/></svg></span>。</h1>
-<p class="intro">拆解参考视频，把创意变成剧本、分镜和演员台本。<br>从第一句台词，到开拍前的每一个镜头。</p>
+<p class="intro">拆解爆款参考视频，把灵感变成实拍脚本、剧情分镜、演员台本与代码成片。<br>无论知识科普还是剧情短片，从第一句台词到成片交付一站搞定。</p>
 <div class="actions">
 <button class="btn orange" onclick="enterWorkspace('/workspace#step-6?subtab=writer', '免费开始创作')">免费开始创作 <svg><use href="#arrow"/></svg></button>
 <button class="btn outline" onclick="startPreview()"><svg style="width:16px;height:16px"><use href="#play"/></svg>播放演示</button>
@@ -83,23 +85,9 @@
 </g>
 <circle cx="54" cy="44" r="12" fill="#fff"/><circle cx="54" cy="44" r="8" fill="#ffdfca" stroke-width="1.5"/><path d="m63 53 9 9" stroke-width="5"/><path d="M8 7 12 12M20 3v6"/>
 </svg>
-<h3>拆解参考视频</h3><p>看懂景别、运镜和剪辑节奏，学习好视频的拍法。</p>
+<h3>拆解参考视频</h3><p>看懂景别、运镜与剪辑节奏，跨视频提炼博主风格圣经。</p>
 </button>
-<button class="card" onclick="enterWorkspace('/workspace#step-6?subtab=writer', '从想法写剧本')">
-<svg class="corner"><use href="#ne"/></svg>
-<svg class="art" viewBox="0 0 78 68" fill="none" stroke="#282c29" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
-<circle cx="37" cy="35" r="28" fill="#e2f1e3" stroke="none"/>
-<g transform="rotate(-9 34 32)">
-<rect x="13" y="10" width="40" height="51" rx="3" fill="#83c5a0"/>
-<rect x="18" y="6" width="40" height="51" rx="3" fill="#fcfff8"/>
-<path d="M26 17h18M26 24h23M26 31h17M26 38h10M26 48h12" stroke="#3a5143"/>
-</g>
-<path d="m37 48 3-10 23-23q3-3 6 0l2 2q3 3 0 6L48 46Z" fill="#81c69e"/><path d="m37 48 3-10 8 8ZM59 19l8 8" fill="#ffdb9f"/>
-<path d="m57 4 1 6M67 6l-4 4" stroke="#395345"/>
-</svg>
-<h3>从想法写剧本</h3><p>从一句灵感出发，整理人物、冲突和完整剧情。</p>
-</button>
-<button class="card" onclick="enterWorkspace('/workspace#step-6?subtab=edit', '剧本生成分镜')">
+<button class="card" onclick="enterWorkspace('/workspace#step-5', '实拍脚本创作')">
 <svg class="corner"><use href="#ne"/></svg>
 <svg class="art" viewBox="0 0 78 68" fill="none" stroke="#282923" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
 <circle cx="38" cy="35" r="29" fill="#fff2d1" stroke="none"/>
@@ -111,9 +99,23 @@
 <circle cx="46" cy="44" r="3" fill="#fff5df" stroke-width="1.4"/></g>
 <path d="m67 5 4 5m-10-1 7 5m0 4 7 1"/>
 </svg>
-<h3>剧本生成分镜</h3><p>拆分每场戏的镜头，明确机位、动作和拍摄时长。</p>
+<h3>实拍脚本创作</h3><p>AI 拍摄策划联动博主风格，生成实拍分镜与拍摄手册。</p>
 </button>
-<button class="card" onclick="enterWorkspace('/workspace#step-6?subtab=result&view=actor', '制作演员台本')">
+<button class="card" onclick="enterWorkspace('/workspace#step-6?subtab=writer', 'AI 编剧写剧本')">
+<svg class="corner"><use href="#ne"/></svg>
+<svg class="art" viewBox="0 0 78 68" fill="none" stroke="#282c29" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+<circle cx="37" cy="35" r="28" fill="#e2f1e3" stroke="none"/>
+<g transform="rotate(-9 34 32)">
+<rect x="13" y="10" width="40" height="51" rx="3" fill="#83c5a0"/>
+<rect x="18" y="6" width="40" height="51" rx="3" fill="#fcfff8"/>
+<path d="M26 17h18M26 24h23M26 31h17M26 38h10M26 48h12" stroke="#3a5143"/>
+</g>
+<path d="m37 48 3-10 23-23q3-3 6 0l2 2q3 3 0 6L48 46Z" fill="#81c69e"/><path d="m37 48 3-10 8 8ZM59 19l8 8" fill="#ffdb9f"/>
+<path d="m57 4 1 6M67 6l-4 4" stroke="#395345"/>
+</svg>
+<h3>AI 编剧写剧本</h3><p>从一句灵感出发，打磨人物设定、冲突与分集大纲。</p>
+</button>
+<button class="card" onclick="enterWorkspace('/workspace#step-6?subtab=result&view=actor', '分镜与演员台本')">
 <svg class="corner"><use href="#ne"/></svg>
 <svg class="art" viewBox="0 0 78 68" fill="none" stroke="#29272f" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
 <circle cx="37" cy="36" r="29" fill="#eee8fc" stroke="none"/>
@@ -124,40 +126,79 @@
 <path d="M48 44h16q7 0 7 6v3q0 6-7 6h-6l-7 6v-6h-3q-5 0-5-5v-4q0-6 5-6Z" fill="#fff"/>
 <path d="M50 52h1m5 0h1m5 0h1" stroke-width="2.6"/>
 </svg>
-<h3>制作演员台本</h3><p>按角色整理对白和表演提示，拿到现场就能排练。</p>
+<h3>分镜与演员台本</h3><p>同源生成导演分镜与演员走戏本，导出 PDF 现场就能排练。</p>
+</button>
+<button class="card" onclick="enterWorkspace('/workspace#step-7', '代码生成视频')">
+<svg class="corner"><use href="#ne"/></svg>
+<svg class="art" viewBox="0 0 78 68" fill="none" stroke="#242c30" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+<circle cx="38" cy="36" r="29" fill="#dff2fb" stroke="none"/>
+<g transform="rotate(-7 38 35)">
+<rect x="11" y="13" width="52" height="40" rx="5" fill="#7dc6ea"/>
+<rect x="16" y="19" width="42" height="28" rx="2.5" fill="#fcfeff"/>
+<path d="M25 28 20 33 25 38M35 28 40 33 35 38M31 27 29 39" stroke="#2b5b75" stroke-width="2"/>
+<path d="M45 28 53 33 45 38Z" fill="#ef5931" stroke="#242c30" stroke-width="1.6"/>
+</g>
+<circle cx="62" cy="18" r="2.2" fill="#ef5931" stroke="none"/>
+<path d="m62 8 1 5m7-1-4 4m-11-5 3 4" stroke="#2b5b75" stroke-width="1.7"/>
+</svg>
+<h3>代码生成视频</h3><p>49 套代码视觉风格，文案与分镜一键直出动效成片。</p>
 </button>
 </div>
 </section>
 
-<section class="section" id="examples">
-<div class="section-head"><div><h2>看看一场戏是怎么拍的</h2><p>从故事原稿到镜头安排，打开案例，体验完整的创作过程。</p></div></div>
-<div class="cases" id="caseList"></div>
-</section>
+        <section class="section" id="examples">
+            <div class="section-head">
+                <div>
+                    <h2>看看一场戏是怎么拍的</h2>
+                    <p>从故事原稿到镜头安排，打开案例，体验完整的创作过程。</p>
+                </div>
+            </div>
+            <div class="cases" id="caseList"></div>
+        </section>
 
-<section class="about" id="community">
-<svg class="about-art" viewBox="0 0 320 230" fill="none" stroke="white" stroke-width="3">
-<path d="M44 58h190q16 0 16 16v87q0 16-16 16H120l-43 34v-34H44q-16 0-16-16V74q0-16 16-16Z"/>
-<path d="M66 92h127M66 117h149M66 142h90M247 12l4 18 17 5-17 5-4 18-5-18-17-5 17-5ZM274 75l12-17M291 94l23-4M244 199l6 24M271 182l26 13"/>
-</svg>
-<div><div class="kicker"><svg width="17" height="17"><use href="#spark"/></svg>创作者共创计划</div>
-<h2>你提需求，我来开发。</h2>
-<p>拍摄、写剧本、剪辑时，你最想省掉哪一步？<br>告诉我你的真实困扰，一起把 FrameMind 做得更好用。</p></div>
-<button class="btn orange" onclick="feedback()">说说我的想法 <svg><use href="#arrow"/></svg></button>
-</section>
-</main>
-<footer>
-<div class="wrap foot">
-<a class="logo" href="#home"><svg><use href="#brand"/></svg>FrameMind</a>
-<div class="footlinks"><a href="#tools">创作工具</a><a href="#examples">案例库</a><a href="#community">需求共创</a></div>
-<small>© 2026 东子 · FrameMind · AI 分镜与拍摄助手</small>
-</div>
-</footer>
+        <section class="about" id="community">
+            <svg class="about-art" viewBox="0 0 320 230" fill="none" stroke="white" stroke-width="3">
+                <path d="M44 58h190q16 0 16 16v87q0 16-16 16H120l-43 34v-34H44q-16 0-16-16V74q0-16 16-16Z" />
+                <path
+                    d="M66 92h127M66 117h149M66 142h90M247 12l4 18 17 5-17 5-4 18-5-18-17-5 17-5ZM274 75l12-17M291 94l23-4M244 199l6 24M271 182l26 13" />
+            </svg>
+            <div>
+                <div class="kicker"><svg width="17" height="17">
+                        <use href="#spark" />
+                    </svg>创作者共创计划</div>
+                <h2>你提需求，我来开发。</h2>
+                <p>拍摄、写剧本、剪辑时，你最想省掉哪一步？<br>告诉我你的真实困扰，一起把 FrameMind 做得更好用。</p>
+            </div>
+            <button class="btn orange" onclick="feedback()">说说我的想法 <svg>
+                    <use href="#arrow" />
+                </svg></button>
+        </section>
+    </main>
+    <footer>
+        <div class="wrap foot">
+            <a class="logo" href="#home"><svg>
+                    <use href="#brand" />
+                </svg>FrameMind</a>
+            <div class="footlinks"><a href="#tools">创作工具</a><a href="#examples">案例库</a><a href="#community">需求共创</a><a
+                    href="/guide">使用手册</a></div>
+            <small>© 2026 东子 · FrameMind · AI 分镜与拍摄助手</small>
+        </div>
+    </footer>
 
-<dialog id="modal"><div class="dtop"><div><strong id="mt">公开案例</strong><small id="mbadge">示例体验</small></div><button class="x" aria-label="关闭" onclick="modal.close()">×</button></div><div class="dbody" id="mb"></div></dialog>
-<dialog id="wide"><button class="x" aria-label="关闭大图" onclick="wide.close()">×</button><div id="screenHost"></div></dialog>
-<div id="toast" role="status"></div>
+    <dialog id="modal">
+        <div class="dtop">
+            <div><strong id="mt">公开案例</strong><small id="mbadge">示例体验</small></div><button class="x" aria-label="关闭"
+                onclick="modal.close()">×</button>
+        </div>
+        <div class="dbody" id="mb"></div>
+    </dialog>
+    <dialog id="wide"><button class="x" aria-label="关闭大图" onclick="wide.close()">×</button>
+        <div id="screenHost"></div>
+    </dialog>
+    <div id="toast" role="status"></div>
 
-<script src="/static/js/auth_modal.js"></script>
-<script src="/static/js/home.js"></script>
+    <script src="/static/js/auth_modal.js"></script>
+    <script src="/static/js/home.js"></script>
 </body>
+
 </html>
