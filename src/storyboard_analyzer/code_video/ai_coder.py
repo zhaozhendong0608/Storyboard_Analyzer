@@ -101,14 +101,27 @@ def _format_assets_section(assets: list[BaseImageAsset] | list[dict[str, Any]] |
     return "\n".join(lines)
 
 
-def _load_style_official_example_html(style_id: str, max_chars: int = 4200) -> str:
-    """读取指定风格的 BB-Video 官方范例 index.html，供 AI 学习高级组件与布局写法。"""
+def _load_style_official_example_html(
+    style_id: str,
+    workflow_mode: str = "explainer",
+    max_chars: int = 4200,
+) -> str:
+    """按制作模式读取指定风格的 BB-Video 官方范例 HTML，供 AI 学习高级组件与布局写法。"""
     bb_root = get_bb_video_root()
     clean = (style_id or "").strip().lower()
     if not clean:
         return ""
-    sample_path = bb_root / "styles" / clean / "index.html"
-    if not sample_path.is_file():
+    is_promo = str(workflow_mode or "").strip().lower() == "promo"
+    candidates: list[Path] = []
+    if not is_promo:
+        candidates.extend([
+            bb_root / "explainer" / "templates" / f"{clean}.html",
+            bb_root / "styles" / clean / "explain.html",
+        ])
+    candidates.append(bb_root / "styles" / clean / "index.html")
+
+    sample_path = next((p for p in candidates if p.is_file()), None)
+    if sample_path is None:
         return ""
     try:
         text = sample_path.read_text(encoding="utf-8", errors="ignore").strip()
@@ -121,6 +134,63 @@ def _load_style_official_example_html(style_id: str, max_chars: int = 4200) -> s
     return text
 
 
+def build_generation_context(
+    *,
+    style_id: str,
+    workflow_mode: str = "explainer",
+    brief_md: str = "",
+    timeline_data: dict[str, Any] | None = None,
+    starter_html: str = "",
+    assets: list[BaseImageAsset] | list[dict[str, Any]] | None = None,
+    extra_instruction: str = "",
+    motion_plan: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """统一构建初次生成、零 API 导出、流式生成、续写与局改共用的标准上下文。"""
+    clean_style = (style_id or "").strip().lower() or "whiteboard"
+    mode = "promo" if str(workflow_mode or "").strip().lower() == "promo" else "explainer"
+    if clean_style == "supercut" and mode != "promo":
+        raise ValueError("风格 supercut 仅支持宣传片模式（promo），请切换制作模式或更换其他视觉风格。")
+
+    style = get_style(clean_style) or {"id": clean_style, "name_zh": clean_style}
+    style_md = _load_style_md_excerpt(clean_style)
+    official_example = _load_style_official_example_html(clean_style, workflow_mode=mode)
+
+    tl = timeline_data or {}
+    compact_lines: list[dict[str, Any]] = []
+    for l in (tl.get("lines") or []):
+        item: dict[str, Any] = {
+            "id": l.get("id"),
+            "start": l.get("start"),
+            "end": l.get("end"),
+            "text": l.get("text", ""),
+        }
+        if l.get("silence"):
+            item["silence"] = True
+        # 保留解说模式下的词级时间锚点摘要，供动作精准对词
+        raw_words = l.get("words") or []
+        if mode == "explainer" and raw_words:
+            item["words"] = [
+                {"text": w.get("text", ""), "start": w.get("start"), "end": w.get("end")}
+                for w in raw_words[:32]
+            ]
+        compact_lines.append(item)
+
+    return {
+        "style_id": clean_style,
+        "style": style,
+        "workflow_mode": mode,
+        "style_md": style_md,
+        "official_example": official_example,
+        "brief_md": brief_md.strip(),
+        "timeline_duration": tl.get("duration", 0),
+        "compact_lines": compact_lines,
+        "assets_section": _format_assets_section(assets),
+        "starter_html": starter_html.strip(),
+        "extra_instruction": (extra_instruction or "").strip(),
+        "motion_plan": motion_plan,
+    }
+
+
 def build_initial_code_prompt(
     *,
     style_id: str,
@@ -130,12 +200,31 @@ def build_initial_code_prompt(
     assets: list[BaseImageAsset] | list[dict[str, Any]] | None = None,
     extra_instruction: str = "",
     workflow_mode: str = "explainer",
+    motion_plan: dict[str, Any] | None = None,
 ) -> tuple[str, str]:
     """组装 AI 初始视频代码生成所需的 (system_prompt, user_prompt)。"""
-    style = get_style(style_id) or {"id": style_id, "name_zh": style_id}
-    style_md = _load_style_md_excerpt(style_id)
-    official_example = _load_style_official_example_html(style_id)
-    is_promo = str(workflow_mode or "").strip().lower() == "promo" or style_id == "supercut"
+    ctx = build_generation_context(
+        style_id=style_id,
+        workflow_mode=workflow_mode,
+        brief_md=brief_md,
+        timeline_data=timeline_data,
+        starter_html=starter_html,
+        assets=assets,
+        extra_instruction=extra_instruction,
+        motion_plan=motion_plan,
+    )
+    style = ctx["style"]
+    style_md = ctx["style_md"]
+    official_example = ctx["official_example"]
+    is_promo = ctx["workflow_mode"] == "promo"
+
+    # 解说模式与宣传片模式使用严格分离的时钟规范，避免提示词内部冲突
+    base_spec = SHOT_ANCHOR_SPEC_MD
+    if is_promo:
+        base_spec = base_spec.replace(
+            "所有元素入场与动画时间点必须锚定 `T.start(\"<id>\")` / `T.word(\"<id>\", \"关键词\")` / `T.end(\"<id>\")`，严禁写死秒数。",
+            "宣传片模式严格使用 `F.beat(n)` / `bpm` / `offset` 驱动节奏，严禁依赖 `timeline.js` 或 `T.start()`。",
+        )
 
     mode_spec = (
         "\n\n## 当前为「宣传片模式（Promo · 无旁白 BPM 踩点）」\n"
@@ -143,8 +232,9 @@ def build_initial_code_prompt(
         "- 仍需用 `// @shot:start id=<id>` 与 `// @shot:end id=<id>` 包裹每个节奏段落，以便后续支持局部微创修复；\n"
         "- 画面文字极简大字冲击，充分利用该风格专属动效与 `sound.js` 音效卡点。\n"
         if is_promo
-        else "\n\n## 高级视觉表现要求（向 BB-Video 官方 Demo 看齐）\n"
-        "- 请充分调用该风格 `STYLE.md` 中的标志性高级组件（例如：`chat` 风格优先使用 `theme: 'im'`、`C.cast` 的代码人物 `look` 头像、`T.card({ kind: 'quote' | 'poem' | 'poll' })` 与至少 1 次 `A.focus()` 镜头推近；`parable` 充分运用双人对比动作与红色道具；`ink` 充分运用竖排书法与印章），严禁退化成枯燥纯文字卡片。\n"
+        else "\n\n## 当前为「解说模式（Explainer · 旁白与词级时间轴驱动）」\n"
+        "- 严格通过 `T.start(\"<id>\")` / `T.word(\"<id>\", \"关键词\")` / `T.end(\"<id>\")`（`PROMO.compose` 中使用 `const T = F.T`）驱动镜头与动作触发；\n"
+        "- 请充分调用该风格 `STYLE.md` 中的标志性高级组件（例如：`chat` 风格优先使用 `theme: 'im'`、`C.cast` 的代码人物 `look` 头像、`T.card` 与 `A.focus()`；`parable` 运用双人对比动作；`ink` 运用竖排书法与印章），严禁退化成枯燥纯文字卡片。\n"
     )
 
     system_prompt = (
@@ -152,36 +242,32 @@ def build_initial_code_prompt(
         "你的任务是根据用户提供的事实清单、词级时间轴、基础图片素材、官方风格范例与风格规范，"
         "编写一个完整、可直接运行且能通过 `render.mjs --check` 的 `index.html` 文件。\n"
         "请直接输出完整的 HTML 代码（包裹在 ```html ... ``` 代码块中），不要省略任何既有脚本引用。\n\n"
-        f"{SHOT_ANCHOR_SPEC_MD}"
+        f"{base_spec}"
         f"{mode_spec}"
     )
 
-    compact_lines = [
-        {
-            "id": l.get("id"),
-            "start": l.get("start"),
-            "end": l.get("end"),
-            "text": l.get("text", ""),
-            **({"silence": True} if l.get("silence") else {}),
-        }
-        for l in (timeline_data.get("lines") or [])
-    ]
+    compact_lines = ctx["compact_lines"]
 
     user_parts = [
-        f"## 1. 目标视觉风格：{style.get('name_zh', style_id)} (`{style_id}`)",
+        f"## 1. 目标视觉风格：{style.get('name_zh', style_id)} (`{ctx['style_id']}`)",
         style_md,
         "\n## 2. 项目事实与文案清单（brief.md）",
-        brief_md.strip() or "（无）",
+        ctx["brief_md"] or "（无）",
         "\n## 3. 配音时间轴（timeline.json 精简版，总时长 "
-        f"{timeline_data.get('duration', 0)} 秒）",
+        f"{ctx['timeline_duration']} 秒）",
         "```json\n" + json.dumps(compact_lines, ensure_ascii=False, indent=2) + "\n```",
         "\n## 4. 已导入的基础图片素材",
-        _format_assets_section(assets),
+        ctx["assets_section"],
     ]
     if official_example:
         user_parts.extend([
-            f"\n## 5. 官方 `{style_id}` 风格范例代码参考（请学习其组件调用方式与高级质感，但内容必须 100% 替换为本项目文案）",
+            f"\n## 5. 官方 `{ctx['style_id']}` 风格范例代码参考（请学习其组件调用方式与高级质感，但内容必须 100% 替换为本项目文案）",
             "```html\n" + official_example + "\n```",
+        ])
+    if ctx["motion_plan"]:
+        user_parts.extend([
+            "\n## 5.5 已批准的逐镜运动计划（motion_plan.json，请严格按已解析的时间区间与目标对象执行，严禁擅自更改受保护文字）",
+            "```json\n" + json.dumps(ctx["motion_plan"], ensure_ascii=False, indent=2) + "\n```",
         ])
     user_parts.extend([
         "\n## 6. 底部字幕安全区硬约束（防字幕与画面文字重叠）",
@@ -189,10 +275,10 @@ def build_initial_code_prompt(
         "- 所有核心图形、推导步骤与标注文字请整体上移并居中排布在画面顶部 8%–80% 区域内。",
         "\n## 7. 当前项目起始模板（index.html）",
         "请保留模板中的 `lib/*.js`、`importmap`、`timeline.js`（宣传片模式可不引入）以及有图片时的 `assets/manifest.js` 引入，仅完善/重写核心绘制逻辑，并严格使用 `// @shot:start id=<id>` 与 `// @shot:end id=<id>` 包裹每个镜头：",
-        "```html\n" + starter_html.strip() + "\n```",
+        "```html\n" + ctx["starter_html"] + "\n```",
     ])
-    if extra_instruction.strip():
-        user_parts.append(f"\n## 7. 额外创作要求\n{extra_instruction.strip()}")
+    if ctx["extra_instruction"]:
+        user_parts.append(f"\n## 8. 额外创作要求\n{ctx['extra_instruction']}")
 
     return system_prompt, "\n".join(user_parts)
 

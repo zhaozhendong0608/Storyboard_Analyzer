@@ -256,6 +256,10 @@ class RenderTaskConfig(BaseModel):
     offline: bool = Field(default=False, description="是否强制离线渲染")
     force: bool = Field(default=False, description="忽略自动检查错误并强制渲染成片（--force）")
     motion_blur: int = Field(default=1, ge=1, le=6, description="快门运动模糊采样倍数（1=关闭，6=官方宣传片电影级丝滑模糊）")
+    motion_blur_mode: Literal["default", "off", "manual"] = Field(
+        default="default",
+        description="运动模糊传参模式：default=省略交由引擎默认，off=显式传 --blur 1 关闭，manual=显式传 --blur N",
+    )
 
 
 class CodeVideoProject(BaseModel):

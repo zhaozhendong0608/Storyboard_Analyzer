@@ -8,6 +8,7 @@
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
   <link rel="stylesheet" href="/static/css/tokens.css" />
   <link rel="stylesheet" href="/static/css/base.css" />
+  <link rel="stylesheet" href="/static/css/code_video.css" />
   <style>
     html,
     body {
@@ -4113,160 +4114,6 @@
           </div>
         </div>
       </div>
-
-      <!-- 导入文案 + ✨ AI 导演多轮策划宽屏双栏弹窗（方案 A） -->
-      <div id="cvCopyModal" onclick="if(event.target===this)cvCloseCopyModal()" style="display:none;position:fixed;inset:0;background:var(--overlay);z-index:200;align-items:center;justify-content:center;padding:16px;">
-        <div style="width:min(1120px,96vw);height:min(780px,92vh);background:var(--surface);border:1px solid var(--border-strong);border-radius:16px;padding:16px 18px;display:flex;flex-direction:column;gap:12px;overflow:hidden;">
-          <!-- 弹窗顶部标题栏 -->
-          <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);padding-bottom:10px;flex-shrink:0;">
-            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-              <strong style="font-size:15px;">导入文案 / ✨ AI 导演多轮策划（自动拆镜）</strong>
-              <span style="font-size:11.5px;color:var(--ink-muted);padding:2px 8px;border-radius:99px;border:1px solid var(--border);background:var(--bg);">支持 49 套风格智能推荐 · 旁白/画面分离 · 静默定格 · 多角色分音色</span>
-            </div>
-            <button type="button" class="ghost-btn" style="padding:4px 10px;" onclick="cvCloseCopyModal()">✕</button>
-          </div>
-
-          <!-- 双栏主体：左侧 AI 导演多轮对话，右侧 实时文案与建项配置 -->
-          <div style="flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,0.92fr);gap:14px;overflow:hidden;">
-            <!-- 左栏：AI 导演多轮策划 -->
-            <div style="display:flex;flex-direction:column;min-height:0;border:1px solid var(--border);border-radius:12px;background:var(--bg);overflow:hidden;">
-              <div style="padding:9px 12px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:8px;flex-shrink:0;background:var(--surface);">
-                <div style="display:flex;align-items:center;gap:6px;">
-                  <strong style="font-size:13px;">✨ AI 导演策划助手</strong>
-                  <span id="cvCopilotStatusBadge" style="font-size:11px;color:var(--ink-muted);">多轮对话 · 流式输出</span>
-                </div>
-                <button type="button" class="ghost-btn" style="padding:3px 9px;font-size:11.5px;" onclick="cvCopilotClear()" title="清空当前多轮对话记录">🗑 清空对话</button>
-              </div>
-
-              <!-- 快捷灵感胶囊 -->
-              <div style="padding:8px 10px;border-bottom:1px solid var(--border);display:flex;gap:6px;flex-wrap:wrap;flex-shrink:0;">
-                <button type="button" class="ghost-btn" style="padding:3px 8px;font-size:11px;" onclick="cvCopilotQuickPrompt('帮我做一个 60 秒的乔丹后仰跳投招式拆解视频，火柴人风格，突出重心欺骗、起跳滞空与后仰角度细节')">🏀 乔丹火柴人招式拆解</button>
-                <button type="button" class="ghost-btn" style="padding:3px 8px;font-size:11px;" onclick="cvCopilotQuickPrompt('帮我把李白《将进酒》做成一个 60 秒国风动画，原诗朗诵与现代意境解读穿插，节奏前缓后燃')">📜 唐诗宋词国风动画</button>
-                <button type="button" class="ghost-btn" style="padding:3px 8px;font-size:11px;" onclick="cvCopilotQuickPrompt('帮我策划一个双人对话轻短剧：苏轼和李白在酒馆聊“人生低谷怎么办”，适合多角色分音色呈现')">💬 双人对话短剧</button>
-                <button type="button" class="ghost-btn" style="padding:3px 8px;font-size:11px;" onclick="cvCopilotQuickPrompt('帮我把一段复杂科技原理改成 60 秒高密度科普动画脚本，带关键数据和对比画面指令')">📊 硬核科普拆解</button>
-              </div>
-
-              <!-- 聊天记录滚动区 -->
-              <div id="cvCopilotMessages" style="flex:1;min-height:0;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px;font-size:12.5px;line-height:1.6;"></div>
-
-              <!-- 底部输入框 -->
-              <div style="padding:10px;border-top:1px solid var(--border);background:var(--surface);display:flex;flex-direction:column;gap:6px;flex-shrink:0;">
-                <div style="display:flex;gap:8px;align-items:flex-end;">
-                  <textarea id="cvCopilotInput" rows="2" placeholder="输入你的创意想法、粘贴长文改写，或继续追问修改（Enter 发送，Shift+Enter 换行）..." onkeydown="cvCopilotKeydown(event)" style="flex:1;padding:8px 10px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:12.5px;resize:none;"></textarea>
-                  <button id="cvCopilotSendBtn" type="button" class="primary-btn" style="padding:8px 14px;font-size:12.5px;white-space:nowrap;height:38px;" onclick="cvCopilotSend()">发送</button>
-                </div>
-              </div>
-            </div>
-
-            <!-- 右栏：实时文案编辑器与建项参数 -->
-            <div style="display:flex;flex-direction:column;min-height:0;gap:9px;overflow:hidden;">
-              <div style="display:flex;gap:8px;flex-shrink:0;">
-                <input id="cvCopyTitle" type="text" placeholder="项目标题（可选，默认自动提取首行 # 标题）" style="flex:1;padding:8px 10px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:13px;" />
-                <select id="cvCopyWorkflowMode" title="选择制作模式：解说模式由旁白驱动，宣传片模式无旁白纯 BPM 音乐踩点" style="padding:6px 8px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:12px;">
-                  <option value="explainer" selected>🎙 解说模式（旁白驱动）</option>
-                  <option value="promo">⚡ 宣传片模式（BPM 踩点）</option>
-                </select>
-              </div>
-
-              <!-- 风格 / 音色 / BGM / 语速 紧凑配置栏 -->
-              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;flex-shrink:0;">
-                <label style="display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--ink-muted);">
-                  <span>视觉风格（49 套可选）</span>
-                  <select id="cvCopyStyle" style="padding:6px 8px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:12px;"></select>
-                </label>
-                <label style="display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--ink-muted);">
-                  <span>默认旁白音色（多角色自动分配）</span>
-                  <select id="cvCopyVoice" style="padding:6px 8px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:12px;">
-                    <option value="zh-CN-XiaoxiaoNeural">晓晓（通用女声·自然）</option>
-                    <option value="zh-CN-YunxiNeural">云希（青年男声·阳光）</option>
-                    <option value="zh-CN-YunjianNeural">云健（沉稳男声·解说）</option>
-                    <option value="zh-CN-YunyangNeural">云扬（新闻男声·干练）</option>
-                    <option value="zh-CN-XiaoyiNeural">晓伊（温柔女声·治愈）</option>
-                  </select>
-                </label>
-                <label style="display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--ink-muted);">
-                  <span>背景音乐 BGM</span>
-                  <select id="cvCopyBgm" style="padding:6px 8px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:12px;">
-                    <option value="bright">轻快明朗 (bright)</option>
-                    <option value="calm">舒缓意境 (calm)</option>
-                    <option value="dramatic">史诗张力 (dramatic)</option>
-                    <option value="none">无背景音乐</option>
-                  </select>
-                </label>
-                <label style="display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--ink-muted);">
-                  <span>旁白语速</span>
-                  <select id="cvCopyRate" style="padding:6px 8px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:12px;">
-                    <option value="-10%">舒缓 (-10%·适合诗词)</option>
-                    <option value="-5%">偏慢 (-5%)</option>
-                    <option value="+0%" selected>标准 (+0%)</option>
-                    <option value="+5%">明快 (+5%·适合拆解)</option>
-                    <option value="+8%">紧凑 (+8%)</option>
-                  </select>
-                </label>
-              </div>
-
-              <!-- 文案编辑区 -->
-              <textarea id="cvCopyText" oninput="cvUpdateCopyPreviewStats()" placeholder="直接粘贴文案，或从左侧 AI 方案一键同步过来：&#10;&#10;# 标题&#10;## 核心事实&#10;- 关键数据或专有名词（进 brief.md 溯源，不读入配音）&#10;## 一、章节名&#10;旁白台词 ｜ 画面：具体视觉动作描述&#10;[静默 1.5s] ｜ 画面：动作定格与角度标注&#10;角色A：多角色台词 ｜ 画面：自动分音色演绎" style="flex:1;min-height:0;width:100%;padding:10px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:12.5px;line-height:1.6;resize:none;font-family:var(--font-mono,monospace);"></textarea>
-
-              <!-- 语法提示 + 实时统计 + 操作按钮 -->
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;flex-shrink:0;">
-                <span id="cvCopyStats" style="font-size:11.5px;color:var(--ink-muted);">支持 <code>｜画面：</code> · <code>[静默 1.5s]</code> · <code>角色名：台词</code></span>
-                <div style="display:flex;gap:8px;">
-                  <button type="button" class="ghost-btn" onclick="cvCloseCopyModal()">取消</button>
-                  <button type="button" class="primary-btn" onclick="cvSubmitRawCopy()">一键拆镜并创建项目</button>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- 代码视频工坊操作手册弹窗 -->
-      <div id="cvGuideModal" onclick="if(event.target===this)cvCloseGuideModal()" style="display:none;position:fixed;inset:0;background:var(--overlay);z-index:210;align-items:center;justify-content:center;padding:16px;">
-        <div style="width:min(640px,94vw);max-height:86vh;overflow-y:auto;background:var(--surface);border:1px solid var(--border-strong);border-radius:14px;padding:20px 22px;display:flex;flex-direction:column;gap:12px;color:var(--ink);">
-          <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);padding-bottom:10px;">
-            <strong style="font-size:15px;">代码视频工坊 · 快速操作手册</strong>
-            <button type="button" class="ghost-btn" style="padding:4px 9px;" onclick="cvCloseGuideModal()">✕</button>
-          </div>
-          <div style="font-size:13px;color:var(--ink-muted);line-height:1.7;">
-            <p style="margin:0 0 8px;">本工坊基于 <strong style="color:var(--ink);">BB-Video 纯代码渲染引擎</strong>，无需剪辑软件，按下面 5 步即可从文案直接生成 1080p 成片（渲染与配音均在本地免费完成）：</p>
-            <ol style="margin:0 0 12px;padding-left:20px;display:flex;flex-direction:column;gap:6px;">
-              <li><strong style="color:var(--ink);">选风格 + 导入文案</strong>：左侧支持搜索全部 49 套视觉风格（如 <code>ink 水墨长卷</code>、<code>whiteboard 白板手绘</code>、<code>dossier 财经剪报</code>、<code>chat 聊天剧场</code>）；点击 <strong>「+ 导入文案」</strong>（支持 <code># 章节</code> 自动分段），或从「脚本创作 / 剧情工坊」一键发送过来。</li>
-              <li><strong style="color:var(--ink);">（可选）上传基础图片</strong>：点击左侧 <strong>「+ 上传图片」</strong> 导入截图/插画，先点选左侧某个镜头，再点击图片即可完成「图-镜绑定」，AI 会自动把图片编排进该镜动效中。</li>
-              <li><strong style="color:var(--ink);">合成配音 TTS（必做前置）</strong>：点击顶部 <strong>「合成配音 TTS」</strong> 生成旁白音频与词级时间轴（<code>timeline.json</code>），之后左侧会显示每镜精确秒数。</li>
-              <li><strong style="color:var(--ink);">AI 生成代码并预览</strong>：点击 <strong>「AI 生成代码」</strong>（或点 <strong>「导出零API Prompt」</strong> 复制给网页版 AI），完成后中间画布自动刷新，点击画布按<strong>空格键</strong>即可播放预览，并支持 <code>16:9 / 9:16 / 1:1</code> 实时切换。</li>
-              <li><strong style="color:var(--ink);">局部微创修复 & 导出 MP4</strong>：点击左侧任意镜头锁定片段，在右侧 <strong>「AI 片段修复」</strong> 中修改台词或输入自然语言指令（如“把案例 A 换成 B、改成左右对比卡”），系统会自动存快照、仅重写该镜并跑 <code>--check</code> 自愈；不满意随时切到 <strong>「版本回滚」</strong> 一键撤回。确认无误后点击 <strong>「导出 MP4」</strong> 即可下载成片。</li>
-            </ol>
-            <div style="padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg);font-size:12px;">
-              <strong style="color:var(--accent);">💡 常见提示：</strong>请严格按 <strong>① 导入文案 → ② 合成配音 TTS → ③ AI 生成代码 → ④ 试看/导出 MP4</strong> 顺序操作；未合成 TTS 前无法使用「试看本段」。
-            </div>
-          </div>
-          <div style="display:flex;justify-content:flex-end;">
-            <button type="button" class="primary-btn" style="padding:6px 16px;font-size:13px;" onclick="cvCloseGuideModal()">知道了</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- 快捷查看 / 编辑 index.html 源码弹窗 -->
-      <div id="cvSourceModal" onclick="if(event.target===this)cvCloseSourceModal()" style="display:none;position:fixed;inset:0;background:var(--overlay);z-index:215;align-items:center;justify-content:center;padding:16px;">
-        <div style="width:min(860px,95vw);height:min(84vh,760px);background:var(--surface);border:1px solid var(--border-strong);border-radius:14px;padding:18px 20px;display:flex;flex-direction:column;gap:10px;color:var(--ink);">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
-            <div>
-              <strong style="font-size:14.5px;">查看 / 编辑 index.html 源码</strong>
-              <span id="cvSourceMeta" class="mono" style="margin-left:8px;font-size:12px;color:var(--ink-muted);"></span>
-            </div>
-            <button type="button" class="ghost-btn" style="padding:4px 9px;" onclick="cvCloseSourceModal()">✕</button>
-          </div>
-          <textarea id="cvSourceEditor" class="mono" spellcheck="false" style="flex:1;width:100%;padding:12px;border-radius:8px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:12px;line-height:1.55;resize:none;"></textarea>
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-            <span style="font-size:12px;color:var(--ink-muted);">保存前会自动创建版本快照，并自动校验 &lt;head&gt; 风格依赖标签。</span>
-            <div style="display:flex;gap:8px;">
-              <button type="button" class="ghost-btn" onclick="cvCloseSourceModal()">取消</button>
-              <button type="button" class="primary-btn" onclick="cvSaveSourceHtml()">保存并刷新预览</button>
-            </div>
-          </div>
-        </div>
-      </div>
     </section>
 
     <!-- SYSTEM SETTINGS VIEW (页面级统一设置中心) -->
@@ -4492,6 +4339,168 @@
       </div>
     </section>
   </main>
+
+  <!-- 代码视频工坊：导入文案 + ✨ AI 导演多轮策划宽屏双栏弹窗（顶层渲染，避免被侧边栏遮挡） -->
+  <div id="cvCopyModal" class="cv-modal-backdrop" onclick="if(event.target===this)cvCloseCopyModal()">
+    <div class="cv-copy-dialog" role="dialog" aria-modal="true" aria-label="导入文案与 AI 导演多轮策划">
+      <!-- 弹窗顶部标题栏 -->
+      <div class="cv-copy-header">
+        <div class="cv-copy-header-left">
+          <span class="cv-copy-title-icon" aria-hidden="true">✨</span>
+          <strong class="cv-copy-title">导入文案 / AI 导演多轮策划</strong>
+          <span class="cv-copy-subtitle-pill">49 套风格智能推荐 · 旁白/画面分离 · 静默定格 · 多角色分音色</span>
+        </div>
+        <button type="button" class="ghost-btn cv-modal-close-btn" onclick="cvCloseCopyModal()" title="关闭弹窗">✕</button>
+      </div>
+
+      <!-- 双栏主体：左侧 AI 导演多轮对话，右侧 实时文案与建项配置 -->
+      <div class="cv-copy-body">
+        <!-- 左栏：AI 导演多轮策划 -->
+        <div class="cv-copilot-pane">
+          <div class="cv-copilot-bar">
+            <div class="cv-copilot-bar-left">
+              <span class="cv-copilot-dot" aria-hidden="true"></span>
+              <strong class="cv-copilot-title">AI 导演策划助手</strong>
+              <span id="cvCopilotStatusBadge" class="cv-copilot-status">多轮对话 · 流式输出</span>
+            </div>
+            <button type="button" class="ghost-btn cv-copilot-clear-btn" onclick="cvCopilotClear()" title="清空当前多轮对话记录">清空对话</button>
+          </div>
+
+          <!-- 快捷灵感胶囊 -->
+          <div class="cv-copilot-chips">
+            <button type="button" class="ghost-btn cv-chip-btn" onclick="cvCopilotQuickPrompt('帮我做一个 60 秒的乔丹后仰跳投招式拆解视频，火柴人风格，突出重心欺骗、起跳滞空与后仰角度细节')">🏀 乔丹火柴人招式拆解</button>
+            <button type="button" class="ghost-btn cv-chip-btn" onclick="cvCopilotQuickPrompt('帮我把李白《将进酒》做成一个 60 秒国风动画，原诗朗诵与现代意境解读穿插，节奏前缓后燃')">📜 唐诗宋词国风动画</button>
+            <button type="button" class="ghost-btn cv-chip-btn" onclick="cvCopilotQuickPrompt('帮我策划一个双人对话轻短剧：苏轼和李白在酒馆聊“人生低谷怎么办”，适合多角色分音色呈现')">💬 双人对话短剧</button>
+            <button type="button" class="ghost-btn cv-chip-btn" onclick="cvCopilotQuickPrompt('帮我把一段复杂科技原理改成 60 秒高密度科普动画脚本，带关键数据和对比画面指令')">📊 硬核科普拆解</button>
+          </div>
+
+          <!-- 聊天记录滚动区 -->
+          <div id="cvCopilotMessages" class="cv-copilot-messages"></div>
+
+          <!-- 底部一体化对话输入盒 -->
+          <div class="cv-copilot-composer-wrap">
+            <div class="cv-copilot-composer">
+              <textarea id="cvCopilotInput" class="cv-copilot-input" rows="2" placeholder="输入你的创意想法、粘贴长文改写，或继续追问修改（Enter 发送，Shift+Enter 换行）..." onkeydown="cvCopilotKeydown(event)"></textarea>
+              <button id="cvCopilotSendBtn" type="button" class="primary-btn cv-copilot-send-btn" onclick="cvCopilotSend()">发送</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 右栏：实时文案编辑器与建项参数 -->
+        <div class="cv-editor-pane">
+          <div class="cv-editor-top-row">
+            <input id="cvCopyTitle" class="cv-field-input" type="text" placeholder="项目标题（可选，默认自动提取首行 # 标题）" />
+            <select id="cvCopyWorkflowMode" class="cv-field-select cv-mode-select" title="选择制作模式：解说模式由旁白驱动，宣传片模式无旁白纯 BPM 音乐踩点">
+              <option value="explainer" selected>🎙 解说模式（旁白驱动）</option>
+              <option value="promo">⚡ 宣传片模式（BPM 踩点）</option>
+            </select>
+          </div>
+
+          <!-- 风格 / 音色 / BGM / 语速 分组参数卡片 -->
+          <div class="cv-params-card">
+            <label class="cv-param-item">
+              <span class="cv-param-label">视觉风格（49 套可选）</span>
+              <select id="cvCopyStyle" class="cv-field-select"></select>
+            </label>
+            <label class="cv-param-item">
+              <span class="cv-param-label">默认旁白音色（多角色自动分配）</span>
+              <select id="cvCopyVoice" class="cv-field-select">
+                <option value="zh-CN-XiaoxiaoNeural">晓晓（通用女声·自然）</option>
+                <option value="zh-CN-YunxiNeural">云希（青年男声·阳光）</option>
+                <option value="zh-CN-YunjianNeural">云健（沉稳男声·解说）</option>
+                <option value="zh-CN-YunyangNeural">云扬（新闻男声·干练）</option>
+                <option value="zh-CN-XiaoyiNeural">晓伊（温柔女声·治愈）</option>
+              </select>
+            </label>
+            <label class="cv-param-item">
+              <span class="cv-param-label">背景音乐 BGM</span>
+              <select id="cvCopyBgm" class="cv-field-select">
+                <option value="bright">轻快明朗 (bright)</option>
+                <option value="calm">舒缓意境 (calm)</option>
+                <option value="dramatic">史诗张力 (dramatic)</option>
+                <option value="none">无背景音乐</option>
+              </select>
+            </label>
+            <label class="cv-param-item">
+              <span class="cv-param-label">旁白语速</span>
+              <select id="cvCopyRate" class="cv-field-select">
+                <option value="-10%">舒缓 (-10%·适合诗词)</option>
+                <option value="-5%">偏慢 (-5%)</option>
+                <option value="+0%" selected>标准 (+0%)</option>
+                <option value="+5%">明快 (+5%·适合拆解)</option>
+                <option value="+8%">紧凑 (+8%)</option>
+              </select>
+            </label>
+          </div>
+
+          <!-- 文案编辑区卡片 -->
+          <div class="cv-script-card">
+            <div class="cv-script-card-head">
+              <strong>脚本正文</strong>
+              <span>支持 Markdown 章节与旁白/画面分离语法</span>
+            </div>
+            <textarea id="cvCopyText" class="cv-script-textarea" oninput="cvUpdateCopyPreviewStats()" placeholder="直接粘贴文案，或从左侧 AI 方案一键同步过来：&#10;&#10;# 标题&#10;## 核心事实&#10;- 关键数据或专有名词（进 brief.md 溯源，不读入配音）&#10;## 一、章节名&#10;旁白台词 ｜ 画面：具体视觉动作描述&#10;[静默 1.5s] ｜ 画面：动作定格与角度标注&#10;角色A：多角色台词 ｜ 画面：自动分音色演绎"></textarea>
+          </div>
+
+          <!-- 语法提示 + 实时统计 + 操作按钮 -->
+          <div class="cv-editor-footer">
+            <span id="cvCopyStats" class="cv-copy-stats">支持 <code>｜画面：</code> · <code>[静默 1.5s]</code> · <code>角色名：台词</code></span>
+            <div class="cv-editor-actions">
+              <button type="button" class="ghost-btn" onclick="cvCloseCopyModal()">取消</button>
+              <button type="button" class="primary-btn" onclick="cvSubmitRawCopy()">一键拆镜并创建项目</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 代码视频工坊操作手册弹窗 -->
+  <div id="cvGuideModal" class="cv-modal-backdrop cv-modal-guide" onclick="if(event.target===this)cvCloseGuideModal()">
+    <div class="cv-guide-dialog">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--border);padding-bottom:10px;">
+        <strong style="font-size:15px;">代码视频工坊 · 快速操作手册</strong>
+        <button type="button" class="ghost-btn cv-modal-close-btn" onclick="cvCloseGuideModal()">✕</button>
+      </div>
+      <div style="font-size:13px;color:var(--ink-muted);line-height:1.7;">
+        <p style="margin:0 0 8px;">本工坊基于 <strong style="color:var(--ink);">BB-Video 纯代码渲染引擎</strong>，无需剪辑软件，按下面 5 步即可从文案直接生成 1080p 成片（渲染与配音均在本地免费完成）：</p>
+        <ol style="margin:0 0 12px;padding-left:20px;display:flex;flex-direction:column;gap:6px;">
+          <li><strong style="color:var(--ink);">选风格 + 导入文案</strong>：左侧支持搜索全部 49 套视觉风格（如 <code>ink 水墨长卷</code>、<code>whiteboard 白板手绘</code>、<code>dossier 财经剪报</code>、<code>chat 聊天剧场</code>）；点击 <strong>「+ 导入文案」</strong>（支持 <code># 章节</code> 自动分段），或从「脚本创作 / 剧情工坊」一键发送过来。</li>
+          <li><strong style="color:var(--ink);">（可选）上传基础图片</strong>：点击左侧 <strong>「+ 上传图片」</strong> 导入截图/插画，先点选左侧某个镜头，再点击图片即可完成「图-镜绑定」，AI 会自动把图片编排进该镜动效中。</li>
+          <li><strong style="color:var(--ink);">合成配音 TTS（必做前置）</strong>：点击顶部 <strong>「合成配音 TTS」</strong> 生成旁白音频与词级时间轴（<code>timeline.json</code>），之后左侧会显示每镜精确秒数。</li>
+          <li><strong style="color:var(--ink);">AI 生成代码并预览</strong>：点击 <strong>「AI 生成代码」</strong>（或点 <strong>「导出零API Prompt」</strong> 复制给网页版 AI），完成后中间画布自动刷新，点击画布按<strong>空格键</strong>即可播放预览，并支持 <code>16:9 / 9:16 / 1:1</code> 实时切换。</li>
+          <li><strong style="color:var(--ink);">局部微创修复 & 导出 MP4</strong>：点击左侧任意镜头锁定片段，在右侧 <strong>「AI 片段修复」</strong> 中修改台词或输入自然语言指令（如“把案例 A 换成 B、改成左右对比卡”），系统会自动存快照、仅重写该镜并跑 <code>--check</code> 自愈；不满意随时切到 <strong>「版本回滚」</strong> 一键撤回。确认无误后点击 <strong>「导出 MP4」</strong> 即可下载成片。</li>
+        </ol>
+        <div style="padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg);font-size:12px;">
+          <strong style="color:var(--accent);">💡 常见提示：</strong>请严格按 <strong>① 导入文案 → ② 合成配音 TTS → ③ AI 生成代码 → ④ 试看/导出 MP4</strong> 顺序操作；未合成 TTS 前无法使用「试看本段」。
+        </div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;">
+        <button type="button" class="primary-btn" style="padding:6px 16px;font-size:13px;" onclick="cvCloseGuideModal()">知道了</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 快捷查看 / 编辑 index.html 源码弹窗 -->
+  <div id="cvSourceModal" class="cv-modal-backdrop cv-modal-source" onclick="if(event.target===this)cvCloseSourceModal()">
+    <div class="cv-source-dialog">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+        <div>
+          <strong style="font-size:14.5px;">查看 / 编辑 index.html 源码</strong>
+          <span id="cvSourceMeta" class="mono" style="margin-left:8px;font-size:12px;color:var(--ink-muted);"></span>
+        </div>
+        <button type="button" class="ghost-btn cv-modal-close-btn" onclick="cvCloseSourceModal()">✕</button>
+      </div>
+      <textarea id="cvSourceEditor" class="mono" spellcheck="false" style="flex:1;width:100%;padding:12px;border-radius:10px;border:1px solid var(--border-strong);background:var(--bg);color:var(--ink);font-size:12px;line-height:1.55;resize:none;"></textarea>
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+        <span style="font-size:12px;color:var(--ink-muted);">保存前会自动创建版本快照，并自动校验 &lt;head&gt; 风格依赖标签。</span>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="ghost-btn" onclick="cvCloseSourceModal()">取消</button>
+          <button type="button" class="primary-btn" onclick="cvSaveSourceHtml()">保存并刷新预览</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- Public Access Gate Overlay (shown only when FRAMEMIND_ACCESS_ANSWER is enabled) -->
   <div id="accessGateOverlay"

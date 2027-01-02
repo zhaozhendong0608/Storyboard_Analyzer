@@ -636,7 +636,13 @@ def build_render_command(
         cmd.append("--offline")
     if config.force:
         cmd.append("--force")
-    if config.motion_blur and int(config.motion_blur) > 1:
+    # 明确区分引擎默认 / 显式关闭（--blur 1） / 手动指定倍数（--blur N）
+    blur_mode = getattr(config, "motion_blur_mode", "default") or "default"
+    if blur_mode == "off":
+        cmd.extend(["--blur", "1"])
+    elif blur_mode == "manual":
+        cmd.extend(["--blur", str(max(1, int(config.motion_blur or 1)))])
+    elif config.motion_blur and int(config.motion_blur) > 1:
         cmd.extend(["--blur", str(int(config.motion_blur))])
     return cmd
 

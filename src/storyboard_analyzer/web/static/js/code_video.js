@@ -768,12 +768,14 @@
     const box = document.getElementById("cvCopilotMessages");
     if (!box) return;
     if (!state.copilotMessages.length) {
-      box.innerHTML = `<div style="padding:12px;border-radius:10px;border:1px dashed var(--border-strong);color:var(--ink-muted);font-size:12px;line-height:1.7;">
-        <strong style="color:var(--ink);">👋 你好，我是代码视频 AI 导演助手</strong><br/>
-        直接告诉我你想做什么视频（或点上方快捷胶囊），我可以：<br/>
-        1. 从 <strong>49 套 BB-Video 风格</strong> 中为你精准选型并给出备选；<br/>
-        2. 写出带 <code>｜画面：动作指令</code>、<code>[静默 1.5s]</code> 与多角色分音色的专业分镜稿；<br/>
-        3. 支持多轮追问打磨，满意后一键同步到右侧或直接拆镜建项。
+      box.innerHTML = `<div class="cv-copilot-welcome">
+        <div class="cv-copilot-welcome-title">👋 你好，我是代码视频 AI 导演助手</div>
+        <div>直接告诉我你想做什么视频（或点上方快捷灵感胶囊），我可以：</div>
+        <ol class="cv-copilot-welcome-list">
+          <li>从 <strong>49 套 BB-Video 风格</strong> 中为你精准选型并给出备选；</li>
+          <li>写出带 <code>｜画面：动作指令</code>、<code>[静默 1.5s]</code> 与多角色分音色的专业分镜稿；</li>
+          <li>支持多轮追问打磨，满意后一键同步到右侧或直接拆镜建项。</li>
+        </ol>
       </div>`;
       return;
     }
@@ -789,10 +791,8 @@
               )}</div></details>`
             : "";
         const planHtml = !isUser && m.plan ? _renderPlanCard(m.plan, idx) : "";
-        return `<div style="display:flex;flex-direction:column;align-items:${isUser ? "flex-end" : "flex-start"};">
-          <div style="max-width:92%;padding:9px 11px;border-radius:10px;border:1px solid ${
-            isUser ? "var(--accent)" : "var(--border)"
-          };background:${isUser ? "rgba(200,169,126,0.14)" : "var(--surface)"};color:var(--ink);">
+        return `<div class="cv-msg-row ${isUser ? "is-user" : "is-assistant"}">
+          <div class="cv-msg-bubble">
             ${reasoningHtml}
             <div style="white-space:pre-wrap;word-break:break-word;">${_escapeHtml(bodyText)}${
               m.streaming ? `<span style="opacity:0.65;"> ▍</span>` : ""

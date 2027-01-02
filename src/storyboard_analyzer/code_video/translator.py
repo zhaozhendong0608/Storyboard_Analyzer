@@ -498,7 +498,7 @@ def translate_raw_copy_to_code_video(
     # (chapter, speaker, text, visual_cue, silence_sec)
     parsed_items: list[tuple[str, str, str, str, float | None]] = []
 
-    for raw_line in text.splitlines():
+    for raw_line_no, raw_line in enumerate(text.splitlines(), start=1):
         line = raw_line.strip()
         if not line:
             continue
@@ -528,6 +528,15 @@ def translate_raw_copy_to_code_video(
         parts_vc = _VISUAL_CUE_SPLIT_RE.split(clean_line, maxsplit=1)
         spoken_part = parts_vc[0].strip()
         visual_cue = parts_vc[1].strip() if len(parts_vc) > 1 else ""
+
+        # 1.5 独立画面行（仅有「｜画面：...」或「画面：...」而无旁白）：附着到上一条有效镜头，无前条时明确报错
+        if not spoken_part and visual_cue:
+            if parsed_items and not pending_chapter:
+                prev_ch, prev_sp, prev_txt, prev_vc, prev_sil = parsed_items[-1]
+                merged_vc = f"{prev_vc}；{visual_cue}" if prev_vc else visual_cue
+                parsed_items[-1] = (prev_ch, prev_sp, prev_txt, merged_vc, prev_sil)
+                continue
+            raise ValueError(f"第 {raw_line_no} 行存在孤立的画面指令（无前置有效镜头或跨章节）：{clean_line}")
 
         # 2. 检查是否为静默 / 定格 / 留白镜头
         sm = _SILENCE_MARKER_RE.match(spoken_part)
@@ -664,7 +673,12 @@ def translate_raw_copy_with_source_plan(
     workflow_mode: str = "explainer",
     max_chars_per_shot: int = 58,
 ) -> tuple[str, dict[str, Any], SourcePlan]:
-    """将纯文本或 Markdown 文案转译为 (brief_md, script_json_dict, source_plan)。"""
+    """将纯文本或 Markdown 文案转译为 (brief_md, script_json_dict, source_plan)。
+    单次解析同源构造 brief / script / source_plan，确保逐镜 visual_action 不丢失。
+    """
+    if style_id.strip() == "supercut" and workflow_mode != "promo":
+        raise ValueError("风格 supercut 仅支持宣传片模式（promo），请切换制作模式或更换其他视觉风格。")
+
     brief_md, script_json = translate_raw_copy_to_code_video(
         raw_text,
         title=title,
@@ -673,15 +687,28 @@ def translate_raw_copy_with_source_plan(
         bgm=bgm,
         max_chars_per_shot=max_chars_per_shot,
     )
+    # 从同源 brief_md 拆镜清单中提取每个 shot_id 对应的画面指令（精确按 [shot_XX] 匹配）
+    visual_cue_by_shot: dict[str, str] = {}
+    for b_line in brief_md.splitlines():
+        m_shot = re.match(r"^\s*-\s*\[(shot_\d+)\]\s*(.+)$", b_line)
+        if not m_shot:
+            continue
+        sid = m_shot.group(1)
+        rest = m_shot.group(2)
+        parts_vc = _VISUAL_CUE_SPLIT_RE.split(rest, maxsplit=1)
+        if len(parts_vc) > 1 and parts_vc[1].strip():
+            visual_cue_by_shot[sid] = parts_vc[1].strip()
+
     final_title = title.strip() or (brief_md.splitlines()[0].lstrip("# ").strip() if brief_md else "导入文案项目")
     shots: list[SourcePlanShot] = []
     for idx, line in enumerate(script_json.get("lines") or [], start=1):
+        line_id = str(line.get("id") or f"shot_{idx:02d}")
         is_sil = "silence" in line and not str(line.get("text", "")).strip()
         sil_val = float(line["silence"]) if is_sil else None
         shots.append(
             SourcePlanShot(
                 source_shot_id=idx,
-                line_id=str(line.get("id") or f"shot_{idx:02d}"),
+                line_id=line_id,
                 order=idx,
                 chapter=str(line.get("chapter") or ""),
                 estimated_duration_sec=sil_val,
@@ -689,6 +716,7 @@ def translate_raw_copy_with_source_plan(
                 is_silent=is_sil,
                 duration_known=is_sil,
                 spoken_or_vo="" if is_sil else str(line.get("text") or ""),
+                visual_action=visual_cue_by_shot.get(line_id, ""),
                 voice=str(line.get("voice") or script_json.get("voice") or ""),
             )
         )
